@@ -1,0 +1,454 @@
+/// The cards that open out of a pane, all built from the same few parts: plates, discs, poles, rings and ranges.
+namespace float.panel
+
+const EDGE: f32 = 14.0
+
+pub fn plate(mut p: Page, x: f32, y: f32, w: f32, h: f32, ink: Ink, k: f32) {
+    if ink.light < 1.0 { p.plate_in(x, y, w, h, 0xFFFFFF, 0.62, ink, k) } else { p.plate_in(x, y, w, h, 0xFFFFFF, 0.075, ink, k) }
+}
+
+fn Page.plate_in(mut p: Page, x: f32, y: f32, w: f32, h: f32, rgb: u32, alpha: f32, ink: Ink, k: f32) {
+    let b = float.paint.area(x * k, y * k, w * k, h * k)
+    p.canvas.fill(b, 12.0 * k, rgb, alpha)
+    p.canvas.lit_rim(b, 12.0 * k, ink.rim, ink.rim_power * 0.9)
+}
+
+pub fn middle(mut p: Page, style: float.text.Style, x: f32, y: f32, room: f32, words: str, rgb: u32, alpha: f32, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let w = std.num.min(t.width(style, words), room * k)
+    let _ = t.draw(mut p.canvas, style, x * k - w * 0.5, y * k, room * k + 1.0, words, rgb, alpha)
+}
+
+pub fn ending(mut p: Page, style: float.text.Style, x: f32, y: f32, room: f32, words: str, rgb: u32, alpha: f32, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let w = std.num.min(t.width(style, words), room * k)
+    let _ = t.draw(mut p.canvas, style, x * k - w, y * k, room * k + 1.0, words, rgb, alpha)
+    w / k
+}
+
+pub fn pole(mut p: Page, b: float.paint.Box2, v: f32, icon: str, words: str, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let v = float.paint.clamp01(v)
+    let at = float.paint.area(b.x * k, b.y * k, b.w * k, b.h * k)
+    let r = 12.0 * k
+    p.plate_in(b.x, b.y, b.w, b.h, ink.text, 0.1, ink, k)
+    let full = (38.0 + (b.w - 38.0) * v) * k
+    if v > 0.004 { p.canvas.fill(float.paint.area(at.x, at.y, full, at.h), r, ink.accent, 1.0) }
+    let _ = t.draw(mut p.canvas, .Icon, (b.x + 12.0) * k, (b.y + b.h * 0.5 + 6.0) * k, 24.0 * k, icon, if v > 0.004 { ink.fill_text } else { ink.text }, 1.0)
+    if !words.is_empty() { let _ = ending(mut p, .Strong, b.x + b.w - 14.0, b.y + b.h * 0.5 + 5.0, 60.0, words, if v > 0.88 { ink.fill_text } else { ink.text }, 0.9, mut t, k) }
+}
+
+fn percent(v: f32) -> str { "${(float.paint.clamp01(v) * 100.0 + 0.5).to_u64()}" }
+
+pub struct Tile { name: str, icon: str, on: bool, more: Deep = .None, note: str = "" }
+
+pub struct Quick { volume: f32, quiet: bool, bright: Option<f32>, sticks: Vec<str>, numbers: bool, battery: str, charge: f32, lamps: Vec<f32> = [], voices: Vec<float.mixer.Voice> = [], mixing: bool = false }
+
+const SPAN: f32 = 380.0
+const FULL: f32 = 352.0
+
+fn pill(mut p: Page, b: float.paint.Box2, v: f32, icon: str, words: str, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let v = float.paint.clamp01(v)
+    let r = b.h * 0.5 * k
+    let at = float.paint.area(b.x * k, b.y * k, b.w * k, b.h * k)
+    p.canvas.fill(at, r, ink.text, 0.13)
+    let full = b.h + (b.w - b.h) * v
+    if v > 0.004 { p.canvas.fill(float.paint.area(at.x, at.y, full * k, at.h), r, ink.accent, 1.0) }
+    middle(mut p, .Icon, b.x + b.h * 0.5 + 1.0, b.y + b.h * 0.5 + 6.0, 24.0, icon, if v > 0.004 { ink.fill_text } else { ink.text }, 1.0, mut t, k)
+    if !words.is_empty() { let _ = ending(mut p, .Strong, b.x + b.w - 15.0, b.y + b.h * 0.5 + 5.0, 60.0, words, if full > b.w - 26.0 { ink.fill_text } else { ink.text }, 0.9, mut t, k) }
+    p.hits.push(Hit { place: b, act, round: 0.0 })
+}
+
+fn thread(mut p: Page, x: f32, y: f32, w: f32, v: f32, act: Act, ink: Ink, k: f32) {
+    let v = float.paint.clamp01(v)
+    p.canvas.fill(float.paint.area(x * k, (y - 2.0) * k, w * k, 4.0 * k), 2.0 * k, ink.text, 0.17)
+    p.canvas.fill(float.paint.area(x * k, (y - 2.0) * k, w * v * k, 4.0 * k), 2.0 * k, ink.accent, 1.0)
+    p.canvas.dot((x + w * v) * k, y * k, 6.5 * k, float.paint.blend(ink.accent, 0xFFFFFF, 0.35), 1.0)
+    p.hits.push(Hit { place: float.paint.area(x, y - 11.0, w, 22.0), act, round: 0.0 })
+}
+
+fn voice_name(v: float.mixer.Voice) -> str {
+    if !v.name.is_empty() { return v.name.clone() }
+    let file = float.desk.file_name(v.path)
+    if file.lower().ends_with(".exe") { file[0..file.len() - 4].clone() } else { file }
+}
+
+fn voice_row(mut p: Page, i: u64, v: float.mixer.Voice, y: f32, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    face_or_shape(mut p.canvas, faces, v.path, 18.0 * k, (y + 7.0) * k, 30.0 * k, ink, mut t)
+    if v.quiet { p.canvas.dot(45.0 * k, (y + 34.0) * k, 8.0 * k, ink.low, 1.0); middle(mut p, .Tiny, 45.0, y + 37.5, 16.0, "\u{E74F}", ink.text, 1.0, mut t, k) }
+    p.hits.push(Hit { place: float.paint.area(16.0, y + 5.0, 34.0, 34.0), act: .Hush(i), round: 10.0 })
+    let w = ending(mut p, .Small, SPAN - 18.0, y + 16.0, 70.0, if v.quiet { "Muted" } else { "${percent(v.level)}%" }, ink.text, 0.65, mut t, k)
+    let _ = t.draw(mut p.canvas, .Strong, 62.0 * k, (y + 16.0) * k, (290.0 - w) * k, voice_name(v), ink.text, 1.0)
+    thread(mut p, 62.0, y + 31.0, SPAN - 80.0, if v.quiet { 0.0 } else { v.level }, .Voice(i), ink, k)
+}
+
+pub fn chip(mut p: Page, x: f32, y: f32, icon: str, on: bool, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    p.canvas.fill(float.paint.area(x * k, y * k, 32.0 * k, 32.0 * k), 10.0 * k, if on { ink.accent } else { ink.text }, if on { 1.0 } else { 0.1 })
+    middle(mut p, .Icon, x + 16.0, y + 22.0, 30.0, icon, if on { ink.fill_text } else { ink.text }, 1.0, mut t, k)
+}
+
+pub fn quick(tiles: [Tile], q: Quick, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let big = std.num.min(tiles.len(), 4)
+    let small = tiles.len() - big
+    let voices = std.num.min(q.voices.len(), 5)
+    let y0 = EDGE + ((big + 1) / 2).to_f32() * 68.0 + 4.0
+    let bars = q.lamps.len() + 1 + (if q.bright is .Some(_) { 1 } else { 0 })
+    let y1 = y0 + bars.to_f32() * 46.0 + 2.0
+    let y2 = y1 + (if q.mixing { 30.0 + std.num.max(voices, 1).to_f32() * 48.0 } else { ((small + 3) / 4).to_f32() * 72.0 })
+    let p = blank(SPAN, y2 + q.sticks.len().to_f32() * 50.0 + 46.0, k)
+    for i in 0..big {
+        let x = EDGE + (i % 2).to_f32() * 180.0
+        let y = EDGE + (i / 2).to_f32() * 68.0
+        let b = float.paint.area(x * k, y * k, 172.0 * k, 60.0 * k)
+        let on = tiles[i].on
+        if on { p.canvas.fill(b, 16.0 * k, ink.accent, 0.24); p.canvas.lit_rim(b, 16.0 * k, ink.rim, ink.rim_power * 0.9) } else { p.canvas.fill(b, 16.0 * k, if ink.light < 1.0 { 0xFFFFFF } else { ink.text }, if ink.light < 1.0 { 0.55 } else { 0.075 }) }
+        p.hits.push(Hit { place: float.paint.area(x, y, 172.0, 60.0), act: .Tile(i), round: 16.0 })
+        p.canvas.dot((x + 30.0) * k, (y + 30.0) * k, 18.0 * k, if on { ink.accent } else { ink.text }, if on { 1.0 } else { 0.13 })
+        middle(mut p, .Icon, x + 30.0, y + 36.0, 34.0, tiles[i].icon, if on { ink.fill_text } else { ink.text }, 1.0, mut t, k)
+        let room: f32 = if tiles[i].more is .None { 104.0 } else { 80.0 }
+        let _ = t.draw(mut p.canvas, .Strong, (x + 58.0) * k, (y + 27.0) * k, room * k, tiles[i].name, ink.text, 1.0)
+        let note = if !tiles[i].note.is_empty() { tiles[i].note.clone() } else if on { "On" } else { "Off" }
+        let _ = t.draw(mut p.canvas, .Small, (x + 58.0) * k, (y + 44.0) * k, room * k, note, ink.text, 0.7)
+        if tiles[i].more != .None {
+            middle(mut p, .Tiny, x + 154.0, y + 34.0, 20.0, "\u{E76C}", ink.text, 0.75, mut t, k)
+            p.hits.push(Hit { place: float.paint.area(x + 138.0, y + 4.0, 31.0, 52.0), act: .Deep(tiles[i].more), round: 13.0 })
+        }
+    }
+    let y = y0
+    if q.bright is .Some(v) { pill(mut p, float.paint.area(EDGE, y, FULL, 38.0), v, "\u{E706}", if q.numbers { percent(v) } else { "" }, .Bright, ink, mut t, k); y += 46.0 }
+    for n in 0..q.lamps.len() { pill(mut p, float.paint.area(EDGE, y, FULL, 38.0), q.lamps[n], "\u{E7F4}", if q.numbers { percent(q.lamps[n]) } else { "" }, .Lamp(n), ink, mut t, k); y += 46.0 }
+    let loud = if q.quiet { 0.0 } else { q.volume }
+    pill(mut p, float.paint.area(EDGE, y, FULL - 46.0, 38.0), loud, float.sound.icon(q.volume, q.quiet), if q.numbers { percent(loud) } else { "" }, .Volume, ink, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(EDGE, y, 38.0, 38.0), act: .Mute, round: 19.0 })
+    if q.mixing { p.canvas.dot((SPAN - EDGE - 19.0) * k, (y + 19.0) * k, 19.0 * k, ink.text, 0.13) }
+    middle(mut p, .Tiny, SPAN - EDGE - 19.0, y + 23.0, 20.0, if q.mixing { "\u{E70E}" } else { "\u{E70D}" }, ink.text, 0.85, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(SPAN - EDGE - 38.0, y, 38.0, 38.0), act: .Blend, round: 19.0 })
+    if q.mixing {
+        let _ = t.draw(mut p.canvas, .Strong, 18.0 * k, (y1 + 17.0) * k, 300.0 * k, "Volume of each app", ink.text, 0.75)
+        if voices == 0 { let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y1 + 54.0) * k, 330.0 * k, "Nothing is making a sound", ink.text, 0.6) }
+        for i in 0..voices { voice_row(mut p, i, q.voices[i], y1 + 26.0 + i.to_f32() * 48.0, faces, ink, mut t, k) }
+    } else {
+        for n in 0..small {
+            let i = big + n
+            let x = EDGE + (n % 4).to_f32() * 90.0
+            let y = y1 + (n / 4).to_f32() * 72.0
+            let on = tiles[i].on
+            let b = float.paint.area(x * k, y * k, 82.0 * k, 64.0 * k)
+            if on { p.canvas.fill(b, 16.0 * k, ink.accent, 1.0) } else { p.canvas.fill(b, 16.0 * k, if ink.light < 1.0 { 0xFFFFFF } else { ink.text }, if ink.light < 1.0 { 0.55 } else { 0.075 }) }
+            let rgb = if on { ink.fill_text } else { ink.text }
+            middle(mut p, .Icon, x + 41.0, y + 30.0, 40.0, tiles[i].icon, rgb, 1.0, mut t, k)
+            middle(mut p, .Small, x + 41.0, y + 51.0, 76.0, if tiles[i].note.is_empty() { tiles[i].name } else { tiles[i].note }, rgb, 0.9, mut t, k)
+            p.hits.push(Hit { place: float.paint.area(x, y, 82.0, 64.0), act: .Tile(i), round: 16.0 })
+        }
+    }
+    let y = y2
+    for i in 0..q.sticks.len() {
+        plate(mut p, EDGE, y, FULL, 44.0, ink, k)
+        middle(mut p, .Icon, EDGE + 24.0, y + 28.0, 30.0, "\u{E88E}", ink.text, 1.0, mut t, k)
+        let _ = t.draw(mut p.canvas, .Strong, 62.0 * k, (y + 27.0) * k, 200.0 * k, "Drive ${q.sticks[i]}:", ink.text, 1.0)
+        choice(mut p, "Eject", 288.0, y + 6.0, 72.0, false, .Eject(i), ink, mut t, k)
+        y += 50.0
+    }
+    if !q.battery.is_empty() {
+        let shell = float.paint.area(18.0 * k, (y + 13.0) * k, 24.0 * k, 12.0 * k)
+        p.canvas.fill(shell, 4.0 * k, ink.text, 0.2)
+        p.canvas.fill(float.paint.area(shell.x, shell.y, std.num.max(24.0 * q.charge, 6.0) * k, shell.h), 4.0 * k, if q.charge < 0.2 { RED } else { ink.text }, 0.9)
+        let _ = t.draw(mut p.canvas, .Body, 50.0 * k, (y + 24.0) * k, 190.0 * k, q.battery, ink.text, 0.85)
+    }
+    corner(mut p, SPAN - EDGE - 104.0, y + 3.0, "\u{E72E}", .Power(0), ink, mut t, k)
+    corner(mut p, SPAN - EDGE - 68.0, y + 3.0, "\u{E713}", .Edit, ink, mut t, k)
+    corner(mut p, SPAN - EDGE - 32.0, y + 3.0, "\u{E7E8}", .Deep(.Off), ink, mut t, k)
+    p
+}
+
+pub fn horizon(mut p: Page, x: f32, y: f32, w: f32, v: f32, ink: Ink, k: f32) {
+    let v = float.paint.clamp01(v)
+    p.canvas.fill(float.paint.area(x * k, (y - 1.0) * k, w * k, 2.0 * k), 1.0 * k, ink.text, 0.14)
+    if v < 0.004 { return }
+    let whole = float.paint.area(0.0, 0.0, p.canvas.w.to_f32(), p.canvas.h.to_f32())
+    p.canvas.halo((x + w * v) * k, y * k, 26.0 * k, ink.accent, 0.4, whole)
+    p.canvas.fill(float.paint.area(x * k, (y - 1.0) * k, w * v * k, 2.0 * k), 1.0 * k, ink.accent, 1.0)
+    p.canvas.dot((x + w * v) * k, y * k, 4.0 * k, if ink.light < 1.0 { ink.accent } else { 0xFFFFFF }, 1.0)
+}
+
+pub fn corner(mut p: Page, x: f32, y: f32, icon: str, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    middle(mut p, .Icon, x + 16.0, y + 22.0, 30.0, icon, ink.text, 0.85, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(x, y, 32.0, 32.0), act, round: 10.0 })
+}
+
+fn heading(mut p: Page, words: str, lit: Option<(bool, Act)>, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    corner(mut p, 13.0, 13.0, "\u{E72B}", .Deep(.None), ink, mut t, k)
+    let _ = t.draw(mut p.canvas, .Title, 56.0 * k, 36.0 * k, 250.0 * k, words, ink.text, 1.0)
+    if lit is .Some((on, act)) { lever(mut p, SPAN - EDGE - 44.0, 18.0, on, act, ink, k) }
+}
+
+fn caption(mut p: Page, y: f32, words: str, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } { let _ = t.draw(mut p.canvas, .Strong, 18.0 * k, y * k, 320.0 * k, words, ink.text, 0.7) }
+
+fn picked(mut p: Page, y: f32, name: str, on: bool, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let b = float.paint.area(EDGE * k, y * k, FULL * k, 40.0 * k)
+    p.canvas.fill(b, 12.0 * k, if on { ink.accent } else { ink.text }, if on { 0.24 } else { 0.06 })
+    let _ = t.draw(mut p.canvas, if on { .Strong } else { .Body }, 30.0 * k, (y + 25.0) * k, 280.0 * k, name, ink.text, 1.0)
+    if on { middle(mut p, .Tiny, SPAN - EDGE - 21.0, y + 24.0, 20.0, "\u{E73E}", ink.accent, 1.0, mut t, k) }
+    p.hits.push(Hit { place: float.paint.area(EDGE, y, FULL, 40.0), act, round: 12.0 })
+}
+
+fn item(mut p: Page, y: f32, icon: str, name: str, note: str, on: bool, locked: bool, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    if on { p.canvas.fill(float.paint.area(EDGE * k, y * k, FULL * k, 46.0 * k), 12.0 * k, ink.accent, 0.2) }
+    p.hits.push(Hit { place: float.paint.area(EDGE, y, FULL, 46.0), act, round: 12.0 })
+    middle(mut p, .Icon, 38.0, y + 29.0, 30.0, icon, if on { ink.accent } else { ink.text }, 1.0, mut t, k)
+    let one = note.is_empty()
+    let _ = t.draw(mut p.canvas, if on { .Strong } else { .Body }, 64.0 * k, (y + (if one { 28.0 } else { 21.0 })) * k, 250.0 * k, name, ink.text, 1.0)
+    if !one { let _ = t.draw(mut p.canvas, .Small, 64.0 * k, (y + 37.0) * k, 250.0 * k, note, ink.text, 0.65) }
+    if locked { middle(mut p, .Tiny, SPAN - EDGE - 21.0, y + 27.0, 20.0, "\u{E72E}", ink.text, 0.5, mut t, k) }
+}
+
+pub fn sounds(voices: [float.mixer.Voice], outputs: [float.mixer.Output], faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let some = std.num.min(voices.len(), 6)
+    let p = blank(SPAN, 146.0 + outputs.len().to_f32() * 45.0 + (if some == 0 { 0.0 } else { 30.0 + some.to_f32() * 48.0 }), k)
+    heading(mut p, "Sound", .None, ink, mut t, k)
+    caption(mut p, 72.0, "Play through", ink, mut t, k)
+    let y: f32 = 82.0
+    for i in 0..outputs.len() { picked(mut p, y, outputs[i].name, outputs[i].on, .Row(i), ink, mut t, k); y += 45.0 }
+    if some > 0 {
+        caption(mut p, y + 21.0, "Apps", ink, mut t, k)
+        y += 30.0
+        for i in 0..some { voice_row(mut p, i, voices[i], y, faces, ink, mut t, k); y += 48.0 }
+    }
+    broad(mut p, "Sound settings", EDGE, y + 10.0, FULL, .Row(1000), ink, mut t, k)
+    p
+}
+
+fn broad(mut p: Page, words: str, x: f32, y: f32, w: f32, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    p.canvas.fill(float.paint.area(x * k, y * k, w * k, 38.0 * k), 12.0 * k, ink.text, 0.1)
+    middle(mut p, .Strong, x + w * 0.5, y + 24.0, w - 10.0, words, ink.text, 1.0, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(x, y, w, 38.0), act, round: 12.0 })
+}
+
+pub struct Watts { level: u32, words: str, note: str, mode: u8 }
+
+pub fn watts(w: Watts, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let kept = w.level != 255
+    let y: f32 = if kept { 134.0 } else { 58.0 }
+    let p = blank(SPAN, y + 124.0, k)
+    heading(mut p, "Power", .None, ink, mut t, k)
+    if kept {
+        plate(mut p, EDGE, 56.0, FULL, 68.0, ink, k)
+        let v = w.level.to_f32() / 100.0
+        p.canvas.ring(50.0 * k, 90.0 * k, 20.0 * k, 5.0 * k, v, if v < 0.2 { RED } else { GREEN }, ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Title, 86.0 * k, 88.0 * k, 250.0 * k, w.words, ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Small, 86.0 * k, 106.0 * k, 250.0 * k, w.note, ink.text, 0.7)
+    }
+    caption(mut p, y + 16.0, "Mode", ink, mut t, k)
+    p.canvas.fill(float.paint.area(EDGE * k, (y + 26.0) * k, FULL * k, 40.0 * k), 13.0 * k, ink.text, 0.07)
+    let names: [str; 3] = ["Saves power", "Balanced", "Fastest"]
+    for i in 0..3 {
+        let x = EDGE + 3.0 + i.to_f32() * 115.4
+        let on = i.to_u8() == w.mode
+        if on { p.canvas.fill(float.paint.area(x * k, (y + 29.0) * k, 115.0 * k, 34.0 * k), 10.0 * k, ink.accent, 0.34) }
+        middle(mut p, if on { .Strong } else { .Body }, x + 57.5, y + 51.0, 110.0, names[i], ink.text, if on { 1.0 } else { 0.75 }, mut t, k)
+        p.hits.push(Hit { place: float.paint.area(x, y + 29.0, 115.0, 34.0), act: .Row(i), round: 10.0 })
+    }
+    broad(mut p, "Power settings", EDGE, y + 76.0, FULL, .Row(1000), ink, mut t, k)
+    p
+}
+
+pub fn farewell(armed: u8, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(SPAN, 250.0, k)
+    heading(mut p, "Finish for now", .None, ink, mut t, k)
+    let rows: [(str, str); 4] = [("\u{E72E}", "Lock"), ("\u{E708}", "Sleep"), ("\u{E777}", "Restart"), ("\u{E7E8}", "Shut down")]
+    for i in 0..4 { let on = i > 0 && armed == i.to_u8() + 1; item(mut p, 54.0 + i.to_f32() * 48.0, rows[i].0, rows[i].1, if on { "Press again to do it" } else { "" }, on, false, .Power(i.to_u8()), ink, mut t, k) }
+    p
+}
+
+pub struct Around { title: str, lit: Option<(bool, Act)>, rows: Vec<(str, str, str, bool, bool)>, empty: str, last: str }
+
+pub fn lines(l: Around, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let n = std.num.min(l.rows.len(), 7)
+    let p = blank(SPAN, 118.0 + std.num.max(n, 3).to_f32() * 49.0, k)
+    heading(mut p, l.title, l.lit, ink, mut t, k)
+    let y: f32 = 58.0
+    if n == 0 { middle(mut p, .Body, SPAN * 0.5, y + 78.0, 330.0, l.empty, ink.text, 0.6, mut t, k) }
+    for i in 0..n {
+        let (icon, name, note, on, locked) = l.rows[i].clone()
+        item(mut p, y + i.to_f32() * 49.0, icon, name, note, on, locked, .Row(i), ink, mut t, k)
+    }
+    let low = p.h - 52.0
+    broad(mut p, "Refresh", EDGE, low, 126.0, .Row(1001), ink, mut t, k)
+    broad(mut p, l.last, EDGE + 134.0, low, FULL - 134.0, .Row(1000), ink, mut t, k)
+    p
+}
+
+pub fn music(track: float.media.Track, cover: float.paint.Canvas, at: i64, tint: u32, words: str, voice: Option<(u64, f32)>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(404.0, 148.0 + (if words.is_empty() { 0.0 } else { 34.0 }) + (if voice is .Some(_) { 44.0 } else { 0.0 }), k)
+    song(mut p, track, cover, at, tint, float.paint.area(EDGE, EDGE, 376.0, 128.0), ink, mut t, k)
+    let y: f32 = 148.0
+    if !words.is_empty() { middle(mut p, .Strong, 202.0, y + 19.0, 370.0, words, ink.text, 0.95, mut t, k); y += 34.0 }
+    if voice is .Some((n, v)) {
+        let b = float.paint.area(EDGE, y, 376.0, 38.0)
+        pole(mut p, b, v, "\u{E767}", percent(v), ink, mut t, k)
+        p.hits.push(Hit { place: b, act: .Voice(n), round: 0.0 })
+    }
+    p
+}
+
+fn song(mut p: Page, track: float.media.Track, cover: float.paint.Canvas, at: i64, tint: u32, b: float.paint.Box2, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let whole = float.paint.area(b.x * k, b.y * k, b.w * k, b.h * k)
+    let shade = if cover.w == 0 { ink.accent } else { tint }
+    p.canvas.wash(whole, 14.0 * k, float.paint.blend(shade, ink.low, 0.25), float.paint.blend(shade, ink.low, 0.8), 0.5)
+    let art = float.paint.area(whole.x, whole.y, whole.h, whole.h)
+    if cover.w > 0 { p.canvas.tile(if t.mirrors { cover.flipped() } else { cover.clone() }, art, 14.0 * k, 0.5) } else { middle(mut p, .Hero, b.x + b.h * 0.45, b.y + b.h * 0.5 + 13.0, 60.0, "\u{266A}", ink.text, 0.35, mut t, k) }
+    p.canvas.lit_rim(whole, 14.0 * k, ink.rim, ink.rim_power)
+    let x = b.x + b.h + 4.0
+    let w = b.x + b.w - x - 16.0
+    let tall = b.h > 120.0
+    let drop: f32 = if tall { 6.0 } else { 0.0 }
+    let _ = t.draw(mut p.canvas, .Strong, x * k, (b.y + 24.0 + drop) * k, w * k, if track.title.is_empty() { "Nothing playing" } else { track.title }, ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Small, x * k, (b.y + 40.0 + drop) * k, w * k, track.artist, ink.text, 0.72)
+    let low = b.y + b.h - (if tall { 27.0 } else { 23.0 })
+    if track.length > 0 {
+        let line = low - (if tall { 36.0 } else { 30.0 })
+        let done = float.paint.clamp01(at.to_f32() / track.length.to_f32())
+        let n = (w / 5.0).to_u64()
+        let seed: u64 = 7
+        for c in track.title.chars() { let v: u32 = c; seed = (seed * 31 + v.to_u64()) % 100_003 }
+        for i in 0..n {
+            seed = (seed * 137 + 41) % 100_003
+            let share = (i.to_f32() + 0.5) / n.to_f32()
+            let h = 4.0 + (4.0 + 11.0 * (share * motion.TAU * 0.5).sin()) * (seed % 1000).to_f32() / 1000.0
+            p.canvas.fill(float.paint.area((x + i.to_f32() * 5.0) * k, (line - h * 0.5) * k, 3.0 * k, h * k), 1.5 * k, if share <= done { float.paint.blend(ink.text, shade, 0.25) } else { ink.text }, if share <= done { 0.95 } else { 0.28 })
+        }
+        p.hits.push(Hit { place: float.paint.area(x, line - 10.0, n.to_f32() * 5.0, 20.0), act: .Seek, round: 0.0 })
+        let _ = ending(mut p, .Small, x + w, low + 5.0, 100.0, "${float.media.stamp(at)} of ${float.media.stamp(track.length)}", ink.text, 0.7, mut t, k)
+    }
+    let r: f32 = 15.0
+    let key = float.paint.area((x + 30.0) * k, (low - r) * k, r * 2.0 * k, r * 2.0 * k)
+    p.canvas.rise(key, key.y, 10.0 * k, float.paint.blend(shade, 0xFFFFFF, 0.45), float.paint.blend(shade, 0xFFFFFF, 0.2), 1.0)
+    middle(mut p, .Icon, x + 30.0 + r + (if track.playing { 0.0 } else { 1.0 }), low + 6.0, 30.0, if track.playing { "\u{F8AE}" } else { "\u{F5B0}" }, 0x101216, 1.0, mut t, k)
+    middle(mut p, .Icon, x + 11.0, low + 6.0, 30.0, "\u{F8AC}", ink.text, 0.95, mut t, k)
+    middle(mut p, .Icon, x + 79.0, low + 6.0, 30.0, "\u{F8AD}", ink.text, 0.95, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(x + 30.0, low - r, r * 2.0, r * 2.0), act: .Play, round: 10.0 })
+    p.hits.push(Hit { place: float.paint.area(x - 4.0, low - r, 30.0, r * 2.0), act: .Back, round: 10.0 })
+    p.hits.push(Hit { place: float.paint.area(x + 64.0, low - r, 30.0, r * 2.0), act: .Next, round: 10.0 })
+}
+
+fn heat(v: f32, low: f32, high: f32) -> u32 {
+    let f = float.paint.clamp01((v - low) / (high - low))
+    if f < 0.5 { float.paint.blend(0x58A6FF, 0x7FE0C2, f * 2.0) } else { float.paint.blend(0x7FE0C2, 0xFFAA3B, f * 2.0 - 1.0) }
+}
+
+pub fn cloud(ink: Ink) -> u32 { if ink.light < 1.0 { 0x8C9BB2 } else { 0xF4F6FB } }
+
+fn sun_path(mut p: Page, s: float.weather.Sky, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let (cx, base, rx, ry): (f32, f32, f32, f32) = (278.0, 78.0, 78.0, 54.0)
+    let up = float.weather.minutes(s.rise).to_f32()
+    let down = float.weather.minutes(s.set).to_f32()
+    let now = float.weather.minutes(s.now).to_f32()
+    if down <= up { return }
+    let f = (now - up) / (down - up)
+    let shining = f >= 0.0 && f <= 1.0
+    for i in 0..48 {
+        let a = i.to_f32() / 48.0
+        let from_ = float.paint.at((cx - rx * (a * motion.TAU * 0.5).cos()) * k, (base - ry * (a * motion.TAU * 0.5).sin()) * k)
+        let b = a + 0.0135
+        let to = float.paint.at((cx - rx * (b * motion.TAU * 0.5).cos()) * k, (base - ry * (b * motion.TAU * 0.5).sin()) * k)
+        let lit = shining && a < f
+        p.canvas.stick(from_, to, 0.9 * k, 0.9 * k, if lit { 0xFFC83D } else { ink.text }, if lit { 0.95 } else { 0.28 })
+    }
+    p.canvas.fill(float.paint.area((cx - rx - 14.0) * k, (base - 0.5) * k, (rx + 14.0) * 2.0 * k, 1.0 * k), 0.0, ink.text, 0.2)
+    let night = 1440.0 - down + up
+    let g = float.paint.clamp01(if shining { f } else { ((now - down + 1440.0) % 1440.0) / night })
+    let x = (cx - rx * (g * motion.TAU * 0.5).cos()) * k
+    let y = if shining { (base - ry * (g * motion.TAU * 0.5).sin()) * k } else { base * k }
+    let light: u32 = if shining { 0xFFC83D } else { 0xC9D6FF }
+    p.canvas.halo(x, y, 30.0 * k, light, 0.5, float.paint.area(0.0, 0.0, p.canvas.w.to_f32(), p.canvas.h.to_f32()))
+    p.canvas.dot(x, y, 7.0 * k, light, 1.0)
+    let _ = t.draw(mut p.canvas, .Small, (cx - rx - 14.0) * k, (base + 17.0) * k, 50.0 * k, s.rise, ink.text, 0.65)
+    let _ = ending(mut p, .Small, cx + rx + 14.0, base + 17.0, 50.0, s.set, ink.text, 0.65, mut t, k)
+}
+
+pub fn weather(s: float.weather.Sky, nowhere: bool, told: str, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    if !s.known {
+        let p = blank(340.0, 74.0, k)
+        chip(mut p, 18.0, 24.0, if nowhere { "\u{E707}" } else { "\u{E753}" }, true, ink, mut t, k)
+        let _ = t.draw(mut p.canvas, .Strong, 64.0 * k, 37.0 * k, 260.0 * k, if nowhere { "Where are you?" } else { told }, ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Small, 64.0 * k, 54.0 * k, 260.0 * k, if nowhere { "Add your town in Settings, under Weather" } else { "The town is in Settings, under Weather" }, ink.text, 0.7)
+        return p
+    }
+    let days = std.num.min(s.days.len(), 5)
+    let p = blank(388.0, 412.0, k)
+    let _ = t.draw(mut p.canvas, .Hero, 18.0 * k, 52.0 * k, 140.0 * k, "${s.degrees}°", ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Strong, 20.0 * k, 77.0 * k, 160.0 * k, s.town, ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Small, 20.0 * k, 95.0 * k, 160.0 * k, float.weather.words(s.sky), ink.text, 0.7)
+    sun_path(mut p, s, ink, mut t, k)
+    let facts: Vec<(str, str)> = [("Feels", "${s.feels}°"), ("Wind", "${s.wind} km/h"), ("Humidity", "${s.damp}%")]
+    if s.air >= 0 { facts.push(("Air", float.weather.air_words(s.air).replace("Air is ", ""))) }
+    let x: f32 = 20.0
+    for (name, v) in facts {
+        let mid = t.draw(mut p.canvas, .Small, x * k, 121.0 * k, 90.0 * k, name, ink.text, 0.6)
+        x = t.draw(mut p.canvas, .Strong, mid + 6.0 * k, 121.0 * k, 100.0 * k, v, ink.text, 1.0) / k + 18.0
+    }
+    plate(mut p, EDGE, 134.0, 360.0, 134.0, ink, k)
+    let warm: Vec<f32> = []
+    for h in s.hours { warm.push(h.degrees.to_f32()) }
+    let (least, most) = reach(warm)
+    let line: Vec<f32> = []
+    for v in warm { line.push(0.32 + 0.68 * (v - least) / (most - least)) }
+    let kept = p.canvas.border(float.paint.area(EDGE * k, 134.0 * k, 360.0 * k, 134.0 * k), 12.0 * k)
+    let span: f32 = 332.0
+    let curve = hill(mut p.canvas, line, float.paint.area(28.0 * k, 188.0 * k, span * k, 56.0 * k), ink.accent, 1.1 * k, 1.0)
+    p.canvas.mend(kept)
+    for n in 0..6 {
+        let i = n * 2
+        if i >= s.hours.len() { break }
+        let along = span * i.to_f32() / (s.hours.len() - 1).to_f32()
+        let x = 28.0 + along
+        let y = curve[std.num.min((along * k).to_u64(), curve.len() - 1)] / k
+        let tx = std.num.max(x, 34.0)
+        float.weather.draw(mut p.canvas, s.hours[i].sky, s.hours[i].day, (tx - 12.0) * k, 137.0 * k, 24.0 * k, cloud(ink), 1.0)
+        p.canvas.dot(x * k, y * k, 3.2 * k, 0xFFFFFF, 1.0)
+        middle(mut p, .Strong, tx, y - 9.0, 40.0, "${s.hours[i].degrees}°", ink.text, 1.0, mut t, k)
+        middle(mut p, .Small, tx, 261.0, 40.0, if n == 0 { "Now" } else if s.hours[i].rain >= 20 { "${s.hours[i].rain}%" } else { s.hours[i].at }, if n > 0 && s.hours[i].rain >= 20 { 0x7CC0FF } else { ink.text }, if n > 0 && s.hours[i].rain >= 20 { 1.0 } else { 0.65 }, mut t, k)
+    }
+    let ends: Vec<f32> = []
+    for n in 0..days { ends.push(s.days[n].low.to_f32()); ends.push(s.days[n].high.to_f32()) }
+    let (cold, hot) = reach(ends)
+    for n in 0..days {
+        let x = EDGE + n.to_f32() * 72.0
+        let mid = x + 36.0
+        let low = s.days[n].low.to_f32()
+        let high = s.days[n].high.to_f32()
+        if n == 0 { plate(mut p, x, 275.0, 70.0, 133.0, ink, k) }
+        middle(mut p, if n == 0 { .Strong } else { .Small }, mid, 293.0, 66.0, if n == 0 { "Today" } else { float.weather.weekday(s.days[n].name) }, ink.text, if n == 0 { 1.0 } else { 0.75 }, mut t, k)
+        float.weather.draw(mut p.canvas, s.days[n].sky, true, (mid - 13.0) * k, 296.0 * k, 26.0 * k, cloud(ink), 1.0)
+        let rail = float.paint.area((mid - 2.5) * k, 331.0 * k, 5.0 * k, 64.0 * k)
+        p.canvas.fill(rail, 2.5 * k, ink.text, 0.12)
+        let a = 331.0 + 58.0 * (hot - high) / (hot - cold)
+        let b = 337.0 + 58.0 * (hot - low) / (hot - cold)
+        let part = float.paint.area((mid - 2.5) * k, a * k, 5.0 * k, (b - a) * k)
+        p.canvas.rise(part, part.y, 2.5 * k, heat(high, cold, hot), heat(low, cold, hot), 1.0)
+        let _ = t.draw(mut p.canvas, .Strong, (mid + 8.0) * k, (a + 9.0) * k, 30.0 * k, "${s.days[n].high}°", ink.text, 1.0)
+        let _ = ending(mut p, .Small, mid - 7.0, b, 30.0, "${s.days[n].low}°", ink.text, 0.65, mut t, k)
+    }
+    p
+}
+
+fn reach(all: [f32]) -> (f32, f32) {
+    if all.is_empty() { return (0.0, 1.0) }
+    let low = all[0]
+    let high = all[0]
+    for v in all { if v < low { low = v }; if v > high { high = v } }
+    (low, if high - low < 1.0 { low + 1.0 } else { high })
+}
+
+pub fn hill(mut c: float.paint.Canvas, history: [f32], b: float.paint.Box2, rgb: u32, thick: f32, alpha: f32) -> Vec<f32> {
+    if history.len() < 2 { return [] }
+    let most: f32 = 0.5
+    for v in history { if v > most { most = v } }
+    let curve: Vec<f32> = []
+    for i in 0..(b.w + 0.5).to_u64() {
+        let at = i.to_f32() / b.w * (history.len() - 1).to_f32()
+        let j = std.num.min(at.to_u64(), history.len() - 2)
+        let f = float.paint.ease(0.0, 1.0, at - j.to_f32())
+        curve.push(b.y + b.h * (1.0 - (history[j] + (history[j + 1] - history[j]) * f) / most))
+    }
+    c.slope(b, curve, rgb, 0.42 * alpha)
+    for i in 1..(curve.len() + 2) / 3 { c.stick(float.paint.at(b.x + (i * 3 - 3).to_f32(), curve[i * 3 - 3]), float.paint.at(b.x + (i * 3).to_f32(), curve[std.num.min(i * 3, curve.len() - 1)]), thick, thick, rgb, alpha) }
+    curve
+}

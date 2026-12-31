@@ -1,0 +1,78 @@
+/// Notifications, read from the store Windows keeps them in; nothing in it is ever changed.
+namespace float.news
+
+const ASK: str = "select n.Id, h.PrimaryId, n.Payload, n.ArrivalTime from Notification n join NotificationHandler h on h.RecordId = n.HandlerId where n.Type = 'toast' order by n.ArrivalTime desc limit 40"
+
+fn ended(text: str) -> Vec<u8> {
+    let out: Vec<u8> = std.bytes.of_str(text)
+    out.push(0)
+    out
+}
+
+fn column(row: u64, n: i32) -> str needs { float.win.Win } {
+    let at = float.win.Win.sql_blob(row, n)
+    let size = float.win.Win.sql_size(row, n)
+    if at == 0 || size <= 0 || size > 200_000 { return "" }
+    let raw: Vec<u8> = Vec.filled(size.to_u64(), 0)
+    float.win.Win.read_bytes(mut raw, at, size.to_u64())
+    std.text.from_utf8_lossy(raw)
+}
+
+pub fn read(file: str, away: i64) -> Vec<float.panel.Note> needs { float.win.Win } {
+    let out: Vec<float.panel.Note> = []
+    let base: u64 = 0
+    if float.win.Win.sql_open(ended(file), mut base, 1, 0) == 0 {
+        let row: u64 = 0
+        if float.win.Win.sql_prepare(base, ended(ASK), -1, mut row, 0) == 0 {
+            while float.win.Win.sql_step(row) == 100 {
+                let (title, body, link) = parts(column(row, 2))
+                if title.is_empty() { continue }
+                out.push(float.panel.Note { app: column(row, 1), title, body, link, rings: rings(column(row, 2)), id: float.win.Win.sql_number(row, 0), at: float.win.Win.sql_number(row, 3) / 600_000_000 - 194_074_560 + away })
+            }
+        }
+        let _ = float.win.Win.sql_finish(row)
+    }
+    let _ = float.win.Win.sql_close(base)
+    out
+}
+
+fn clean(text: str) -> str { text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#10;", " ").replace("&#xA;", " ").replace("\r", "").replace("\n", " ").replace("&amp;", "&").trim() }
+
+pub fn parts(xml: str) -> (str, str, str) {
+    let found: Vec<str> = []
+    for piece in xml.split("<text") {
+        if found.is_empty() && !piece.contains("</text>") { continue }
+        let from_ = piece.find(">") catch { _ => continue }
+        let to = piece.find("</text>") catch { _ => continue }
+        if to <= from_ { continue }
+        let words = clean(piece[from_ + 1..to])
+        if !words.is_empty() && !piece[0..from_].contains("attribution") { found.push(words) }
+    }
+    let link = ""
+    let cut = xml.split("launch=\"")
+    if cut.len() > 1 && cut[1].starts_with("https://") { link = clean(cut[1].split("\"")[0]) }
+    if found.is_empty() { return ("", "", link) }
+    let title = found[0].clone()
+    let body = ""
+    for i in 1..found.len() { if !body.is_empty() { body.push(" ") }; body.push(found[i]) }
+    (title, body, link)
+}
+
+pub fn rings(xml: str) -> bool {
+    for kind in ["incomingCall", "alarm", "reminder"] { if xml.contains("scenario=\"$kind\"") || xml.contains("scenario='$kind'") { return true } }
+    false
+}
+
+test "calls and alarms are told from other notifications" {
+    assert rings("<toast scenario=\"incomingCall\"><visual/></toast>") && rings("<toast launch='a' scenario='alarm'>")
+    assert !rings("<toast scenario=\"default\"><text>alarm</text></toast>")
+}
+
+test "the words are taken out of a notification" {
+    let (title, body, link) = parts("<toast launch=\"https://x.test/a?b=1&amp;c=2\"><visual><binding template=\"ToastGeneric\"><text>Ola &amp; Jan</text><text hint-maxLines=\"2\">See you\nat nine</text><text placement=\"attribution\">via Mail</text></binding></visual></toast>")
+    assert title == "Ola & Jan"
+    assert body == "See you at nine"
+    assert link == "https://x.test/a?b=1&c=2"
+    let (none, _, _) = parts("<toast><audio/></toast>")
+    assert none.is_empty()
+}

@@ -1,0 +1,290 @@
+/// Text: each glyph is rasterised once by GDI, cached as coverage, and blended by the renderer.
+namespace float.text
+
+@derive(Copy)
+struct Glyph { at: u64, w: u64, h: u64, left: f32, top: f32, advance: f32 }
+
+struct Face { handles: Vec<u64>, rulers: Vec<u64>, glyphs: Map<u32, Glyph>, runs: Map<str, Glyph> }
+
+@derive(Copy, Eq)
+pub enum Style { Body, Strong, Small, Code, Title, Figure, Icon, Tiny, Hero, Glyph }
+
+pub struct Type { dc: u64 = 0, faces: Vec<Face> = [], coverage: Vec<u8> = [], firm: bool = false, words: Map<str, str> = Map.new(), foreign: bool = false, mirrors: bool = false }
+
+const FINE: f32 = 16.0
+const STEPS: u64 = 4
+const FALLBACKS: [str; 6] = ["Segoe UI Symbol", "Microsoft YaHei UI", "Nirmala UI", "Segoe UI", "Leelawadee UI", "Segoe UI Emoji"]
+const MOST: u64 = 4_000_000
+
+fn make(name: str, px: f32, weight: i32) -> u64 needs { float.win.Win } {
+    let face = float.win.wide(name)
+    float.win.Win.create_font(-(px + 0.5).to_i32(), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face)
+}
+
+fn installed(dc: u64, name: str) -> bool needs { float.win.Win } {
+    let font = make(name, 12.0, 400)
+    let old = float.win.Win.select(dc, font)
+    let units: [u16; 64] = [0; 64]
+    let n = float.win.Win.face_name(dc, 64, mut units)
+    let _ = float.win.Win.select(dc, old)
+    let _ = float.win.Win.delete(font)
+    n > 1 && std.utf16.utf16_to_utf8_lossy(units[0..n.to_u64() - 1]) == name
+}
+
+fn first(dc: u64, wanted: str, other: str) -> str needs { float.win.Win } { if installed(dc, wanted) { wanted.clone() } else { other.clone() } }
+
+fn family(name: str, px: f32, weight: i32) -> Face needs { float.win.Win } {
+    let handles: Vec<u64> = [make(name, px, weight)]
+    let rulers: Vec<u64> = [make(name, px * FINE, weight)]
+    for other in FALLBACKS {
+        handles.push(make(other, px, weight))
+        rulers.push(make(other, px * FINE, weight))
+    }
+    Face { handles: move handles, rulers: move rulers, glyphs: Map.new(), runs: Map.new() }
+}
+
+pub fn Type.load(scale: f32, own: str) -> Type needs { float.win.Win } {
+    let dc = float.win.Win.create_dc(0)
+    let mine = !own.is_empty() && installed(dc, own)
+    let text = if mine { own.clone() } else { first(dc, "Segoe UI Variable Text", "Segoe UI") }
+    let strong = if mine { own.clone() } else { first(dc, "Segoe UI Variable Text Semibold", "Segoe UI Semibold") }
+    let display = if mine { own.clone() } else { first(dc, "Segoe UI Variable Display Semib", "Segoe UI Semibold") }
+    let icons = first(dc, "Segoe Fluent Icons", "Segoe MDL2 Assets")
+    let faces: Vec<Face> = []
+    faces.push(family(text, 14.0 * scale, 400))
+    faces.push(family(strong, 14.0 * scale, 600))
+    faces.push(family(text, 12.0 * scale, 400))
+    faces.push(family(first(dc, "Cascadia Mono", "Consolas"), 12.0 * scale, 400))
+    faces.push(family(display, 18.0 * scale, 600))
+    faces.push(family(display, 28.0 * scale, 600))
+    faces.push(family(icons, 16.0 * scale, 400))
+    faces.push(family(icons, 9.0 * scale, 400))
+    faces.push(family(display, 38.0 * scale, 600))
+    faces.push(family(icons, 23.0 * scale, 400))
+    Type { dc, faces: move faces }
+}
+
+pub fn Type.close(mut t: Type) needs { float.win.Win } {
+    let _ = float.win.Win.delete_dc(t.dc)
+    for face in t.faces {
+        for handle in face.handles { let _ = float.win.Win.delete(handle) }
+        for handle in face.rulers { let _ = float.win.Win.delete(handle) }
+    }
+    t.faces.clear()
+    t.coverage.clear()
+}
+
+fn index(style: Style) -> u64 {
+    match style { .Body => 0, .Strong => 1, .Small => 2, .Code => 3, .Title => 4, .Figure => 5, .Icon => 6, .Tiny => 7, .Hero => 8, .Glyph => 9 }
+}
+
+fn pick(dc: u64, face: Face, code: u32) -> u64 needs { float.win.Win } {
+    if code >= 0x10000 { return 0 }
+    for i in 0..face.handles.len() {
+        let _ = float.win.Win.select(dc, face.handles[i])
+        let found: [u16; 1] = [0]
+        let _ = float.win.Win.glyph_indices(dc, [code.to_u16()], 1, mut found, 1)
+        if found[0] != 0xFFFF { return i }
+    }
+    0
+}
+
+fn Type.glyph(mut t: Type, style: Style, code: u32) -> Glyph needs { float.win.Win } {
+    let slot = index(style)
+    if t.faces[slot].glyphs.lookup(code) is .Some(g) { return g }
+    let chosen = pick(t.dc, t.faces[slot], code)
+    let shown: u32 = if code >= 0x10000 { 0x25A1 } else { code }
+    let m = float.win.GlyphMetrics {}
+    let none: [u8; 0] = []
+    let _ = float.win.Win.select(t.dc, t.faces[slot].rulers[chosen])
+    let _ = float.win.Win.glyph(t.dc, shown, 0, mut m, 0, mut none, .{})
+    let advance = m.advance.to_f32() / FINE
+    let _ = float.win.Win.select(t.dc, t.faces[slot].handles[chosen])
+    let bytes = float.win.Win.glyph(t.dc, shown, float.win.GLYPH_GRAY_UNHINTED, mut m, 0, mut none, .{ a: STEPS.to_i16() })
+    let at = t.coverage.len()
+    let g = Glyph { at, w: 0, h: 0, left: 0.0, top: 0.0, advance }
+    if bytes != float.win.GDI_ERROR && bytes > 0 {
+        let raw: Vec<u8> = Vec.filled(bytes.to_u64(), 0)
+        let _ = float.win.Win.glyph(t.dc, shown, float.win.GLYPH_GRAY_UNHINTED, mut m, bytes, mut raw, .{ a: STEPS.to_i16() })
+        let w = m.w.to_u64()
+        let pitch = (w + 3) / 4 * 4
+        for row in 0..m.h.to_u64() {
+            for col in 0..w { t.coverage.push(raw[row * pitch + col]) }
+        }
+        g = Glyph { at, w, h: m.h.to_u64(), left: m.left.to_f32(), top: m.top.to_f32(), advance }
+    }
+    t.faces[slot].glyphs.insert(code, g)
+    g
+}
+
+fn joined(c: u32) -> bool { (c >= 0x590 && c < 0x1100) || (c >= 0x1780 && c < 0x1800) || (c >= 0xFB1D && c < 0xFE00) || (c >= 0xFE70 && c < 0xFF00) || c >= 0x10000 }
+
+fn needs_shaping(text: str) -> Option<u32> {
+    for c in text.chars() { if joined(c) { return .Some(c) } }
+    .None
+}
+
+fn Type.run(mut t: Type, style: Style, text: str, first_: u32) -> Glyph needs { float.win.Win } {
+    let slot = index(style)
+    if t.faces[slot].runs.lookup(text) is .Some(g) { return g }
+    let chosen = if first_ >= 0x10000 { FALLBACKS.len() } else { pick(t.dc, t.faces[slot], first_) }
+    let units = float.win.wide(text)
+    let count = units.len().to_i32() - 1
+    let _ = float.win.Win.select(t.dc, t.faces[slot].handles[chosen])
+    let size = float.win.Point {}
+    let _ = float.win.Win.text_size(t.dc, units, count, mut size)
+    let w = std.num.min(size.x.to_u64() + 2, 3000)
+    let h = size.y.to_u64() + 2
+    let dc = float.win.Win.create_dc(0)
+    let bits: u64 = 0
+    let info = float.win.BitmapInfo { width: w.to_i32(), height: -h.to_i32() }
+    let bitmap = float.win.Win.create_bitmap(dc, info, 0, mut bits, 0, 0)
+    let _ = float.win.Win.select(dc, bitmap)
+    let _ = float.win.Win.select(dc, t.faces[slot].handles[chosen])
+    let _ = float.win.Win.text_paint(dc, 0xFFFFFF)
+    let _ = float.win.Win.text_ground(dc, 0)
+    let _ = float.win.Win.text_anchor(dc, if first_ >= 0x590 && first_ < 0x900 { 280 } else { 24 })
+    let rise = (h * 4 / 5).to_i32()
+    let _ = float.win.Win.text_out(dc, 0, rise, units, count)
+    let px: Vec<u32> = Vec.filled(w * h, 0)
+    let _ = float.win.Win.dib_bits(dc, bitmap, 0, h.to_u32(), mut px, mut info, 0)
+    let _ = float.win.Win.delete_dc(dc)
+    let _ = float.win.Win.delete(bitmap)
+    let g = Glyph { at: t.coverage.len(), w, h, left: 0.0, top: rise.to_f32(), advance: size.x.to_f32() }
+    for p in px { t.coverage.push(((((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255)) / 3).to_u8()) }
+    t.faces[slot].runs.insert(text.clone(), g)
+    g
+}
+
+fn lay(mut c: float.paint.Canvas, coverage: [u8], g: Glyph, x: f32, baseline: f32, limit: f32, rgb: u32, alpha: f32) {
+    let left = x.round().to_i64()
+    let top = (baseline - g.top).round().to_i64()
+    for row in 0..g.h {
+        let y = top + row.to_i64()
+        if y < 0 || y >= c.h.to_i64() { continue }
+        for col in 0..std.num.min(g.w, limit.to_u64()) {
+            let to_x = left + col.to_i64()
+            let v = coverage[g.at + row * g.w + col]
+            if v == 0 || to_x < 0 || to_x >= c.w.to_i64() { continue }
+            let to = y.to_u64() * c.w + to_x.to_u64()
+            c.px[to] = float.paint.over(c.px[to], rgb, v.to_f32() / 255.0 * alpha)
+        }
+    }
+}
+
+fn Type.tidy(mut t: Type) {
+    if t.coverage.len() < MOST { return }
+    for i in 0..t.faces.len() { t.faces[i].glyphs.clear(); t.faces[i].runs.clear() }
+    t.coverage.clear()
+}
+
+pub fn Type.turned(t: Type, text: str) -> str { if t.foreign { float.tongue.turn(t.words, text) ?? text.clone() } else { text.clone() } }
+
+pub fn Type.speaks(mut t: Type, words: Map<str, str>) { t.words = words.clone(); t.foreign = t.words.len() > 0 }
+
+pub fn Type.width(mut t: Type, style: Style, text: str) -> f32 needs { float.win.Win } {
+    if t.foreign && !(style is .Icon | .Tiny) && float.tongue.turn(t.words, text) is .Some(own) { return t.plain_width(style, own) }
+    t.plain_width(style, text)
+}
+
+fn Type.plain_width(mut t: Type, style: Style, text: str) -> f32 needs { float.win.Win } {
+    if needs_shaping(text) is .Some(c) { return t.run(style, text, c).advance }
+    let total: f32 = 0.0
+    for c in text.chars() { total += t.glyph(style, c).advance }
+    total
+}
+
+fn is_arrow(text: str) -> bool { text == "\u{E76C}" || text == "\u{E76B}" || text == "\u{E72B}" || text == "\u{E892}" || text == "\u{E893}" || text == "\u{E768}" }
+
+fn Type.plain_draw(mut t: Type, mut c: float.paint.Canvas, style: Style, x: f32, baseline: f32, limit: f32, text: str, rgb: u32, alpha: f32) -> f32 needs { float.win.Win } {
+    let end = t.set_down(mut c, style, x, baseline, limit, text, rgb, alpha)
+    if t.mirrors && end > x && !is_arrow(text) { let tall = t.glyph(style, 'M').h.to_f32() + 1.0; if style is .Icon | .Tiny { let h = t.glyph(style, 0xE713).h.to_f32(); c.upright.push(float.paint.area(x, baseline - h * 1.02, end - x, h * 1.16)) } else { let up = tall * 1.4; c.upright.push(float.paint.area(x - 1.0, baseline - up, end - x + 2.0, up * 1.38)) } }
+    end
+}
+
+pub fn Type.draw(mut t: Type, mut c: float.paint.Canvas, style: Style, x: f32, baseline: f32, limit: f32, text: str, rgb: u32, alpha: f32) -> f32 needs { float.win.Win } {
+    t.tidy()
+    if t.foreign && !(style is .Icon | .Tiny) && float.tongue.turn(t.words, text) is .Some(own) { return t.plain_draw(mut c, style, x, baseline, limit, own, rgb, alpha) }
+    t.plain_draw(mut c, style, x, baseline, limit, text, rgb, alpha)
+}
+
+fn Type.set_down(mut t: Type, mut c: float.paint.Canvas, style: Style, x: f32, baseline: f32, limit: f32, text: str, rgb: u32, alpha: f32) -> f32 needs { float.win.Win } {
+    if needs_shaping(text) is .Some(code) {
+        let g = t.run(style, text, code)
+        lay(mut c, t.coverage, g, x, baseline, std.num.max(limit, 0.0), rgb, if t.firm { std.num.min(alpha * 1.6, 1.0) } else { alpha })
+        return x + std.num.min(g.advance, limit)
+    }
+    let dots = t.glyph(style, 0x2026)
+    let fits = t.plain_width(style, text) <= limit
+    let alpha = if t.firm { std.num.min(alpha * 1.6, 1.0) } else { alpha }
+    let pen = x
+    for ch in text.chars() {
+        let g = t.glyph(style, ch)
+        if !fits && pen + g.advance + dots.advance > x + limit {
+            stamp(mut c, t.coverage, dots, pen, baseline, rgb, alpha)
+            return pen + dots.advance
+        }
+        stamp(mut c, t.coverage, g, pen, baseline, rgb, alpha)
+        pen += g.advance
+    }
+    pen
+}
+
+fn stamp(mut c: float.paint.Canvas, coverage: [u8], g: Glyph, pen: f32, baseline: f32, rgb: u32, alpha: f32) {
+    if g.w == 0 { return }
+    let fine = (pen * STEPS.to_f32() + g.left + 0.5).floor().to_i64()
+    let steps = STEPS.to_i64()
+    let left = (fine.to_f32() / STEPS.to_f32()).floor().to_i64()
+    let phase = fine - left * steps
+    let top = (baseline - g.top + 0.5).floor().to_i64()
+    let wide = (g.w.to_i64() + phase + steps - 1) / steps
+    for row in 0..g.h {
+        let y = top + row.to_i64()
+        if y < 0 || y >= c.h.to_i64() { continue }
+        for col in 0..wide.to_u64() {
+            let x = left + col.to_i64()
+            if x < 0 || x >= c.w.to_i64() { continue }
+            let sum: u32 = 0
+            for j in 0..STEPS {
+                let at = col.to_i64() * steps - phase + j.to_i64()
+                if at >= 0 && at < g.w.to_i64() { sum += coverage[g.at + row * g.w + at.to_u64()].to_u32() }
+            }
+            if sum == 0 { continue }
+            let to = y.to_u64() * c.w + x.to_u64()
+            c.px[to] = float.paint.over(c.px[to], rgb, sum.to_f32() / (64.0 * STEPS.to_f32()) * alpha)
+        }
+    }
+}
+
+pub fn Type.wrap(mut t: Type, style: Style, text: str, limit: f32) -> Vec<str> needs { float.win.Win } {
+    let out: Vec<str> = []
+    for paragraph in text.split("\n") {
+        let line = ""
+        let used: f32 = 0.0
+        for word in paragraph.split(" ") {
+            let gap = if line.is_empty() { 0.0 } else { t.width(style, " ") }
+            let wide = t.width(style, word)
+            if used + gap + wide <= limit {
+                if gap > 0.0 { line.push(" ") }
+                line.push(word)
+                used += gap + wide
+                continue
+            }
+            if !line.is_empty() { out.push(line.clone()) }
+            line = ""
+            used = 0.0
+            for c in word.chars() {
+                let step = t.glyph(style, c).advance
+                if used + step > limit {
+                    out.push(line.clone())
+                    line = ""
+                    used = 0.0
+                }
+                std.text.push_char(mut line, c)
+                used += step
+            }
+        }
+        out.push(line)
+    }
+    out
+}

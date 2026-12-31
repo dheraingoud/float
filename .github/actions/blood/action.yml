@@ -1,0 +1,15 @@
+name: Install Blood
+description: Downloads one fixed version of Blood, compares it with its checksum and puts it on the path
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        BLOOD: 0.0.28
+        BLOOD_SHA256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+      run: |
+        $zip = "$env:RUNNER_TEMP\blood.zip"
+        Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD/blood-$env:BLOOD-windows-x86_64.zip" -OutFile $zip
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:BLOOD_SHA256) { throw "Blood does not match its checksum" }
+        Expand-Archive $zip "$env:RUNNER_TEMP\blood"
+        (Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH

@@ -1,0 +1,151 @@
+/// The Windows clipboard: reading what was copied, putting things back, saving pictures and sealing the list for this user.
+namespace float.clips
+
+const PNG: float.shell.Guid = float.shell.Guid { a: 0x557cf406, b: 0x1a04, c: 0x11d3, d: [0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] }
+
+@repr(C) @derive(Copy)
+pub struct Blob { size: u32 = 0, pad: u32 = 0, at: u64 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Ignition { version: u32 = 1, pad: u32 = 0, callback: u64 = 0, no_thread: i32 = 0, no_codecs: i32 = 0 }
+
+fn paint_engine() needs { float.win.Win } {
+    let token: u64 = 0
+    let _ = float.win.Win.gdip_start(mut token, .{}, 0)
+}
+
+fn opened(hwnd: u64) -> bool needs { float.win.Win } {
+    for _ in 0..8 {
+        if float.win.Win.clipboard_open(hwnd) != 0 { return true }
+        float.win.Win.sleep(25)
+    }
+    false
+}
+
+fn asks_for_privacy() -> bool needs { float.win.Win } {
+    for name in ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"] { if float.win.Win.clipboard_has(float.win.Win.clipboard_format(float.win.wide(name))) != 0 { return true } }
+    let memory = float.win.Win.clipboard_get(float.win.Win.clipboard_format(float.win.wide("CanIncludeInClipboardHistory")))
+    if memory == 0 || float.win.Win.memory_size(memory) < 4 { return false }
+    let raw: [u8; 4] = [0; 4]
+    float.win.Win.read_bytes(mut raw, float.win.Win.memory_lock(memory), 4)
+    let _ = float.win.Win.memory_unlock(memory)
+    raw[0] == 0
+}
+
+fn words() -> str needs { float.win.Win } {
+    let memory = float.win.Win.clipboard_get(13)
+    if memory == 0 { return "" }
+    let n = std.num.min(float.win.Win.memory_size(memory) / 2, 100_000)
+    let units: Vec<u16> = Vec.filled(n + 1, 0)
+    let _ = float.win.Win.text_from(mut units, float.win.Win.memory_lock(memory), n.to_i32() + 1)
+    let _ = float.win.Win.memory_unlock(memory)
+    let end = units.find_index({ u => u == 0 }) ?? 0
+    std.utf16.utf16_to_utf8_lossy(units.view_of()[0..end])
+}
+
+pub fn dropped(drop: u64) -> Vec<str> needs { float.win.Win } {
+    let out: Vec<str> = []
+    let none: [u16; 1] = [0]
+    let n = float.win.Win.drop_file(drop, 0xFFFF_FFFF, mut none, 0)
+    for i in 0..std.num.min(n, 100) {
+        let units: Vec<u16> = Vec.filled(1024, 0)
+        let got = float.win.Win.drop_file(drop, i, mut units, 1024)
+        out.push(float.win.text(units, got.to_i32()))
+    }
+    out
+}
+
+pub fn save(bitmap: u64, file: str) -> bool needs { float.win.Win } {
+    paint_engine()
+    let image: u64 = 0
+    if float.win.Win.gdip_from(bitmap, 0, mut image) != 0 || image == 0 { return false }
+    let done = float.win.Win.gdip_save(image, float.win.wide(file), PNG, 0) == 0
+    let _ = float.win.Win.gdip_free(image)
+    done
+}
+
+pub fn joined(all: [str]) -> str {
+    let out = ""
+    for a in all { if !out.is_empty() { out.push("\n") }; out.push(a) }
+    out
+}
+
+pub fn take(folder: str, minutes: i64, name: str) -> Option<float.kept.Item> needs { float.win.Win } {
+    if !opened(0) { return .None }
+    defer { let _ = float.win.Win.clipboard_close() }
+    if asks_for_privacy() { return .None }
+    let drop = float.win.Win.clipboard_get(15)
+    if drop != 0 {
+        let files = dropped(drop)
+        if !files.is_empty() { return .Some(float.kept.Item { kind: .Files, text: joined(files), at: minutes }) }
+    }
+    let text = words()
+    if !text.trim().is_empty() { return if float.kept.secret(text) { .None } else { .Some(float.kept.Item { kind: float.kept.kind_of(text), text, at: minutes }) } }
+    let bitmap = float.win.Win.clipboard_get(2)
+    if bitmap == 0 { return .None }
+    let about: Vec<u8> = Vec.filled(32, 0)
+    let _ = float.win.Win.object(bitmap, 32, mut about)
+    let w = about[4].to_u32() | (about[5].to_u32() << 8)
+    let h = about[8].to_u32() | (about[9].to_u32() << 8)
+    let file = "$folder\\$name.png"
+    if w == 0 || h == 0 || !save(bitmap, file) { return .None }
+    .Some(float.kept.Item { kind: .Picture, text: "Picture", file, at: minutes, w, h })
+}
+
+fn hand_over(format: u32, bytes: [u8]) needs { float.win.Win } {
+    let memory = float.win.Win.memory_new(2, bytes.len())
+    if memory == 0 { return }
+    float.win.Win.write_bytes(float.win.Win.memory_lock(memory), bytes, bytes.len())
+    let _ = float.win.Win.memory_unlock(memory)
+    let _ = float.win.Win.clipboard_set(format, memory)
+}
+
+pub fn file_list(files: [str]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(20, 0)
+    out[0] = 20
+    out[16] = 1
+    for f in files { for u in float.win.wide(f) { out.push((u & 255).to_u8()); out.push((u >> 8).to_u8()) } }
+    out.push(0)
+    out.push(0)
+    out
+}
+
+pub fn give(hwnd: u64, item: float.kept.Item) needs { float.win.Win } {
+    if item.kind is .Text | .Link | .Colour { float.clipboard.put(hwnd, item.text); return }
+    if !opened(hwnd) { return }
+    let _ = float.win.Win.clipboard_empty()
+    if item.kind is .Files { hand_over(15, file_list(item.text.split("\n"))) } else {
+        paint_engine()
+        let image: u64 = 0
+        if float.win.Win.gdip_load(float.win.wide(item.file), mut image) == 0 {
+            let bitmap: u64 = 0
+            if float.win.Win.gdip_bitmap(image, mut bitmap, 0xFFFF_FFFF) == 0 { let _ = float.win.Win.clipboard_set(2, bitmap) }
+            let _ = float.win.Win.gdip_free(image)
+        }
+        hand_over(15, file_list([item.file.clone()]))
+    }
+    let _ = float.win.Win.clipboard_close()
+}
+
+pub fn seal(bytes: [u8], close: bool) -> Vec<u8> needs { float.win.Win } {
+    if bytes.is_empty() { return [] }
+    let memory = float.win.Win.memory_new(0, bytes.len())
+    if memory == 0 { return [] }
+    float.win.Win.write_bytes(memory, bytes, bytes.len())
+    let from_ = Blob { size: bytes.len().to_u32(), at: memory }
+    let to = Blob {}
+    let ok = if close { float.win.Win.vault_close(from_, 0, 0, 0, 0, 1, mut to) } else { float.win.Win.vault_open(from_, 0, 0, 0, 0, 1, mut to) }
+    let _ = float.win.Win.memory_free(memory)
+    if ok == 0 || to.at == 0 { return [] }
+    let out: Vec<u8> = Vec.filled(to.size.to_u64(), 0)
+    float.win.Win.read_bytes(mut out, to.at, to.size.to_u64())
+    let _ = float.win.Win.memory_free(to.at)
+    out
+}
+
+test "a list of files has the shape Windows expects" {
+    let b = file_list(["C:\\a", "D:\\b"])
+    assert b.len() == 20 + 10 + 10 + 2
+    assert b[20] == 67
+    assert b[b.len() - 1] == 0
+}

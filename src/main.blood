@@ -1,0 +1,363 @@
+/// Float: a taskbar for Windows that you build yourself from panes.
+namespace float
+
+@derive(std.Json)
+struct Saved { pins: Vec<float.dock.Pin> = [], layout: float.layout.Layout = .{}, look: float.prefs.Look = .{}, recent: Vec<str> = [], texts: float.prefs.Texts = .{}, diary: float.app.Diary = .{}, slots: Vec<float.start.Slot> = [] }
+
+pub fn own_path() -> str needs { float.win.Win } {
+    let path: Vec<u16> = Vec.filled(1024, 0)
+    let n = float.win.Win.module_path(0, mut path, 1024)
+    float.win.text(path, n.to_i32())
+}
+
+fn folder() -> str needs { std.sys.Env } { "${std.sys.Env.var("USERPROFILE") ?? "."}\\.float" }
+
+fn windows_pins() -> Vec<float.dock.Pin> needs { std.sys.Env, std.sys.Fs, float.shell.Ole, float.shell.Call } {
+    let out: Vec<float.dock.Pin> = []
+    let dir = "${std.sys.Env.var("APPDATA") ?? ""}\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"
+    let files = std.sys.Fs.list(dir) catch { _ => return out }
+    for f in files {
+        if !f.name.lower().ends_with(".lnk") { continue }
+        let link = "$dir\\${f.name}"
+        let (path, app) = float.shell.link(link)
+        out.push(float.dock.Pin { name: f.name[0..f.name.len() - 4].clone(), link, path, app })
+    }
+    out
+}
+
+fn apply(mut a: float.app.App, saved: Saved) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if std.json.encode(saved.pins) != std.json.encode(a.dock.pins()) { a.forget_apps(); for pin in saved.pins { a.dock.add_pin(pin) } }
+    a.layout = saved.layout.clone()
+    a.texts = saved.texts.clone()
+    a.set_look(saved.look)
+    a.sync()
+}
+
+fn reload(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
+    let saved = try { std.json.decode<Saved>(std.sys.Fs.read_text("${folder()}\\float.json")?)? } catch { _ => return }
+    if !saved.look.screens { a.quit = true; return }
+    apply(mut a, joined(saved, own_of(a.place_no)))
+}
+
+@derive(std.Json)
+struct Own { has: u8 = 0, pins: Vec<float.dock.Pin> = [], layout: float.layout.Layout = .{}, look: float.prefs.Look = .{} }
+
+fn joined(main_: Saved, own: Own) -> Saved {
+    let out = main_.clone()
+    if own.has & 1 != 0 { out.layout = own.layout.clone(); out.look = own.look; out.look.screens = main_.look.screens }
+    if own.has & 2 != 0 { out.pins = own.pins.clone() }
+    out
+}
+
+fn own_of(n: u64) -> Own needs { std.sys.Env, std.sys.Fs } { try { std.json.decode<Own>(std.sys.Fs.read_text("${folder()}\\screen-$n.json")?)? } catch { _ => Own {} } }
+
+fn keep_own(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs } {
+    let was = own_of(a.place_no)
+    let first = try { std.json.decode<Saved>(std.sys.Fs.read_text("${folder()}\\float.json")?)? } catch { _ => return }
+    if a.tuned { was.has |= 1; was.layout = a.layout.clone(); was.look = a.look; a.tuned = false }
+    if was.has & 2 != 0 || std.json.encode(a.dock.pins()) != std.json.encode(first.pins) { was.has |= 2; was.pins = a.dock.pins() }
+    if was.has != 0 { std.sys.write_text("${folder()}\\screen-${a.place_no}.json", std.json.encode(was)) catch { _ => {} } }
+}
+
+fn all_of(a: float.app.App) -> Saved { Saved { pins: a.dock.pins(), layout: a.layout.clone(), look: a.look, recent: a.start.recent.clone(), texts: a.texts.clone(), diary: a.diary.clone(), slots: a.start.slots.clone() } }
+
+fn newest_copy() -> str needs { std.sys.Fs, float.win.Win } {
+    let best = ""
+    let at: i64 = 0
+    for name in ["Personal", "{374DE290-123F-4565-9164-39C4925E467B}"] {
+        let dir = float.finder.folder(name)
+        for f in std.sys.Fs.list(dir) catch { _ => continue } {
+            if !f.name.starts_with("Float settings") || !f.name.ends_with(".json") { continue }
+            let when = (std.sys.Fs.stat("$dir\\${f.name}") catch { _ => continue }).modified.ns
+            if when > at { at = when; best = "$dir\\${f.name}" }
+        }
+    }
+    best
+}
+
+fn grant(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
+    let wish = a.wish
+    a.wish = 0
+    match wish {
+        1 => {
+            let copy = all_of(a)
+            copy.diary = .{}
+            copy.recent.clear()
+            let file = "${float.finder.folder("Personal")}\\Float settings.json"
+            let done = try { std.sys.write_text(file, std.json.encode(copy))?; true } catch { _ => false }
+            a.finish()
+            a.say(if done { "Saved in Documents as Float settings" } else { "Windows did not let Float write to Documents" })
+        }
+        2 => {
+            let saved = try { std.json.decode<Saved>(std.sys.Fs.read_text(newest_copy())?)? } catch { _ => { a.finish(); a.say("No saved copy in Documents or Downloads"); return } }
+            a.finish()
+            apply(mut a, saved)
+            a.changed = true
+            a.say("Your saved settings are back")
+        }
+        3 | 4 => {
+            remember(mut a)
+            let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(own_path()), float.win.wide(if wish == 3 { "install" } else { "uninstall" }), 0, 0)
+            a.quit = true
+        }
+        5 => {
+            std.sys.Fs.remove("${folder()}\\screen-${a.place_no}.json") catch { _ => {} }
+            a.finish()
+            a.tuned = false
+            reload(mut a)
+        }
+        _ => {}
+    }
+}
+
+fn on_path(names: [str]) -> str needs { std.sys.Env, std.sys.Fs } {
+    for dir in (std.sys.Env.var("PATH") ?? "").split(";") { for n in names { let file = "${dir.trim()}\\$n"; if !dir.trim().is_empty() && (std.sys.Fs.exists(file) catch { _ => false }) { return file } } }
+    ""
+}
+
+fn restore(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.greets = !(std.sys.Fs.exists("${folder()}\\float.json") catch { _ => true })
+    let saved = try { std.json.decode<Saved>(std.sys.Fs.read_text("${folder()}\\float.json")?)? } catch { _ => Saved { pins: windows_pins(), layout: float.layout.preset(0), look: float.prefs.Look { when: if float.tray.hides() { 1 } else { 0 } } } }
+    if a.second { saved = joined(saved, own_of(a.place_no)) }
+    for pin in saved.pins { a.dock.add_pin(pin) }
+    a.layout = saved.layout.clone()
+    a.start.recent = saved.recent.clone()
+    a.start.slots = saved.slots.clone()
+    a.texts = saved.texts.clone()
+    a.diary = saved.diary.clone()
+    a.desk_.folder = folder()
+    a.post = .{ claude: on_path(["claude.exe"]), codex: on_path(["codex.exe", "codex.cmd"]), home: std.sys.Env.var("USERPROFILE") ?? "" }
+    a.load.adapter = saved.texts.adapter.clone()
+    a.own_words = std.sys.Fs.read_text("${folder()}\\words.txt") catch { _ => "" }
+    a.installed = float.install.is_installed(own_path())
+    a.desk_.home = std.sys.Env.var("USERPROFILE") ?? ""
+    let sealed = std.sys.Fs.read("${folder()}\\kept.bin") catch { _ => [] }
+    let open = float.clips.seal(sealed, false)
+    let stash = std.json.decode<float.app.Stash>(std.text.from_utf8_lossy(open)) catch { _ => float.app.Stash {} }
+    a.desk_.kept = stash.items.clone()
+    let look = saved.look
+    look.startup = float.install.starts()
+    a.set_look(look)
+    a.sync()
+}
+
+fn remember(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs } {
+    if a.second { keep_own(mut a); return }
+    try {
+        std.sys.Fs.make_dir_all(folder())?
+        std.sys.write_text("${folder()}\\float.json", std.json.encode(all_of(a)))?
+    } catch { _ => {} }
+}
+
+fn foreign(ours: bool, hwnd: u64, id: u32, timer: u64) -> bool { (hwnd != 0 && !ours) || (id == 0x0113 && (hwnd == 0 || timer == 0 || timer > 3)) }
+
+test "a timer that Windows set for itself is not taken for the heartbeat" {
+    assert foreign(true, 5, 0x0113, 9000)
+    assert foreign(false, 0, 0x0113, 1)
+    assert foreign(false, 7, 0x0100, 0)
+    assert !foreign(true, 5, 0x0113, 1)
+    assert !foreign(true, 5, 0x0100, 65)
+    assert !foreign(false, 0, 0x0012, 0)
+}
+
+fn handle(mut a: float.app.App, m: float.win.Message) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if foreign(a.ours(m.hwnd) || (a.keys != 0 && m.hwnd == a.keys), m.hwnd, m.id, m.wparam) { let _ = float.win.Win.translate(m); let _ = float.win.Win.dispatch(m); return }
+    if m.id >= 0x0200 && m.id <= 0x0208 { a.moved(m.hwnd, (m.lparam & 0xFFFF).to_i16().to_i32(), ((m.lparam >> 16) & 0xFFFF).to_i16().to_i32()) }
+    match m.id {
+        0x0200 => a.mouse_move()
+        0x0201 | 0x0207 => a.press()
+        0x0202 => a.release(false)
+        0x0208 => a.release(true)
+        0x0205 => a.right_click()
+        0x020A => a.wheeled((m.wparam >> 16).to_u16().to_i16().to_i32())
+        0x02A3 => a.mouse_leave()
+        0x0113 => if m.wparam == 3 { a.dance() } else if m.wparam == 2 { a.click_away() } else { a.beats += 1; if a.beats % 5 == 0 { a.scan() }; a.heartbeat() }
+        0x0233 => {
+            let at = float.win.Point {}
+            let _ = float.win.Win.drop_at(m.wparam, mut at)
+            a.moved(m.hwnd, at.x, at.y)
+            a.drop_files(m.wparam)
+        }
+        0x031D => a.clip_news()
+        0x0100 => a.key_down(m.wparam.to_u32())
+        0x0102 => a.typed(m.wparam.to_u16())
+        0x0104 => if m.lparam & 0x2000_0000 == 0 { a.key_down(m.wparam.to_u32()) }
+        0x0106 => if m.lparam & 0x2000_0000 == 0 { a.typed(m.wparam.to_u16()) }
+        0x8004 => a.guest_word(m.wparam, m.lparam.to_u64())
+        0x8003 => a.key_news(m.wparam, m.lparam)
+        0x0012 => a.quit = true
+        _ => if m.id == a.news && m.id != 0 {
+            a.unseen = true
+            if m.wparam == 0x8006 { a.flash(m.lparam.to_u64()) }
+        }
+    }
+    let _ = float.win.Win.translate(m)
+    if m.id == 0x000F || m.id > 0xBFFF { let _ = float.win.Win.dispatch(m) }
+}
+
+fn keep_falls() needs { std.sys.Env, std.sys.Fs, float.win.Win } {
+    std.sys.Fs.make_dir_all(folder()) catch { _ => {} }
+    let file = float.win.Win.open_device(float.win.wide("${folder()}\\stopped.txt"), 4, 3, 0, 4, 0x80, 0)
+    let _ = float.win.Win.std_handle(0xFFFF_FFF4, file)
+}
+
+fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float.frost.Glass, float.win.Win, float.shell.Ole, float.shell.Call, std.tasks.Tasks, std.sys.Env, std.sys.Fs } {
+    let _ = float.shell.Ole.init(0, 2)
+    let a = float.app.App.start()
+    let hwnd = a.main_window()
+    a.trial = alone && screen is .None
+    if screen is .Some(n) { let all = float.screens.others(); if n >= all.len() { return }; a.place_no = n; a.settle_on(all[n], float.win.Win.open_process(0x100000, 0, parent)) }
+    if !alone { a.keys = float.board.open() }
+    a.alone = alone || !float.tray.shown()
+    keep_falls()
+    restore(mut a)
+    if !a.alone { a.tray_was = float.tray.take() }
+    if !a.alone { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(own_path()), float.win.wide("guard ${float.win.Win.my_id()} $falls"), 0, 0) }
+    let orders: std.sync.Channel<float.icons.Order> = std.sync.Channel.new(0)
+    let icons: std.sync.Channel<float.icons.Icon> = std.sync.Channel.new(0)
+    let from_icons = icons.sink()
+    let wishes: std.sync.Channel<float.media.Wish> = std.sync.Channel.new(0)
+    let news: std.sync.Channel<float.media.News> = std.sync.Channel.new(0)
+    let from_media = news.sink()
+    let errands: std.sync.Channel<float.chores.Errand> = std.sync.Channel.new(0)
+    let long_errands: std.sync.Channel<float.chores.Errand> = std.sync.Channel.new(0)
+    let voices: std.sync.Channel<float.pipe.Heard> = std.sync.Channel.new(0)
+    let from_pipe = voices.sink()
+    let first = if alone { Option<u64>.None } else { float.pipe.open() }
+    let name = float.pipe.address()
+    let questions: std.sync.Channel<float.asker.Question> = std.sync.Channel.new(0)
+    let answers: std.sync.Channel<float.asker.Said> = std.sync.Channel.new(0)
+    let from_asker = answers.sink()
+    let post = a.post.clone()
+    let doors: std.sync.Channel<str> = std.sync.Channel.new(0)
+    let results: std.sync.Channel<float.chores.Done> = std.sync.Channel.new(0)
+    let from_chores = results.sink()
+    let from_long = results.sink()
+    let here = own_path()
+    let library_ = float.board.unpack(here[0..here.len() - float.desk.file_name(here).len() - 1], folder())
+    scope {
+        let loader = fork { float.icons.serve(here, orders, hwnd, from_icons) }
+        let asker = fork { float.asker.serve(post, questions, hwnd, from_asker) }
+        let porter = fork { if !alone { float.porter.serve(library_, doors) } }
+        let typist = fork { if !alone { float.board.serve(library_) } }
+        let runner = fork { float.chores.serve(errands, hwnd, from_chores) }
+        let plodder = fork { float.chores.serve(long_errands, hwnd, from_long) }
+        let listener = fork { if first is .Some(pipe) { float.pipe.listen(pipe, name, hwnd, from_pipe) } }
+        let player = fork { float.media.serve(wishes, hwnd, from_media) }
+        a.scan()
+        let _ = float.win.Win.shell_news(hwnd)
+        if screen is .None { let _ = float.win.Win.clipboard_watch(hwnd) }
+        let _ = float.win.Win.set_timer(hwnd, 1, 1000, 0)
+        a.step(0.0)
+        a.draw()
+        let watching = false
+        let swaying = false
+        let hosting = false
+        let saved_at: u64 = 0
+        let file = "${folder()}\\float.json"
+        while !a.quit {
+            if a.second { let at = float.app.changed_at(file); if saved_at != 0 && at != saved_at { reload(mut a) }; saved_at = at }
+            let m = float.win.Message {}
+            if !a.busy() && !a.pending() {
+                if float.win.Win.get_message(mut m, 0, 0, 0) <= 0 { break }
+                let _ = a.tick()
+                handle(mut a, m)
+            }
+            while float.win.Win.peek_message(mut m, 0, 0, 0, 1) != 0 { handle(mut a, m) }
+            while icons.try_recv() is .Ok(icon) { a.take_icon(move icon) }
+            while news.try_recv() is .Ok(n) { a.hear(move n) }
+            while voices.try_recv() is .Ok(h) { a.heard(h) }
+            while results.try_recv() is .Ok(d) { a.finished(move d) }
+            while answers.try_recv() is .Ok(s) { a.answered(s) }
+            for q in a.questions { let _ = questions.send(q.clone()) }
+            a.questions.clear()
+            for e in a.errands { let _ = if e.takes_long() { long_errands.send(e.clone()) } else { errands.send(e.clone()) } }
+            a.errands.clear()
+            for w in a.wishes { let _ = wishes.send(w) }
+            a.wishes.clear()
+            if (a.dancing() || a.isle_sways()) != swaying { swaying = !swaying; let _ = if swaying { float.win.Win.set_timer(hwnd, 3, 50, 0) } else { float.win.Win.kill_timer(hwnd, 3).to_u64() } }
+            if a.hosts() != hosting { hosting = !hosting; if hosting { let _ = doors.send("Shell_TrayWnd") } else { a.guests.clear(); let _ = float.win.Win.post(float.win.Win.find_titled(0, float.win.wide("Float tray")), 0x10, 0, 0) } }
+            for o in a.dock.orders { let _ = orders.send(o.clone()) }
+            a.dock.orders.clear()
+            if a.unseen { a.unseen = false; a.scan() }
+            if a.watched() != watching { watching = !watching; let _ = if watching { float.win.Win.set_timer(hwnd, 2, 60, 0) } else { float.win.Win.kill_timer(hwnd, 2).to_u64() } }
+            let dt = a.tick()
+            a.step(dt)
+            if a.wish != 0 { grant(mut a) }
+            if a.changed { a.changed = false; remember(mut a) }
+            if a.busy() { a.draw() }
+            a.pour_glass()
+            if a.busy() || a.pending() { let _ = float.win.Win.wait_for_frame() }
+        }
+        a.leave_agents()
+        a.leave()
+        if !a.alone { float.tray.give() }
+        float.win.Win.exit(0)
+        std.tasks.Task.cancel(move loader)
+        std.tasks.Task.cancel(move listener)
+        std.tasks.Task.cancel(move player)
+        std.tasks.Task.cancel(move runner)
+        std.tasks.Task.cancel(move plodder)
+        std.tasks.Task.cancel(move typist)
+        std.tasks.Task.cancel(move porter)
+        std.tasks.Task.cancel(move asker)
+    }
+    std.sync.Sink.release(move from_pipe)
+    std.sync.Channel.release(move voices)
+    std.sync.Sink.release(move from_chores)
+    std.sync.Channel.release(move results)
+    std.sync.Channel.release(move errands)
+    std.sync.Channel.release(move long_errands)
+    std.sync.Sink.release(move from_long)
+    std.sync.Channel.release(move doors)
+    std.sync.Sink.release(move from_asker)
+    std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move questions)
+    std.sync.Sink.release(move from_media)
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move wishes)
+    std.sync.Sink.release(move from_icons)
+    std.sync.Channel.release(move icons)
+    std.sync.Channel.release(move orders)
+}
+
+fn number(n: u64) -> u32 needs { std.sys.Env } { std.json.decode<u32>(std.sys.Env.arg(n) ?? "0") catch { _ => 0 } }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, float.win.Win, float.shell.Ole } {
+        let word = std.sys.Env.arg(0) ?? ""
+        if word == "guard" {
+            if float.tray.guard(number(1), number(2)) is .Some(n) { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(own_path()), float.win.wide("again $n"), 0, 0) }
+            return 0
+        }
+        if word == "restore" || word == "--restore" { float.install.close_running(); float.tray.give(); return 0 }
+        if word == "install" || word == "uninstall" {
+            let base = std.sys.Env.var("LOCALAPPDATA") ?? return 1
+            let menu = "${std.sys.Env.var("APPDATA") ?? return 1}\\Microsoft\\Windows\\Start Menu\\Programs"
+            if word == "install" { return if float.install.add(own_path(), base, menu) { 0 } else { 1 } }
+            float.install.remove(std.sys.Env.var("USERPROFILE") ?? return 1, base, menu)
+            return 0
+        }
+        if word.is_empty() && float.win.Win.find_titled(0, float.win.wide("Float keys")) != 0 { float.install.close_running(); float.win.Win.sleep(700) }
+        if word == "icons" { provide { std.Unsafe, float.shell.Call } { float.icons.help() }; return 0 }
+        if word == "status" { float.hook.status() catch { _ => {} }; return 0 }
+        if word == "hook" { float.hook.run() catch { _ => {} }; return 0 }
+        provide { std.Unsafe, float.shell.Call, float.frost.Glass } { if word == "screen" { live(true, .Some(number(1).to_u64()), number(2), 0) } else { live(word == "beside", .None, 0, if word == "again" { number(1) } else { 0 }) } }
+    }
+    0
+}
+
+test "a screen keeps its own look, and the rest follows the main screen" {
+    let first = Saved { layout: float.layout.preset(0), look: float.prefs.Look { round: 5.0, screens: true } }
+    let own = Own { has: 1, layout: float.layout.preset(1), look: float.prefs.Look { round: 20.0 } }
+    let both = joined(first, own)
+    assert both.look.round == 20.0 && both.look.screens
+    assert both.layout.bottom.len() == 1
+    assert joined(first, Own {}).look.round == 5.0
+}
+
+test "settings from before keep working when a setting has left" {
+    let saved = std.json.decode<Saved>(r#"{"pins":[{"name":"Code","link":"","path":"C:\\Code.exe","app":""}],"look":{"round":14.0,"pour":true,"live":true,"when":2}}"#) catch { _ => Saved {} }
+    assert saved.pins.len() == 1
+    assert saved.look.round == 14.0 && saved.look.when == 2
+}

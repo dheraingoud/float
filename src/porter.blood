@@ -1,0 +1,125 @@
+/// The icons other programs put next to the clock. A window of Float stands where they look for the taskbar,
+/// notes what they say, and hands every word on to Windows, so nothing changes for them or for Windows itself.
+namespace float.porter
+
+pub struct Guest { hwnd: u64, uid: u32, message: u32 = 0, version: u32 = 0, tip: str = "", hidden: bool = false, path: str = "", face: float.paint.Canvas = .{}, ink: float.paint.Canvas = .{}, pale: bool = false }
+
+pub struct Word { what: u32, hwnd: u64, uid: u32, flags: u32, message: u32, icon: u64, tip: str, hidden: Option<bool>, version: u32 }
+
+fn long(b: [u8], at: u64) -> u32 { if at + 4 > b.len() { 0 } else { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) } }
+
+pub fn read(b: [u8]) -> Option<Word> {
+    if b.len() < 288 { return .None }
+    let flags = long(b, 20)
+    let units: Vec<u16> = []
+    for i in 0..128 { let u = b[32 + i * 2].to_u16() | (b[33 + i * 2].to_u16() << 8); if u == 0 { break }; units.push(u) }
+    .Some(Word { what: long(b, 4), hwnd: long(b, 12).to_u64(), uid: long(b, 16), flags, message: long(b, 24), icon: long(b, 28).to_u64(), tip: float.win.text(units, units.len().to_i32()), hidden: if flags & 8 != 0 && long(b, 292) & 1 != 0 { .Some(long(b, 288) & 1 != 0) } else { .None }, version: long(b, 808) })
+}
+
+pub fn hear(mut all: Vec<Guest>, w: Word) -> Option<u64> {
+    let at = all.find_index({ g => g.hwnd == w.hwnd && g.uid == w.uid })
+    if w.what == 2 { if at is .Some(i) { let _ = all.remove(i) catch { _ => return .None } }; return .None }
+    if w.what == 4 { if at is .Some(i) { all[i].version = w.version }; return .None }
+    if w.what > 1 { return .None }
+    let i = at ?? { all.push(Guest { hwnd: w.hwnd, uid: w.uid }); all.len() - 1 }
+    if w.flags & 1 != 0 { all[i].message = w.message }
+    if w.flags & 4 != 0 { all[i].tip = w.tip.clone() }
+    if w.hidden is .Some(h) { all[i].hidden = h }
+    .Some(i)
+}
+
+pub fn says(g: Guest, right: bool, x: i32, y: i32) -> Vec<(u64, i64)> {
+    let events: Vec<u32> = if right { [0x204, 0x205] } else { [0x201, 0x202] }
+    if g.version >= 3 { events.push(if right { 0x7B } else { 0x400 }) }
+    let out: Vec<(u64, i64)> = []
+    for e in events { out.push(if g.version >= 4 { ((x.to_i64() & 0xFFFF).to_u64() | ((y.to_i64() & 0xFFFF).to_u64() << 16), e.to_i64() | ((g.uid & 0xFFFF).to_i64() << 16)) } else { (g.uid.to_u64(), e.to_i64()) }) }
+    out
+}
+
+pub fn picture(icon: u64) -> float.paint.Canvas needs { float.win.Win } {
+    let c = float.paint.Canvas {}
+    c.reset(32, 32)
+    let dc = float.win.Win.create_dc(0)
+    let bits: u64 = 0
+    let info = float.win.BitmapInfo { width: 32, height: -32 }
+    let bitmap = float.win.Win.create_bitmap(dc, info, 0, mut bits, 0, 0)
+    let _ = float.win.Win.select(dc, bitmap)
+    let ok = float.win.Win.draw_icon(dc, 0, 0, icon, 32, 32, 0, 0, 3)
+    let _ = float.win.Win.dib_bits(dc, bitmap, 0, 32, mut c.px, mut info, 0)
+    let _ = float.win.Win.delete_dc(dc)
+    let _ = float.win.Win.delete(bitmap)
+    if ok == 0 { return .{} }
+    let solid = false
+    for p in c.px { if p >> 24 != 0 { solid = true; break } }
+    if !solid { for i in 0..c.px.len() { if c.px[i] != 0 { c.px[i] |= 0xFF00_0000 } } }
+    c
+}
+
+pub fn is_pale(c: float.paint.Canvas) -> bool {
+    let (seen, pale): (u64, u64) = (0, 0)
+    for p in c.px { if p >> 24 < 128 { continue }; seen += 1; let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255); if std.num.min(r, std.num.min(g, b)) > 190 { pale += 1 } }
+    seen > 0 && pale * 10 > seen * 8
+}
+
+pub fn inked(c: float.paint.Canvas, rgb: u32) -> float.paint.Canvas {
+    let out = c.clone()
+    for i in 0..out.px.len() { let a = out.px[i] >> 24; out.px[i] = (a << 24) | ((((rgb >> 16) & 255) * a / 255) << 16) | ((((rgb >> 8) & 255) * a / 255) << 8) | ((rgb & 255) * a / 255) }
+    out
+}
+
+pub fn serve(file: str, calls: std.sync.Channel<str>) needs { float.win.Win } {
+    let library = float.win.Win.library(float.win.wide(file))
+    if library == 0 { return }
+    let name: Vec<u8> = std.bytes.of_str("float_tray")
+    name.push(0)
+    let proc_ = float.win.Win.address(library, name)
+    if proc_ == 0 { return }
+    loop {
+        let class = calls.recv() catch { _ => return }
+        stand(class, proc_)
+    }
+}
+
+fn stand(class: str, proc_: u64) needs { float.win.Win } {
+    let units = float.win.wide(class)
+    let real = if class == "Shell_TrayWnd" { float.tray.real() } else { 0 }
+    let _ = float.win.Win.register_class(.{ handler: proc_, instance: float.win.Win.module(0), name: float.win.Win.keep_text(units) })
+    let mine = float.win.Win.create_window(0x0800_0088, units, float.win.wide("Float tray"), 0x8000_0000, 0, 0, 0, 0, 0, 0, float.win.Win.module(0), 0)
+    if mine == 0 { return }
+    let _ = float.win.Win.set_style(mine, -21, real.to_i64())
+    let _ = float.win.Win.place(mine, -1, 0, 0, 0, 0, 0x13)
+    let _ = float.win.Win.set_timer(mine, 1, 1000, 0)
+    if real != 0 { let _ = float.win.Win.tell_all(0xFFFF, float.win.Win.message_id(float.win.wide("TaskbarCreated")), 0, [0]) }
+    let m = float.win.Message {}
+    while float.win.Win.get_message(mut m, 0, 0, 0) > 0 { let _ = float.win.Win.dispatch(m) }
+}
+
+fn made_up(what: u32, uid: u32, flags: u32, tip: str) -> Vec<u8> {
+    let b: Vec<u8> = Vec.filled(964, 0)
+    let put = [(4u64, what), (12, 77), (16, uid), (20, flags), (24, 0x8123), (28, 9), (808, 4)]
+    for (at, v) in put { for i in 0u64..4 { b[at + i] = ((v >> (i * 8).to_u32()) & 255).to_u8() } }
+    let n: u64 = 32
+    for u in float.win.wide(tip) { b[n] = (u & 255).to_u8(); b[n + 1] = (u >> 8).to_u8(); n += 2 }
+    b
+}
+
+test "an icon comes, changes its words, tells its manners and goes" {
+    let all: Vec<Guest> = []
+    let w = read(made_up(0, 5, 7, "Cloud: up to date")) ?? return
+    assert hear(mut all, w) == .Some(0)
+    assert all[0].tip == "Cloud: up to date" && all[0].message == 0x8123
+    let _ = hear(mut all, read(made_up(1, 5, 4, "Cloud: 3 files")) ?? return)
+    assert all.len() == 1 && all[0].tip == "Cloud: 3 files"
+    let _ = hear(mut all, read(made_up(4, 5, 0, "")) ?? return)
+    assert all[0].version == 4
+    let _ = hear(mut all, read(made_up(2, 5, 0, "")) ?? return)
+    assert all.is_empty()
+    assert read([1, 2, 3]) is .None
+}
+
+test "old and new programs are told about a click in their own way" {
+    let old = says(Guest { hwnd: 1, uid: 5, version: 0 }, false, 100, 200)
+    assert old.len() == 2 && old[0] == (5, 0x201)
+    let new = says(Guest { hwnd: 1, uid: 5, version: 4 }, true, 100, 200)
+    assert new[2] == (100 + (200 << 16), 0x7B + (5 << 16))
+}

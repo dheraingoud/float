@@ -1,0 +1,154 @@
+/// Wi-Fi and Bluetooth: switching them, the networks around, and paired devices with their batteries.
+namespace float.radios
+
+const STATICS: float.shell.Guid = float.shell.Guid { a: 0x5fb6a12e, b: 0x67cb, c: 0x46ae, d: [0xaa, 0xe9, 0x65, 0x91, 0x9f, 0x86, 0xef, 0xf4] }
+const NAME: float.shell.Guid = float.shell.Guid { a: 0xa45c254e, b: 0xdf1c, c: 0x4efd, d: [0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0] }
+const BATTERY: float.shell.Guid = float.shell.Guid { a: 0x104ea319, b: 0x6ee2, c: 0x4701, d: [0xbd, 0x47, 0x8d, 0xdb, 0xf4, 0x25, 0xbb, 0xe5] }
+const LINKED: float.shell.Guid = float.shell.Guid { a: 0x83da6326, b: 0x97a6, c: 0x4088, d: [0x94, 0x53, 0xa1, 0x92, 0x3f, 0x57, 0x3b, 0x29] }
+
+@derive(Copy)
+pub struct State { wifi: Option<bool> = .None, blue: Option<bool> = .None }
+
+pub struct Network { name: str, signal: u32, locked: bool, known: bool, on: bool }
+
+pub struct Device { name: str, battery: Option<u32>, on: bool }
+
+pub fn state(set: Option<(i32, bool)>) -> State needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let out = State {}
+    let maker = float.shell.runtime("Windows.Devices.Radios.Radio", STATICS)
+    if maker == 0 { return out }
+    let asked: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(maker, 9), maker, mut asked)
+    let _ = float.shell.settle(asked)
+    let work: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(maker, 6), maker, mut work)
+    let list = float.shell.settle(work)
+    float.shell.drop_(maker)
+    if list == 0 { return out }
+    let n: i32 = 0
+    let _ = float.shell.Call.get_i32(float.shell.slot(list, 7), list, mut n)
+    for i in 0..n {
+        let radio: u64 = 0
+        let _ = float.shell.Call.nth(float.shell.slot(list, 6), list, i.to_u32(), mut radio)
+        if radio == 0 { continue }
+        let kind: i32 = 0
+        let _ = float.shell.Call.get_i32(float.shell.slot(radio, 11), radio, mut kind)
+        if set is .Some((which, on)) && (which == kind || (which == 0 && (kind == 1 || kind == 3))) {
+            let job: u64 = 0
+            let _ = float.shell.Call.nth(float.shell.slot(radio, 6), radio, if on { 1 } else { 2 }, mut job)
+            let _ = float.shell.settle(job)
+        }
+        let now: i32 = 0
+        let _ = float.shell.Call.get_i32(float.shell.slot(radio, 9), radio, mut now)
+        if kind == 1 { out.wifi = .Some(now == 1) }
+        if kind == 3 { out.blue = .Some(now == 1) }
+        float.shell.drop_(radio)
+    }
+    float.shell.drop_(list)
+    out
+}
+
+fn word(raw: [u8], at: u64) -> u32 { raw[at].to_u32() | (raw[at + 1].to_u32() << 8) | (raw[at + 2].to_u32() << 16) | (raw[at + 3].to_u32() << 24) }
+
+fn first_card(line: u64) -> Vec<u8> needs { float.win.Win } {
+    let out: Vec<u8> = Vec.filled(16, 0)
+    let list: u64 = 0
+    if float.win.Win.wlan_cards(line, 0, mut list) != 0 || list == 0 { return [] }
+    let head: Vec<u8> = Vec.filled(24, 0)
+    float.win.Win.read_bytes(mut head, list, 24)
+    float.win.Win.wlan_free(list)
+    if word(head, 0) == 0 { return [] }
+    for i in 0..16 { out[i] = head[8 + i] }
+    out
+}
+
+pub fn networks() -> Vec<Network> needs { float.win.Win } {
+    let out: Vec<Network> = []
+    let line: u64 = 0
+    let version: u32 = 0
+    if float.win.Win.wlan_open(2, 0, mut version, mut line) != 0 { return out }
+    let card = first_card(line)
+    let list: u64 = 0
+    if !card.is_empty() && float.win.Win.wlan_list(line, card, 0, 0, mut list) == 0 && list != 0 {
+        let head: Vec<u8> = Vec.filled(8, 0)
+        float.win.Win.read_bytes(mut head, list, 8)
+        for i in 0..std.num.min(word(head, 0), 80).to_u64() {
+            let one: Vec<u8> = Vec.filled(628, 0)
+            float.win.Win.read_bytes(mut one, list + 8 + i * 628, 628)
+            let n = std.num.min(word(one, 512), 32).to_u64()
+            if n == 0 { continue }
+            let name = std.text.from_utf8_lossy(one.view_of()[516..516 + n].to_vec())
+            let flags = word(one, 620)
+            let new = Network { name, signal: word(one, 604), locked: word(one, 608) != 0, known: flags & 2 != 0, on: flags & 1 != 0 }
+            if out.find_index({ o => o.name == new.name }) is .Some(j) { if new.known || new.on { out[j] = new } } else { out.push(new) }
+        }
+        float.win.Win.wlan_free(list)
+    }
+    let _ = float.win.Win.wlan_close(line, 0)
+    out.sort_by_key({ o => if o.on { 0u32 } else if o.known { 200 - o.signal } else { 400 - o.signal } })
+    out
+}
+
+pub fn join(name: str) needs { float.win.Win } {
+    let line: u64 = 0
+    let version: u32 = 0
+    if float.win.Win.wlan_open(2, 0, mut version, mut line) != 0 { return }
+    let card = first_card(line)
+    let units = float.win.wide(name)
+    let memory = float.win.Win.memory_new(0x40, units.len() * 2)
+    if !card.is_empty() && memory != 0 {
+        let _ = float.win.Win.text_to(memory, units)
+        let _ = float.win.Win.wlan_join(line, card, float.win.Join { profile: memory }, 0)
+    }
+    let _ = float.win.Win.wlan_close(line, 0)
+}
+
+fn device_text(node: u32, set: float.shell.Guid, id: u32) -> str needs { float.win.Win } {
+    let raw: Vec<u16> = Vec.filled(260, 0)
+    let kind: u32 = 0
+    let size: u32 = 520
+    if float.win.Win.device_text(node, float.shell.key(set, id), mut kind, mut raw, mut size, 0) != 0 { return "" }
+    let n = raw.find_index({ u => u == 0 }) ?? 0
+    float.win.text(raw, n.to_i32())
+}
+
+fn device_byte(node: u32, set: float.shell.Guid, id: u32) -> Option<u32> needs { float.win.Win } {
+    let raw: Vec<u8> = Vec.filled(8, 0)
+    let kind: u32 = 0
+    let size: u32 = 8
+    if float.win.Win.device_bytes(node, float.shell.key(set, id), mut kind, mut raw, mut size, 0) != 0 { return .None }
+    .Some(raw[0].to_u32())
+}
+
+pub fn devices() -> Vec<Device> needs { float.win.Win } {
+    let out: Vec<Device> = []
+    for family in ["BTHENUM", "BTHLE"] {
+        let filter = float.win.wide(family)
+        let size: u32 = 0
+        if float.win.Win.device_list_size(mut size, filter, 0x101) != 0 || size < 2 { continue }
+        let raw: Vec<u16> = Vec.filled(size.to_u64(), 0)
+        if float.win.Win.device_list(filter, mut raw, size, 0x101) != 0 { continue }
+        let one: Vec<u16> = []
+        for u in raw {
+            if u != 0 { one.push(u); continue }
+            if one.is_empty() { break }
+            let id = float.win.text(one, one.len().to_i32())
+            one.push(0)
+            let node: u32 = 0
+            if float.win.Win.device_find(mut node, one, 0) == 0 {
+                let battery = device_byte(node, BATTERY, 2)
+                let main_ = id.contains("\\DEV_")
+                if main_ || battery is .Some(_) {
+                    let name = device_text(node, NAME, 14).replace(" Hands-Free AG", "").replace(" Hands-Free", "")
+                    let on = device_byte(node, LINKED, 15) == .Some(255)
+                    if !name.is_empty() {
+                        if out.find_index({ d => name.starts_with(d.name) || d.name.starts_with(name) }) is .Some(j) { if battery is .Some(_) { out[j].battery = battery } ; if on { out[j].on = true } } else { out.push(Device { name, battery, on }) }
+                    }
+                }
+            }
+            one.clear()
+        }
+    }
+    out.sort_by_key({ d => if d.on { 0u32 } else { 1 } })
+    out
+}

@@ -1,0 +1,163 @@
+/// The volume of each app, and which speaker plays.
+namespace float.mixer
+
+const DEVICES: float.shell.Guid = float.shell.Guid { a: 0xBCDE0395, b: 0xE52F, c: 0x467C, d: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E] }
+const LISTING: float.shell.Guid = float.shell.Guid { a: 0xA95664D2, b: 0x9614, c: 0x4F35, d: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6] }
+const MANAGER: float.shell.Guid = float.shell.Guid { a: 0x77AA99A0, b: 0x1BD6, c: 0x484F, d: [0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F] }
+const SESSION: float.shell.Guid = float.shell.Guid { a: 0xBFB7FF88, b: 0x7239, c: 0x4FC9, d: [0x8F, 0xA2, 0x07, 0xC9, 0x50, 0xBE, 0x9C, 0x6D] }
+const SIMPLE: float.shell.Guid = float.shell.Guid { a: 0x87CE5498, b: 0x68D6, c: 0x44E5, d: [0x92, 0x15, 0x6D, 0xA4, 0x7E, 0xF8, 0x83, 0xD8] }
+const VOLUME: float.shell.Guid = float.shell.Guid { a: 0x5CDF2C82, b: 0x841E, c: 0x4546, d: [0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A] }
+const POLICY: float.shell.Guid = float.shell.Guid { a: 0x870af99c, b: 0x171d, c: 0x4f9e, d: [0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9] }
+const POLICY_SELF: float.shell.Guid = float.shell.Guid { a: 0xf8679f50, b: 0x850a, c: 0x41cf, d: [0x9c, 0x72, 0x43, 0x0f, 0x29, 0x02, 0x90, 0xc8] }
+const NAME: float.shell.Guid = float.shell.Guid { a: 0xa45c254e, b: 0xdf1c, c: 0x4efd, d: [0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0] }
+
+pub struct Voice { path: str, name: str, level: f32, quiet: bool, knob: u64 }
+
+pub struct Output { id: str, name: str, on: bool }
+
+fn listing() -> u64 needs { float.shell.Ole, float.shell.Call } {
+    let list: u64 = 0
+    let _ = float.shell.Ole.create(DEVICES, 0, 23, LISTING, mut list)
+    list
+}
+
+fn identity(device: u64) -> str needs { float.shell.Ole, float.shell.Call } {
+    let text: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(device, 5), device, mut text)
+    float.shell.taken(text)
+}
+
+fn usual(list: u64, flow: u32) -> u64 needs { float.shell.Ole, float.shell.Call } {
+    let device: u64 = 0
+    let _ = float.shell.Call.endpoint(float.shell.slot(list, 4), list, flow, 1, mut device)
+    device
+}
+
+pub fn outputs() -> Vec<Output> needs { float.shell.Ole, float.shell.Call } {
+    let out: Vec<Output> = []
+    let list = listing()
+    if list == 0 { return out }
+    let main_ = usual(list, 0)
+    let now = if main_ == 0 { "" } else { identity(main_) }
+    float.shell.drop_(main_)
+    let all: u64 = 0
+    let _ = float.shell.Call.endpoint(float.shell.slot(list, 3), list, 0, 1, mut all)
+    float.shell.drop_(list)
+    if all == 0 { return out }
+    let n: i32 = 0
+    let _ = float.shell.Call.get_i32(float.shell.slot(all, 3), all, mut n)
+    for i in 0..n {
+        let device: u64 = 0
+        let _ = float.shell.Call.nth(float.shell.slot(all, 4), all, i.to_u32(), mut device)
+        if device == 0 { continue }
+        let id = identity(device)
+        let store: u64 = 0
+        let _ = float.shell.Call.nth(float.shell.slot(device, 4), device, 0, mut store)
+        out.push(Output { name: float.shell.stored(store, float.shell.key(NAME, 14)), on: id == now, id })
+        float.shell.drop_(store)
+        float.shell.drop_(device)
+    }
+    float.shell.drop_(all)
+    out
+}
+
+pub fn main_output() -> str needs { float.shell.Ole, float.shell.Call } {
+    let list = listing()
+    if list == 0 { return "" }
+    let device = usual(list, 0)
+    float.shell.drop_(list)
+    if device == 0 { return "" }
+    let store: u64 = 0
+    let _ = float.shell.Call.nth(float.shell.slot(device, 4), device, 0, mut store)
+    let name = float.shell.stored(store, float.shell.key(NAME, 14))
+    float.shell.drop_(store)
+    float.shell.drop_(device)
+    name
+}
+
+pub fn choose(id: str) needs { float.shell.Ole, float.shell.Call } {
+    let policy: u64 = 0
+    if float.shell.Ole.create(POLICY, 0, 23, POLICY_SELF, mut policy) < 0 || policy == 0 { return }
+    for role in [0u32, 1, 2] { let _ = float.shell.Call.elect(float.shell.slot(policy, 13), policy, float.win.wide(id), role) }
+    float.shell.drop_(policy)
+}
+
+pub fn voices() -> Vec<Voice> needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let out: Vec<Voice> = []
+    let list = listing()
+    if list == 0 { return out }
+    let device = usual(list, 0)
+    float.shell.drop_(list)
+    if device == 0 { return out }
+    let manager: u64 = 0
+    let _ = float.shell.Call.activate(float.shell.slot(device, 3), device, MANAGER, 23, 0, mut manager)
+    float.shell.drop_(device)
+    if manager == 0 { return out }
+    let all: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(manager, 5), manager, mut all)
+    float.shell.drop_(manager)
+    if all == 0 { return out }
+    let n: i32 = 0
+    let _ = float.shell.Call.get_i32(float.shell.slot(all, 3), all, mut n)
+    for i in 0..n {
+        let session: u64 = 0
+        let _ = float.shell.Call.nth(float.shell.slot(all, 4), all, i.to_u32(), mut session)
+        if session == 0 { continue }
+        let more: u64 = 0
+        let _ = float.shell.Call.query(float.shell.slot(session, 0), session, SESSION, mut more)
+        let knob: u64 = 0
+        let _ = float.shell.Call.query(float.shell.slot(session, 0), session, SIMPLE, mut knob)
+        float.shell.drop_(session)
+        let id: i32 = 0
+        let state: i32 = 2
+        if more != 0 {
+            let _ = float.shell.Call.get_i32(float.shell.slot(more, 14), more, mut id)
+            let _ = float.shell.Call.get_i32(float.shell.slot(more, 3), more, mut state)
+            float.shell.drop_(more)
+        }
+        if knob == 0 { continue }
+        let path = if id > 0 { float.desk.path_of(id.to_u32()) } else { "" }
+        if state == 2 || path.is_empty() || out.find_index({ v => v.path == path }) is .Some(_) { float.shell.drop_(knob); continue }
+        let v = Voice { name: float.shell.name(path), path, level: 0.0, quiet: false, knob }
+        v.read()
+        out.push(move v)
+    }
+    float.shell.drop_(all)
+    out
+}
+
+pub fn Voice.read(mut v: Voice) needs { float.shell.Ole, float.shell.Call } {
+    let _ = float.shell.Call.get_f32(float.shell.slot(v.knob, 4), v.knob, mut v.level)
+    let q: i32 = 0
+    let _ = float.shell.Call.get_i32(float.shell.slot(v.knob, 6), v.knob, mut q)
+    v.quiet = q != 0
+}
+
+pub fn Voice.set(mut v: Voice, level: f32) needs { float.shell.Ole, float.shell.Call } {
+    v.level = float.paint.clamp01(level)
+    v.quiet = false
+    let _ = float.shell.Call.set_f32(float.shell.slot(v.knob, 3), v.knob, v.level, 0)
+    let _ = float.shell.Call.set_i32(float.shell.slot(v.knob, 5), v.knob, 0, 0)
+}
+
+pub fn Voice.hush(mut v: Voice) needs { float.shell.Ole, float.shell.Call } {
+    v.quiet = !v.quiet
+    let _ = float.shell.Call.set_i32(float.shell.slot(v.knob, 5), v.knob, if v.quiet { 1 } else { 0 }, 0)
+}
+
+pub fn microphone(set: Option<bool>) -> Option<bool> needs { float.shell.Ole, float.shell.Call } {
+    let list = listing()
+    if list == 0 { return .None }
+    let device = usual(list, 1)
+    float.shell.drop_(list)
+    if device == 0 { return .None }
+    let knob: u64 = 0
+    let _ = float.shell.Call.activate(float.shell.slot(device, 3), device, VOLUME, 23, 0, mut knob)
+    float.shell.drop_(device)
+    if knob == 0 { return .None }
+    if set is .Some(on) { let _ = float.shell.Call.set_i32(float.shell.slot(knob, 14), knob, if on { 1 } else { 0 }, 0) }
+    let q: i32 = 0
+    let _ = float.shell.Call.get_i32(float.shell.slot(knob, 15), knob, mut q)
+    float.shell.drop_(knob)
+    .Some(q != 0)
+}

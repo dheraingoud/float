@@ -1,0 +1,111 @@
+/// Other programs' icons in the running app: on the bar when you keep them there, the rest one click away.
+namespace float.app
+
+const ROOM: u64 = 12
+
+pub fn App.hosts(a: App) -> bool { a.shown.holds(.Tray) && !a.alone && !a.second && !a.trial }
+
+pub fn App.guest_word(mut a: App, at: u64, size: u64) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if at == 0 || size > 4096 { return }
+    let raw: Vec<u8> = Vec.filled(size, 0)
+    float.win.Win.read_bytes(mut raw, at, size)
+    let _ = float.win.Win.memory_free(at)
+    let .Some(w) = float.porter.read(raw) else { return }
+    a.take_guest(w)
+}
+
+pub fn App.take_guest(mut a: App, w: float.porter.Word) needs { float.win.Win } {
+    let n = float.porter.hear(mut a.guests, w)
+    if w.flags & 2 != 0 && w.icon != 0 {
+        if n is .Some(i) {
+            let face = float.porter.picture(w.icon)
+            if face.w > 0 { a.guests[i].pale = float.porter.is_pale(face); a.guests[i].face = face.clone(); a.guests[i].ink = if a.guests[i].pale { float.porter.inked(face, 0x1A1D22) } else { .{} } }
+        }
+        let _ = float.win.Win.drop_icon(w.icon)
+    }
+    if n is .Some(i) && a.guests[i].path.is_empty() {
+        let id: u32 = 0
+        let _ = float.win.Win.owner_process(w.hwnd, mut id)
+        a.guests[i].path = float.desk.path_of(id)
+    }
+    if a.open == .Piece(.Tray) { a.page_stale = true }
+    a.stale = true
+}
+
+fn App.watch_guests(mut a: App) needs { float.win.Win } {
+    let n = a.guests.len()
+    a.guests.retain({ g => float.win.Win.is_window(g.hwnd) != 0 })
+    if a.guests.len() != n { a.stale = true; a.page_stale = a.page_stale || a.open == .Piece(.Tray) }
+}
+
+fn guest_name(g: float.porter.Guest) -> str { float.desk.file_name(g.path) }
+
+fn App.stays(a: App, g: float.porter.Guest) -> bool { let n = guest_name(g); a.texts.guests.find_index({ k => k == n }) is .Some(_) }
+
+fn App.kept_guests(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..a.guests.len() { if !a.guests[i].hidden && out.len() < 8 && a.stays(a.guests[i]) { out.push(i) } }
+    out
+}
+
+fn App.tray_size(a: App) -> f32 { 36.0 + 27.0 * a.kept_guests().len().to_f32() }
+
+fn App.draw_tray(mut a: App, v: u64, from_: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let paper = a.paper()
+    let at = from_ + 18.0 * k
+    for i in a.kept_guests() {
+        let b = a.turned(float.paint.area(at - 9.0 * k, mid - 9.0 * k, 18.0 * k, 18.0 * k))
+        let face = if paper && a.guests[i].pale { a.guests[i].ink.clone() } else { a.guests[i].face.clone() }
+        if face.w > 0 { a.views[v].frame.view(face, float.paint.area(0.0, 0.0, face.w.to_f32(), face.h.to_f32()), b, o, 0.0, b) }
+        at += 27.0 * k
+    }
+    let (x, y) = a.along(at, mid)
+    a.centred(v, .Icon, x, y + 6.0 * k, "\u{E70E}", ink.text, 0.9 * o)
+}
+
+fn App.guest_under(a: App) -> Option<u64> {
+    let (u, _) = a.along(a.mouse.x, a.mouse.y)
+    let n = (u - a.slots[float.layout.Piece.index(.Tray)].x - 4.0 * a.k()) / (27.0 * a.k())
+    let kept = a.kept_guests()
+    if n >= 0.0 && n.to_u64() < kept.len() { .Some(kept[n.to_u64()]) } else { .None }
+}
+
+fn App.press_tray(mut a: App, mouse: bool) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if mouse && a.guest_under() is .Some(i) { a.shut(); a.poke(i, false); return }
+    if a.guests.is_empty() { a.shut(); tap(0x5B, 0x42); return }
+    if a.open == .Piece(.Tray) { a.shut() } else { a.show(.Piece(.Tray)) }
+}
+
+fn App.poke(mut a: App, i: u64, right: bool) needs { float.win.Win } {
+    if i >= a.guests.len() { return }
+    let g = a.guests[i].clone()
+    let at = float.win.Point {}
+    let _ = float.win.Win.cursor(mut at)
+    let id: u32 = 0
+    let _ = float.win.Win.owner_process(g.hwnd, mut id)
+    let _ = float.win.Win.let_forward(id)
+    for (w, l) in float.porter.says(g, right, at.x, at.y) { let _ = float.win.Win.post(g.hwnd, g.message, w, l) }
+}
+
+fn App.keep_guest(mut a: App, i: u64) {
+    if i >= a.guests.len() { return }
+    let n = guest_name(a.guests[i])
+    if a.texts.guests.find_index({ k => k == n }) is .Some(j) { let _ = a.texts.guests.remove(j) catch { _ => return } } else { a.texts.guests.push(n) }
+    a.changed = true
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.build_tray(mut a: App, ink: float.panel.Ink, k: f32) -> float.panel.Page needs { float.win.Win } {
+    let paper = a.paper()
+    let rows: Vec<(u64, float.paint.Canvas, str, bool)> = []
+    for i in 0..a.guests.len() {
+        let g = a.guests[i].clone()
+        if g.hidden || rows.len() == ROOM { continue }
+        let words = if g.tip.is_empty() { guest_name(g).replace(".exe", "") } else { g.tip.split("\n")[0].trim() }
+        rows.push((i, if paper && g.pale { g.ink } else { g.face }, words, a.stays(a.guests[i])))
+    }
+    float.panel.guests(rows, ink, mut a.type_, k)
+}

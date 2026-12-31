@@ -1,0 +1,99 @@
+/// Ask in the running app: the question as you type it, the answer as it comes, and which agent gets it.
+namespace float.app
+
+const SHOWN: u64 = 15
+
+pub struct Ask { draft: str = "", sent: str = "", answer: str = "", trouble: str = "", busy: bool = false, row: u64 = 0, before: str = "" }
+
+pub const WAYS: [str; 4] = ["Claude", "Codex", "Claude Code", "Codex CLI"]
+
+fn App.is_here(a: App, who: u8) -> bool { match who { 0 => a.has_claude, 1 => a.has_codex, 2 => !a.post.claude.is_empty(), _ => !a.post.codex.is_empty() } }
+
+fn App.asks(a: App, who: u8) -> bool { who < 4 && a.is_here(who) && (match who { 0 => a.look.ask_claude_app, 1 => a.look.ask_codex_app, 2 => a.look.ask_claude_code, _ => a.look.ask_codex_cli }) }
+
+fn App.ask_name(a: App) -> str { WAYS[std.num.min(a.look.asks, 3).to_u64()].clone() }
+
+fn app_link(who: u8, words: str) -> str { if who == 1 { "codex://new?prompt=${float.net.escape(words)}" } else { "claude://claude.ai/new?q=${float.net.escape(words)}" } }
+
+test "a question for an app travels whole inside its link" {
+    assert app_link(0, "why & how?") == "claude://claude.ai/new?q=why%20%26%20how%3F"
+    assert app_link(1, "a b") == "codex://new?prompt=a%20b"
+}
+
+fn App.pick_way(mut a: App) { if !a.asks(a.look.asks) { for who in 0u8..4 { if a.asks(who) { a.look.asks = who; break } } } }
+
+fn App.open_ask(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.open == .Piece(.Ask) { a.shut(); return }
+    a.pick_way()
+    let front = float.win.Win.foreground()
+    a.want_mark("Claude", "")
+    a.want_mark("Codex", "")
+    a.show(.Piece(.Ask))
+    a.before = front
+    a.take_focus()
+    a.raise()
+}
+
+fn App.ask_typed(mut a: App, unit: u16) needs { float.win.Win } {
+    if unit == 13 || unit == 27 || unit == 10 { return }
+    a.ask.draft = edited(a.ask.draft, unit, if unit == 22 { float.clipboard.get(a.main_window()) } else { "" })
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.send_ask(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let words = a.ask.draft.trim()
+    if words.is_empty() || a.ask.busy || !a.asks(a.look.asks) { return }
+    if a.look.asks < 2 {
+        let link = app_link(a.look.asks, words)
+        a.ask = Ask {}
+        a.before = 0
+        a.shut()
+        a.fold()
+        a.open_thing(link)
+        return
+    }
+    let before = if a.ask.answer.is_empty() { "" } else { "Earlier question: ${a.ask.sent}\nYour answer: ${a.ask.answer}\n\nNew question: " }
+    a.questions.push(float.asker.Question { text: "$before$words", who: a.look.asks - 2 })
+    a.ask = Ask { sent: words, busy: true }
+    a.page_stale = true
+    a.stale = true
+}
+
+pub fn App.answered(mut a: App, said: float.asker.Said) {
+    match said {
+        .Words(w) => a.ask.answer.push(w)
+        .Whole(w) => a.ask.answer = w.trim()
+        .Trouble(t) => a.ask.trouble = t.clone()
+        .Over => { a.ask.busy = false; a.isle.news = a.has_isle() && a.open != .Piece(.Ask) && !(a.isle.out && a.isle.face is .Ask) }
+    }
+    if a.open == .Piece(.Ask) { a.page_stale = true }
+    a.isle.dirty = true
+    a.isle.stale = true
+    a.stale = true
+}
+
+fn App.ask_act(mut a: App, act: float.panel.AskAct) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match act {
+        .Who(n) => { if a.asks(n) { a.look.asks = n; a.changed = true } }
+        .Send => if a.ask.busy { a.questions.push(float.asker.Question { text: "", who: 0 }); a.ask.busy = false } else { a.send_ask() }
+        .Copy => { let words = a.ask.answer.clone(); float.clipboard.put(a.main_window(), words) }
+        .New => a.ask = Ask {}
+        .App => { let who = a.look.asks % 2; let words = if a.ask.sent.is_empty() { a.ask.draft.trim() } else { a.ask.sent.clone() }; a.before = 0; a.shut(); a.fold(); a.open_thing(app_link(who, words)); return }
+    }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.scroll_ask(mut a: App, up: bool) { if up { if a.ask.row > 0 { a.ask.row -= 1 } } else { a.ask.row += 1 }; a.page_stale = true; a.stale = true }
+
+fn App.build_ask(mut a: App, ink: float.panel.Ink, k: f32) -> float.panel.Page needs { float.win.Win } {
+    let lines = if a.ask.trouble.is_empty() { a.type_.wrap(.Body, a.ask.answer, 372.0 * k) } else { a.type_.wrap(.Body, a.ask.trouble, 372.0 * k) }
+    let last = if lines.len() > SHOWN { lines.len() - SHOWN } else { 0 }
+    if a.ask.row > last { a.ask.row = last }
+    let shown: Vec<str> = []
+    for i in a.ask.row..std.num.min(a.ask.row + SHOWN, lines.len()) { shown.push(lines[i].clone()) }
+    let ways: Vec<u8> = []
+    for who in 0u8..4 { if a.asks(who) { ways.push(who) } }
+    float.panel.ask(.{ draft: a.ask.draft.clone(), sent: a.ask.sent.clone(), shown, more: lines.len() > SHOWN, at: if last == 0 { 0.0 } else { a.ask.row.to_f32() / last.to_f32() }, busy: a.ask.busy, trouble: !a.ask.trouble.is_empty(), who: a.look.asks, ways: move ways, app: a.look.asks >= 2 && a.is_here(a.look.asks - 2) }, a.faces, ink, mut a.type_, k)
+}

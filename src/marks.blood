@@ -1,0 +1,88 @@
+/// The icon of a service or agent: from its app when that is installed, else from its own website, kept on this PC.
+namespace float.marks
+
+pub struct Maker { word: str, names: Vec<str>, site: str }
+
+pub fn maker(name: str, site: str) -> Maker {
+    let n = name.lower()
+    let known: [(str, str, str); 10] = [
+        ("claude", "Claude", "claude.ai"), ("codex", "Codex,ChatGPT", "openai.com"), ("chatgpt", "ChatGPT,Codex", "openai.com"), ("copilot", "GitHub Copilot,Copilot", "github.com"),
+        ("gemini", "Google Gemini,Gemini", ""), ("cursor", "Cursor", "cursor.com"), ("opencode", "OpenCode", "opencode.ai"), ("openrouter", "OpenRouter", "openrouter.ai"), ("deepseek", "DeepSeek,DeepSeek Harness", "www.deepseek.com"), ("github", "GitHub,GitHub Desktop", "github.com"),
+    ]
+    for (word, names, home) in known {
+        if !n.contains(word) { continue }
+        let list: Vec<str> = []
+        for one in names.split(",") { list.push(one.clone()) }
+        return Maker { word: word.clone(), names: move list, site: home.clone() }
+    }
+    Maker { word: n, names: [name.clone()], site: if site.starts_with("api.") { site[4..site.len()].clone() } else { site.clone() } }
+}
+
+pub fn installed(m: Maker, apps: [float.search.App]) -> Option<str> {
+    for name in m.names { for a in apps { if a.name.lower() == name.lower() { return .Some(a.id.clone()) } } }
+    .None
+}
+
+fn kind_of(b: [u8]) -> str {
+    if b.len() < 64 { return "" }
+    if b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 { "png" } else if b[0] == 0 && b[1] == 0 && b[2] == 1 && b[3] == 0 { "ico" } else if b[0] == 0xFF && b[1] == 0xD8 { "jpg" } else { "" }
+}
+
+fn trimmed(c: float.paint.Canvas) -> float.paint.Canvas {
+    let out = c.clone()
+    let (w, h) = (c.w.to_f32(), c.h.to_f32())
+    for y in 0..c.h { for x in 0..c.w {
+        let keep = (float.paint.clamp01(0.5 - float.paint.rounded(x.to_f32() + 0.5, y.to_f32() + 0.5, float.paint.area(0.0, 0.0, w, h), w * 0.23)) * 256.0).to_u32()
+        let p = out.px[y * c.w + x]
+        if keep < 256 { out.px[y * c.w + x] = ((((p >> 24) * keep) >> 8) << 24) | (((((p >> 16) & 255) * keep) >> 8) << 16) | (((((p >> 8) & 255) * keep) >> 8) << 8) | (((p & 255) * keep) >> 8) }
+    } }
+    out
+}
+
+fn file_name(word: str) -> str {
+    let out = ""
+    for c in word.chars() { if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { std.text.push_char(mut out, c) } else { out.push("-") } }
+    out
+}
+
+pub fn fetch(folder: str, word: str, site: str) -> float.paint.Canvas needs { std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
+    let base = "$folder\\icons\\${file_name(word)}"
+    for end in ["png", "ico", "jpg"] { if std.sys.Fs.exists("$base.$end") catch { _ => false } { return float.icons.grounded(trimmed(float.shell.picture("$base.$end", 64, 64, 0x1))) } }
+    if site.is_empty() { return .{} }
+    for path in ["/apple-touch-icon.png", "/favicon.ico"] {
+        let bytes = float.net.bytes("https://$site$path") ?? continue
+        let kind = kind_of(bytes)
+        if kind.is_empty() { continue }
+        std.sys.Fs.make_dir_all("$folder\\icons") catch { _ => {} }
+        std.sys.Fs.write("$base.$kind", bytes) catch { _ => return .{} }
+        return float.icons.grounded(trimmed(float.shell.picture("$base.$kind", 64, 64, 0x1)))
+    }
+    .{}
+}
+
+const PARTS: [(str, str); 15] = [("secure system", "Windows Security"), ("memory compression", "Compressed memory"), ("svchost", "Windows services"), ("dwm", "Windows display"), ("system", "Windows itself"), ("registry", "Windows registry"), ("lsass", "Windows sign-in"), ("services", "Windows services"), ("csrss", "Windows itself"), ("msmpeng", "Windows Security"), ("searchindexer", "Windows search"), ("audiodg", "Windows sound"), ("wmiprvse", "Windows management"), ("spoolsv", "Windows printing"), ("runtimebroker", "Windows permissions")]
+
+pub fn of_windows(name: str) -> Option<str> {
+    let n = name.lower()
+    for (part, words) in PARTS { if n == part { return .Some(words.clone()) } }
+    .None
+}
+
+test "a service is matched to its installed app before its website" {
+    let apps: [float.search.App; 2] = [float.search.App { name: "ChatGPT", id: "OpenAI.Codex!App" }, float.search.App { name: "Claude", id: "Claude!Claude" }]
+    assert installed(maker("Codex", ""), apps) == .Some("OpenAI.Codex!App")
+    assert installed(maker("Claude", ""), apps) == .Some("Claude!Claude")
+    assert installed(maker("OpenRouter", ""), apps) is .None
+    assert maker("Budget", "api.budget.dev").site == "budget.dev"
+    assert of_windows("MsMpEng") == .Some("Windows Security")
+}
+
+test "only real pictures are kept" {
+    let page = std.bytes.of_str("<!doctype html><html><head><title>not an icon, but a page that says so</title></head></html>")
+    assert kind_of(page).is_empty()
+    page[0] = 0x89
+    page[1] = 0x50
+    page[2] = 0x4E
+    page[3] = 0x47
+    assert kind_of(page) == "png"
+}

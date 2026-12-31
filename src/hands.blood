@@ -1,0 +1,215 @@
+/// Float without a mouse: the tools menu, a mark that walks over the bar and its cards, and what a screen reader hears.
+namespace float.app
+
+const TOOLS: [(str, str, str); 12] = [
+    ("\u{E71D}", "Installed apps", "ms-settings:appsfeatures"), ("\u{E772}", "Device Manager", "devmgmt.msc"), ("\u{EDA2}", "Disk Management", "diskmgmt.msc"),
+    ("\u{E839}", "Network", "ms-settings:network"), ("\u{E9D9}", "Task Manager", "taskmgr.exe"), ("\u{E946}", "Event Viewer", "eventvwr.msc"),
+    ("\u{E756}", "Terminal", "wt.exe"), ("\u{EA18}", "Terminal as administrator", "admin wt.exe"), ("\u{E8B7}", "Files", "explorer.exe"),
+    ("\u{E713}", "Windows settings", "ms-settings:"), ("\u{E8A7}", "Run", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"), ("\u{E8FC}", "Show desktop", "desktop"),
+]
+
+fn App.press_tool(mut a: App, n: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.before = 0
+    a.shut()
+    let what = TOOLS[n].2.clone()
+    if what == "desktop" { tap(0x5B, 0x44) } else if what == "admin wt.exe" { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("runas"), float.win.wide("wt.exe"), float.win.wide(""), 0, 1) } else { a.open_thing(what) }
+}
+
+fn App.stops(a: App) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for top in [false, true] {
+        for p in a.panes {
+            if p.dead || p.top != top { continue }
+            for piece in p.pieces { if piece is .Apps { for i in 0..a.dock.items.len() { out.push(.App(i)) } } else { out.push(.Piece(piece)) } }
+        }
+    }
+    out
+}
+
+pub fn App.ours(a: App, hwnd: u64) -> bool { a.views.find_index({ v => v.surface.hwnd == hwnd }) is .Some(_) }
+
+fn App.toggle_walk(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.hand == 1 { a.end_walk(); return }
+    a.shut()
+    let all = a.stops()
+    if all.is_empty() { return }
+    if !a.ours(float.win.Win.foreground()) { a.before = float.win.Win.foreground() }
+    a.hand = 1
+    a.near = true
+    a.leave_at = 0
+    a.over = all[0]
+    let v = a.view_of(all[0])
+    a.focus_on(v)
+    a.raise()
+    a.speak(a.spot_words(all[0]))
+    a.stale = true
+}
+
+fn App.view_of(a: App, s: Spot) -> u64 {
+    let p: float.layout.Piece = match s { .Piece(p) => p, _ => .Apps }
+    if a.pane_of(p) is .Some(i) && a.panes[i].top { 1 } else { 0 }
+}
+
+fn App.end_walk(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.hand = 0
+    a.shut()
+    a.give_back()
+    a.over = .Nothing
+    a.over_hit = .None
+    a.near = false
+    a.stale = true
+}
+
+fn App.watch_hand(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } { if a.hand != 0 && !a.edit && !a.ours(float.win.Win.foreground()) { a.before = 0; a.end_walk() } }
+
+fn next_of(now: Option<u64>, n: u64, back: bool) -> u64 {
+    let .Some(i) = now else { return if back { n - 1 } else { 0 } }
+    if back { (i + n - 1) % n } else { (i + 1) % n }
+}
+
+fn App.hand_key(mut a: App, vk: u32) -> bool needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let back = vk == 37 || vk == 38 || (vk == 9 && float.win.Win.key_down(16) < 0)
+    if vk == 27 { if a.edit { a.finish() } else if a.open == .Nothing || a.hand == 2 { a.end_walk() } else { a.shut(); a.speak(a.spot_words(a.over)) }; return true }
+    if a.edit || a.open != .Nothing {
+        let n = a.live.page.hits.len()
+        if n == 0 { return true }
+        let now: Option<u64> = if a.over_hit is .Some(h) && h < n { a.over_hit } else { .None }
+        if now is .Some(h) && (vk == 37 || vk == 39) && a.nudge(a.live.page.hits[h].act, vk == 39) { a.speak(a.act_words(a.live.page.hits[h].act)); return true }
+        if vk == 9 || (vk >= 37 && vk <= 40) {
+            let h = next_of(now, n, back)
+            a.over_hit = .Some(h)
+            a.speak(a.act_words(a.live.page.hits[h].act))
+            a.stale = true
+        } else if (vk == 13 || vk == 32) && now is .Some(h) {
+            let act = a.live.page.hits[h].act
+            a.act(act)
+            if a.page_stale { a.page_stale = false; a.refresh_page() }
+            if a.over_hit is .Some(_) && h < a.live.page.hits.len() { a.speak(a.act_words(a.live.page.hits[h].act)) }
+        } else { return false }
+        return true
+    }
+    let all = a.stops()
+    if all.is_empty() { return true }
+    if vk == 9 || (vk >= 37 && vk <= 40) {
+        if vk == 38 && a.over is .App(i) && a.dock.items[i].windows.len() > 0 { a.show(.App(i)); return true }
+        let was = a.over
+        a.over = all[next_of(all.find_index({ s => s == was }), all.len(), back)]
+        a.speak(a.spot_words(a.over))
+        a.stale = true
+    } else if vk == 13 || vk == 32 {
+        match a.over {
+            .App(i) => { a.click(i); if a.open == .Nothing { a.hand = 0; a.over = .Nothing; a.near = false } }
+            .Piece(p) => if p is .Ask { a.hand = 0; a.open_ask() } else if p is .Start { a.hand = 0; a.give_back(); a.toggle_start() } else { a.press_piece(p, false) }
+            _ => {}
+        }
+    } else if vk == 0x5D && a.over is .App(i) { a.show(.AppMenu(i)) } else if vk == 0x5D && a.over is .Piece(p) && a.pane_of(p) is .Some(i) { a.show(.Menu(a.panes[i].id)) } else { return false }
+    true
+}
+
+fn App.nudge(mut a: App, act: float.panel.Act, more: bool) -> bool needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let by: f32 = if more { 0.05 } else { -0.05 }
+    match act {
+        .Volume => { a.volume = float.paint.clamp01(a.volume + by); a.speaker.set(a.volume) }
+        .Bright => { let v = float.paint.clamp01((a.bright ?? 0.5) + by); a.bright = .Some(v); float.bright.set(v) }
+        .Voice(n) => { if n >= a.voices.len() { return false }; let v = float.paint.clamp01(a.voices[n].level + by); a.voices[n].set(v) }
+        .Range(f) => if float.prefs.row_of(f) is .Some(row) && row.kind is .Slide { low, high } { a.style(f, std.num.clamp(a.look.get(f) + (if more { 1.0 } else { -1.0 }), low, high)) }
+        _ => return false
+    }
+    a.page_stale = true
+    a.stale = true
+    true
+}
+
+fn App.speak(a: App, words: str) needs { float.win.Win } {
+    let front = float.win.Win.foreground()
+    if words.is_empty() || !a.ours(front) { return }
+    let _ = float.win.Win.set_title(front, float.win.wide(a.type_.turned(words)))
+    float.win.Win.tell_reader(0x800C, front, -4, 0)
+    float.win.Win.tell_reader(0x8005, front, -4, 0)
+}
+
+fn App.spot_words(a: App, s: Spot) -> str {
+    match s {
+        .App(i) => { let n = a.dock.items[i].windows.len(); "${a.dock.items[i].pin.name}, ${if n == 0 { "not running" } else if n == 1 { "1 window" } else { "$n windows" }}" }
+        .Piece(p) => match p {
+            .Clock => "${a.time}, ${a.date}"
+            .Controls => "Quick settings, volume ${percent_of(a.volume)}, battery ${if a.level == 255 { "none" } else { "${a.level} percent" }}"
+            .Music => if a.track.on { "Music, ${a.track.title}, ${a.track.artist}" } else { "Music" }
+            .Memory => "Memory, ${percent_of(a.load.used / std.num.max(a.load.total, 0.1))}"
+            _ => p.name()
+        }
+        _ => ""
+    }
+}
+
+fn percent_of(v: f32) -> str { "${(v * 100.0 + 0.5).to_u64()} percent" }
+
+fn App.window_words(a: App, hwnd: u64) -> str { if a.dock.windows.find_index({ w => w.hwnd == hwnd }) is .Some(i) { a.dock.windows[i].title.clone() } else { "Window" } }
+
+fn App.act_words(a: App, act: float.panel.Act) -> str {
+    match act {
+        .Bring(w) => a.window_words(w)
+        .Close(w) => "Close ${a.window_words(w)}"
+        .Open => "Open a new window"
+        .Pin => "Pin to Float"
+        .Unpin => "Unpin"
+        .CloseAll => "Close all windows"
+        .Stay => "Hide or keep visible"
+        .Windows => "Show or hide the Windows taskbar"
+        .Quit => "Quit Float"
+        .Volume => "Volume, ${percent_of(a.volume)}"
+        .Bright => "Brightness, ${percent_of(a.bright ?? 0.0)}"
+        .Mute => if a.quiet { "Sound is off" } else { "Sound is on" }
+        .Tile(n) => if n < a.texts.tiles.len() { let t = a.tile(a.texts.tiles[n]); "${t.name}, ${if t.note.is_empty() { if t.on { "on" } else { "off" } } else { t.note.clone() }}" } else { "" }
+        .Deep(d) => match d { .None => "Back", .Sound => "Outputs and apps", .Wifi => "Wi-Fi networks", .Blue => "Bluetooth devices", .Power => "Power modes", .Off => "Lock, sleep or shut down" }
+        .Blend => "Volume of each app"
+        .Row(n) => match a.deep { .Sound => if n < a.outputs.len() { a.outputs[n].name.clone() } else { "" }, .Wifi => if n < a.networks.len() { a.networks[n].name.clone() } else { "More in Windows settings" }, .Power => if n < 3 { ["Saves power", "Balanced", "Fastest"][n].clone() } else { "Power settings" }, _ => if n < a.devices.len() { a.devices[n].name.clone() } else { "Add or connect a device" } }
+        .Tool(n) => TOOLS[n].1.clone()
+        .Own(n) => ["Save a copy of the settings", "Bring a saved copy back", "Install Float", "Remove Float", "Same as the main screen", "Update"][n.to_u64()].clone()
+        .Ask(q) => match q { .Who(n) => "Ask ${WAYS[std.num.min(n, 3).to_u64()]}", .Send => "Send", .Copy => "Copy", .New => "New question", .App => "Open in the Claude app" }
+        .Guest(i) => if i < a.guests.len() { a.guests[i].tip.clone() } else { "" }
+        .Host(_) => "Keep on the bar"
+        .Task(n) => if n < a.tasks.len() { a.tasks[n].0.clone() } else { "" }
+        .Lamp(n) => if n < a.lamps.len() { "Brightness of screen ${n + 2}, ${percent_of(a.lamps[n])}" } else { "" }
+        .Section(n) => float.prefs.SECTIONS[n.to_u64()].clone()
+        .Set(f, v) => a.row_words(f, v)
+        .Range(f) => a.row_words(f, a.look.get(f))
+        .Write(f) => "${a.row_words(f, 0.0)} ${a.texts.get(f)}"
+        .Take(p) => "Put ${p.name()} on the bar with the mouse"
+        .Found(i) => if a.start.chosen(i) is .Some(f) { f.name.clone() } else { "" }
+        .Power(n) => match n { 0 => "Lock", 1 => "Sleep", 2 => "Restart", _ => "Shut down" }
+        .End(n) => if n < a.load.top.len() { "End ${a.load.top[n].name}" } else { "" }
+        .Jump(n) => if n < a.jumps.len() { float.desk.file_name(a.jumps[n]) } else { "" }
+        .Edit => "Settings"
+        .Done => "Done"
+        .Play => if a.track.playing { "Pause" } else { "Play" }
+        .Next => "Next song"
+        .Back => "Previous song"
+        .Seek => "Place in the song"
+        .Conceal => "Hide this app"
+        .Run(how) => ["Run as administrator", "Show in its folder", "End task"][how.to_u64()].clone()
+        .Day(d) => match d { .Tab(n) => ["Copied", "To do", "News"][std.num.min(n, 2).to_u64()].clone(), .Unfold => if a.desk_.whole { "Show one week" } else { "Show the whole month" }, .Turn(n) => if n < 0 { "Earlier" } else { "Later" }, .Focus => "Focus", .Watch => "Stopwatch", .Clear => "Clear all", .Join(_) => "Join the call", .Check(_) => "Tick off", .Stop(_) => "Stop", .Pause(_) => "Pause", _ => "Day" }
+        .Gauge(g) => match g { .Tasks => "Task Manager", .Limits => "Limits settings", .Seat(_, v) => ["On the bar", "Only in the panel", "Hidden"][v.to_u64()].clone(), .Adapter => "Measured adapter, ${if a.texts.adapter.is_empty() { "the busiest" } else { a.texts.adapter }}", .Mark(n) => if n < a.load.top.len() { a.load.top[n].name.clone() } else { "" }, .Drive(n) => if n < a.drives.len() { "Drive ${n + 1}" } else { "" } }
+        .Crew(c) => match c { .Allow(_) => "Allow", .Deny(_) => "Deny", .Leave(_) => "Leave it to the agent", .Plug(_) => "Connect the agent", .Status => "Listen in" }
+        _ => "Button"
+    }
+}
+
+fn App.row_words(a: App, f: float.prefs.Field, v: f32) -> str {
+    if float.prefs.row_of(f) is .Some(row) {
+        return match row.kind {
+            .Switch => "${row.name}, ${if a.look.get(f) > 0.5 { "on" } else { "off" }}"
+            .Pick(names) => { let n = v.to_u64(); if n < names.len() { "${row.name}, ${names[n]}${if a.look.get(f) == v { ", chosen" } else { "" }}" } else { row.name.clone() } }
+            .Slide { .. } => "${row.name}, ${v.to_u64()}"
+            .Text(_) | .Head => row.name.clone()
+        }
+    }
+    ""
+}
+
+test "the mark goes round in both directions" {
+    assert next_of(.None, 3, false) == 0
+    assert next_of(.None, 3, true) == 2
+    assert next_of(.Some(2), 3, false) == 0
+    assert next_of(.Some(0), 3, true) == 2
+}

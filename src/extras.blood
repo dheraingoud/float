@@ -1,0 +1,85 @@
+/// Cards for the extra pieces: screen time, contributions and wallpapers.
+namespace float.panel
+
+pub fn screen_time(s: float.habits.Screen, today: i64, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let top = s.top(today, 5)
+    let p = blank(340.0, 196.0 + top.len().to_f32() * 34.0, k)
+    let _ = t.draw(mut p.canvas, .Small, 20.0 * k, 28.0 * k, 200.0 * k, "On this screen today", ink.text, 0.7)
+    let _ = t.draw(mut p.canvas, .Hero, 18.0 * k, 68.0 * k, 300.0 * k, float.habits.words(s.total(today)), ink.text, 1.0)
+    plate(mut p, EDGE, 84.0, 312.0, 96.0, ink, k)
+    let most: i64 = 3600
+    for d in s.days { let n = s.total(d.day); if n > most { most = n } }
+    for i in 0i64..7 {
+        let day = today - 6 + i
+        let n = s.total(day)
+        let x = EDGE + 12.0 + i.to_f32() * 41.8
+        let h = std.num.max(56.0 * n.to_f32() / most.to_f32(), 3.0)
+        p.canvas.fill(float.paint.area((x + 6.0) * k, (152.0 - h) * k, 26.0 * k, h * k), 5.0 * k, if day == today { ink.accent } else { ink.text }, if day == today { 1.0 } else { 0.25 })
+        middle(mut p, .Small, x + 19.0, 170.0, 36.0, ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"][float.day.weekday_of(day).to_u64()], ink.text, 0.6, mut t, k)
+    }
+    let longest: f32 = 1.0
+    if !top.is_empty() { longest = std.num.max(top[0].seconds.to_f32(), 1.0) }
+    for i in 0..top.len() {
+        let y = 190.0 + i.to_f32() * 34.0
+        p.canvas.fill(float.paint.area(EDGE * k, y * k, (40.0 + 272.0 * top[i].seconds.to_f32() / longest) * k, 30.0 * k), 9.0 * k, ink.accent, 0.17)
+        face_or_shape(mut p.canvas, faces, top[i].path, 20.0 * k, (y + 4.0) * k, 22.0 * k, ink, mut t)
+        let w = ending(mut p, .Strong, 318.0, y + 20.0, 110.0, float.habits.words(top[i].seconds), ink.text, 1.0, mut t, k)
+        let _ = t.draw(mut p.canvas, .Body, 52.0 * k, (y + 20.0) * k, (256.0 - w) * k, top[i].name, ink.text, 1.0)
+    }
+    p
+}
+
+pub fn guests(rows: [(u64, float.paint.Canvas, str, bool)], ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(320.0, 58.0 + rows.len().to_f32() * 38.0, k)
+    let _ = t.draw(mut p.canvas, .Title, 20.0 * k, 36.0 * k, 200.0 * k, "In the background", ink.text, 1.0)
+    let y: f32 = 50.0
+    for (i, face, words, kept) in rows {
+        p.hits.push(Hit { place: float.paint.area(10.0, y, 258.0, 36.0), act: .Guest(i), round: 10.0 })
+        if face.w > 0 { face_in(mut p.canvas, face, 20.0 * k, (y + 8.0) * k, 20.0 * k) }
+        let _ = t.draw(mut p.canvas, .Body, 52.0 * k, (y + 23.0) * k, 210.0 * k, words, ink.text, 1.0)
+        if kept { p.canvas.fill(float.paint.area(274.0 * k, (y + 3.0) * k, 32.0 * k, 30.0 * k), 9.0 * k, ink.accent, 1.0) }
+        middle(mut p, .Icon, 290.0, y + 24.0, 30.0, if kept { "\u{E840}" } else { "\u{E718}" }, if kept { ink.fill_text } else { ink.text }, if kept { 1.0 } else { 0.55 }, mut t, k)
+        p.hits.push(Hit { place: float.paint.area(274.0, y + 3.0, 32.0, 30.0), act: .Host(i), round: 9.0 })
+        y += 38.0
+    }
+    p
+}
+
+pub fn growth(all: [float.habits.Square], who: str, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    if all.is_empty() {
+        let p = blank(330.0, 74.0, k)
+        chip(mut p, 18.0, 24.0, "\u{E943}", true, ink, mut t, k)
+        let _ = t.draw(mut p.canvas, .Strong, 64.0 * k, 37.0 * k, 250.0 * k, if who.is_empty() { "Who are you on GitHub?" } else { "Asking GitHub about $who" }, ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Small, 64.0 * k, 54.0 * k, 250.0 * k, if who.is_empty() { "Add your name in Settings, under Pieces" } else { "This needs the internet" }, ink.text, 0.7)
+        return p
+    }
+    let weeks: u64 = 20
+    let p = blank(20.0 + weeks.to_f32() * 17.0 + 16.0, 186.0, k)
+    let from_ = if all.len() > weeks * 7 { all.len() - weeks * 7 } else { 0 }
+    let sum: u64 = 0
+    for i in 0..all.len() { sum += all[i].count }
+    let _ = t.draw(mut p.canvas, .Title, 20.0 * k, 36.0 * k, 200.0 * k, "${all[all.len() - 1].count} today", ink.text, 1.0)
+    let _ = ending(mut p, .Small, p.w - 20.0, 35.0, 180.0, "$sum in a year, $who", ink.text, 0.65, mut t, k)
+    for i in from_..all.len() {
+        let n = i - from_
+        let b = float.paint.area((18.0 + (n / 7).to_f32() * 17.0) * k, (54.0 + (n % 7).to_f32() * 17.0) * k, 14.0 * k, 14.0 * k)
+        p.canvas.fill(b, 4.0 * k, if all[i].level == 0 { ink.text } else { ink.accent }, [0.09f32, 0.35, 0.55, 0.78, 1.0][std.num.min(all[i].level, 4).to_u64()])
+    }
+    p
+}
+
+pub fn walls(files: [str], faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let n = std.num.min(files.len(), 9)
+    let rows = (n + 2) / 3
+    let p = blank(388.0, 92.0 + std.num.max(rows, 1).to_f32() * 78.0, k)
+    let _ = t.draw(mut p.canvas, .Title, 20.0 * k, 36.0 * k, 240.0 * k, "Wallpapers", ink.text, 1.0)
+    if n == 0 { let _ = t.draw(mut p.canvas, .Body, 20.0 * k, 84.0 * k, 340.0 * k, "Choose a folder in Settings, under Pieces", ink.text, 0.7) }
+    for i in 0..n {
+        let b = float.paint.area(EDGE + (i % 3).to_f32() * 121.0, 52.0 + (i / 3).to_f32() * 78.0, 116.0, 72.0)
+        let face = faces.lookup(files[i]) ?? float.paint.Canvas {}
+        if face.w > 0 { p.canvas.tile(face, float.paint.area(b.x * k, b.y * k, b.w * k, b.h * k), 10.0 * k, 1.0) } else { plate(mut p, b.x, b.y, b.w, b.h, ink, k) }
+        p.hits.push(Hit { place: b, act: .Wall(i), round: 10.0 })
+    }
+    if n > 0 { choice(mut p, "Surprise me", EDGE, 56.0 + rows.to_f32() * 78.0, 360.0, true, .Wall(1000), ink, mut t, k) }
+    p
+}

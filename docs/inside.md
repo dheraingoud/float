@@ -1,0 +1,78 @@
+# Inside Float
+
+Float is one Windows program written in [Blood](https://github.com/anomalyco/blood). It talks to Win32 and COM directly and draws every pixel itself. The code is in `src/`.
+
+## The parts
+
+| Part | Files | Job |
+| --- | --- | --- |
+| Program | `main`, `install`, `updates` | The message loop, starting, installing, new versions |
+| App | `app`, `pieces`, `hands`, `studio`, `prefs`, `layout` | State, pieces, keyboard walking, Settings, layout |
+| Island | `island`, `isles`, `hello`, `glyphs` | Its states, motion, tabs, columns, signs and first greeting |
+| Cards | `sheet`, `cards`, `crew`, `daily`, `gauges`, `start`, `quick` | Whatever opens above the bar |
+| Drawing | `paint`, `text`, `surface`, `frost`, `glass` | Shapes, glyphs, layered windows, live blur, window previews |
+| Windows | `win`, `shell`, `desk`, `dock`, `tray`, `porter`, `radios`, `mixer` | Win32, COM, open windows, the taskbar, background icons, devices |
+| Agents | `apps`, `plug`, `hook`, `pipe`, `world`, `limits`, `asker` | Hooks, requests and answers, plans, questions |
+| Keyboard | `keys/` | A small library with the keyboard hook, carried inside `float.exe` and unpacked to `~/.float/library` |
+
+## How it runs
+
+One thread owns the windows and all state. Slow work has threads of its own: icons, media, the agents' pipe, questions, and two queues for files and network. They send results back as messages.
+
+The loop sleeps until Windows has something to say. It draws only while something moves or changes, and waits for the screen between frames.
+
+- **Drawing.** A shape is a distance function, blended into a premultiplied bitmap. Each glyph is rasterised once and kept. `UpdateLayeredWindow` puts the bitmap on screen.
+- **Live glass.** One window behind Float's own holds blurred panes, drawn by the Windows compositor on the graphics card.
+- **Icons.** Windows keeps a 256-pixel copy of every icon it hands out for as long as a program lives. So a second `float.exe` fetches them, passes the finished pixels back through a pipe, and leaves a few seconds later.
+- **Readings.** Processor, memory, disk and graphics figures come straight from the system calls that count them, without the performance counter library and its tables.
+- **Motion.** Every size and position is a spring. A new target keeps the current speed, so any movement can be turned around halfway.
+- **The island.** What is on show small travels to its place in the open card. Its content is laid out once at its final place and scaled as one picture, and its window keeps one size while it moves, so nothing trembles. Words change through a short blur.
+
+## Agents
+
+`float hook <agent> <event>` runs as the agent's hook. It turns the event into one JSON note and sends it through a local named pipe. For a permission request it waits for one byte back: allow, deny, or leave it to the agent. No answer means the agent asks in its own window.
+
+## Keeping Windows safe
+
+- The Windows taskbar is hidden while Float runs, and its earlier state is written to disk.
+- A guard process waits for Float to end. If Float stops by itself, the guard gives the taskbar back and starts Float again.
+- `float restore` does the same by hand.
+- The keyboard hook only decides who gets a key. If a modifier key gets stuck, it is released with the next key press.
+
+## Build and test
+
+```powershell
+blood check
+```
+
+```powershell
+blood test
+```
+
+```powershell
+blood build float.main --opt 2 --lto full -o float.exe
+```
+
+The keyboard library is its own small project:
+
+```powershell
+cd keys; blood test; blood build keys --emit cdylib --opt s -o ../keys.dll; cd ..
+```
+
+`float.exe beside` runs a trial copy that leaves the Windows taskbar and the keyboard alone.
+
+GitHub does the same for every push and pull request, in `.github/workflows/check.yml`, and keeps the finished `float.exe` with each run.
+
+## Publish a release
+
+GitHub builds and publishes releases. Raise `VERSION` in `src/updates.blood`, write what changed under the same number in `CHANGELOG.md`, commit, and push a tag:
+
+```powershell
+git tag v0.1.0
+```
+
+```powershell
+git push origin v0.1.0
+```
+
+The workflow in `.github/workflows/release.yml` runs the tests, builds `float.exe`, and publishes it with `SHA256SUMS.txt` and your notes. Installed copies look for the newest release once a day and need exactly these names.

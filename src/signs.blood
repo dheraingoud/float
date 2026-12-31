@@ -1,0 +1,98 @@
+/// Small signs worth telling: who uses the microphone or camera, downloads that finished, files dragged out.
+namespace float.signs
+
+const STORE: str = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\"
+const USER: u64 = 0xFFFF_FFFF_8000_0001
+const DATA: float.shell.Guid = float.shell.Guid { a: 0xb8c0bd9f, b: 0xed24, c: 0x455c, d: [0x83, 0xe6, 0xd5, 0x39, 0x0c, 0x4f, 0xe8, 0xc4] }
+const DATA_OBJECT: float.shell.Guid = float.shell.Guid { a: 0x0000010e, b: 0, c: 0, d: [0xc0, 0, 0, 0, 0, 0, 0, 0x46] }
+
+pub fn keys(path: str) -> Vec<str> needs { float.win.Win } {
+    let out: Vec<str> = []
+    let key: u64 = 0
+    if float.win.Win.registry_open(USER, float.win.wide(path), 0, 0x20019, mut key) != 0 { return out }
+    for i in 0u32..200 {
+        let units: Vec<u16> = Vec.filled(256, 0)
+        let n: u32 = 256
+        if float.win.Win.registry_key(key, i, mut units, mut n, 0, 0, 0, 0) != 0 { break }
+        out.push(float.win.text(units, n.to_i32()))
+    }
+    let _ = float.win.Win.registry_close(key)
+    out
+}
+
+fn stamp_of(path: str, name: str) -> u64 needs { float.win.Win } {
+    let raw: [u8; 8] = [0; 8]
+    let size: u32 = 8
+    if float.win.Win.registry_raw(USER, float.win.wide(path), float.win.wide(name), 0xFFFF, 0, mut raw, mut size) != 0 { return 0 }
+    let v: u64 = 0
+    for i in 0..8 { v |= raw[i].to_u64() << (i * 8) }
+    v
+}
+
+pub fn users(what: str) -> Vec<str> needs { float.win.Win } {
+    let out: Vec<str> = []
+    for branch in ["$STORE$what", "$STORE$what\\NonPackaged"] {
+        for k in keys(branch) {
+            if k == "NonPackaged" { continue }
+            let path = "$branch\\$k"
+            if stamp_of(path, "LastUsedTimeStart") != 0 && stamp_of(path, "LastUsedTimeStop") == 0 { out.push(app_name(k)) }
+        }
+    }
+    out
+}
+
+pub fn app_name(key: str) -> str {
+    let last = float.desk.file_name(key.replace("#", "\\"))
+    let name = if last.lower().ends_with(".exe") { last[0..last.len() - 4].clone() } else { last.split("_")[0].clone() }
+    let parts = name.split(".")
+    if parts.len() > 1 { parts[parts.len() - 1].clone() } else { name }
+}
+
+pub fn unfinished(name: str) -> bool {
+    let n = name.lower()
+    for end in [".crdownload", ".part", ".tmp", ".opdownload", ".download", ".partial", ".ini"] { if n.ends_with(end) { return true } }
+    n.starts_with(".") || n.starts_with("~")
+}
+
+pub fn listing(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = std.sys.Fs.list(folder) catch { _ => return out }
+    for f in all { out.push(f.name.clone()) }
+    out
+}
+
+pub fn finished(before: [str], now: [str]) -> Vec<str> {
+    let was_loading = false
+    for b in before { if unfinished(b) && now.find_index({ n => n == b }) is .None { was_loading = true } }
+    let out: Vec<str> = []
+    if was_loading { for n in now { if !unfinished(n) && before.find_index({ b => b == n }) is .None { out.push(n.clone()) } } }
+    out
+}
+
+pub fn drag(hwnd: u64, files: [str]) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let _ = float.win.Win.ole_start(0)
+    let ids: Vec<u64> = []
+    for f in files { let id = float.win.Win.path_id(float.win.wide(f)); if id != 0 { ids.push(id) } }
+    if ids.is_empty() { return }
+    let all: u64 = 0
+    let _ = float.win.Win.item_list(ids.len().to_u32(), ids, mut all)
+    if all != 0 {
+        let data: u64 = 0
+        let _ = float.shell.Call.enter(float.shell.slot(all, 3), all, 0, DATA, DATA_OBJECT, mut data)
+        if data != 0 {
+            let how: u32 = 0
+            let _ = float.win.Win.drag_out(hwnd, data, 0, 5, mut how)
+            float.shell.drop_(data)
+        }
+        float.shell.drop_(all)
+    }
+    for id in ids { float.win.Win.path_free(id) }
+}
+
+test "names are readable and only finished downloads count" {
+    assert app_name("C:#Program Files#Zoom#bin#Zoom.exe") == "Zoom"
+    assert app_name("Microsoft.WindowsCamera_8wekyb3d8bbwe") == "WindowsCamera"
+    assert finished(["a.txt", "film.mp4.crdownload"], ["a.txt", "film.mp4"]).len() == 1
+    assert finished(["a.txt"], ["a.txt", "b.txt"]).is_empty()
+    assert finished(["film.mp4.crdownload"], ["film.mp4.crdownload", "x.zip.part"]).is_empty()
+}

@@ -1,0 +1,278 @@
+/// What is left of every AI plan, when it starts over and whether it lasts: from Claude, Codex, or any file or address.
+namespace float.limits
+
+pub struct Window { label: str, used: f32, resets: i64 = 0, minutes: i64 = 0, left: str = "" }
+
+pub struct Account { name: str, service: str = "", windows: Vec<Window> = [], balance: str = "", seen: i64 = 0, site: str = "" }
+
+pub fn Account.mark(a: Account) -> str { "mark|${float.marks.maker(if a.service.is_empty() { a.name } else { a.service }, a.site).word}" }
+
+fn number(v: std.json.Value, keys: [str]) -> Option<f64> {
+    for k in keys { if v.get_view(k) is .Some(n) { if n.as_f64() is .Some(x) { return .Some(x) }; if n.as_str_view() is .Some(s) { let x = std.json.decode<f64>(s.to_owned()) catch { _ => -1.0 }; if x >= 0.0 { return .Some(x) } } } }
+    .None
+}
+
+fn text(v: std.json.Value, keys: [str]) -> str {
+    for k in keys { if v.get_view(k) is .Some(n) && n.as_str_view() is .Some(s) { return s.to_owned() } }
+    ""
+}
+
+fn moment(v: std.json.Value, now: i64) -> i64 {
+    if number(v, ["resets_in_seconds"]) is .Some(s) { return now + s.to_i64() }
+    if number(v, ["resets_at", "reset_at", "resets"]) is .Some(n) { return if n > 100000000000.0 { (n / 1000.0).to_i64() } else { n.to_i64() } }
+    let words = text(v, ["resets_at", "reset_at", "resets"])
+    if words.len() < 10 { return 0 }
+    let y = float.day.number(words[0..4]) ?? return 0
+    let m = float.day.number(words[5..7]) ?? return 0
+    let d = float.day.number(words[8..10]) ?? return 0
+    let base = float.day.date_number(y, m, d) * 86400
+    if words.len() < 16 { return base }
+    base + (float.day.number(words[11..13]) ?? 0) * 3600 + (float.day.number(words[14..16]) ?? 0) * 60
+}
+
+pub fn money(v: f64, currency: str) -> str {
+    let cents = (v * 100.0 + 0.5).to_u64()
+    let sum = "${cents / 100}.${if cents % 100 < 10 { "0" } else { "" }}${cents % 100}"
+    match currency.upper() { "USD" | "" => "$$$sum", "EUR" => "€$sum", "GBP" => "£$sum", "CNY" => "¥$sum", _ => if currency.len() == 3 { "$sum ${currency.upper()}" } else { "${(v + 0.5).to_u64()} $currency" } }
+}
+
+fn window(v: std.json.Value, label: str, minutes: i64, now: i64) -> Option<Window> {
+    let used = number(v, ["used_percent", "used_percentage", "used", "percent", "utilization"]) ?? return .None
+    let left = ""
+    let share = used / 100.0
+    if number(v, ["of", "limit"]) is .Some(whole) && whole > 0.0 {
+        share = used / whole
+        let currency = text(v, ["currency"])
+        if !currency.is_empty() { left = money(if whole > used { whole - used } else { 0.0 }, currency) }
+    }
+    let resets = moment(v, now)
+    if resets != 0 && resets <= now { share = 0.0; resets = 0 }
+    let own = text(v, ["label", "name"])
+    let long = (number(v, ["minutes", "window_minutes"]) ?? 0.0).to_i64()
+    let long = if long == 0 { minutes } else { long }
+    .Some(Window { label: if !own.is_empty() { own } else if long > 0 { span(long) } else { label.clone() }, used: float.paint.clamp01(share.to_f32()), resets, minutes: long, left })
+}
+
+pub fn span(minutes: i64) -> str { if minutes >= 40000 { "Month" } else if minutes >= 10080 { "Week" } else if minutes >= 1440 { "${minutes / 1440} days" } else if minutes == 300 { "Session" } else { "${minutes / 60} hours" } }
+
+fn title(plan: str) -> str { if plan.is_empty() { plan.clone() } else { "${plan[0..1].upper()}${plan[1..plan.len()]}" } }
+
+pub fn from_codex(log: str, now: i64) -> Option<Account> {
+    let last = ""
+    for line in log.split("\n") { if line.contains("\"rate_limits\"") && line.contains("used_percent") { last = line.clone() } }
+    if last.is_empty() { return .None }
+    let v = std.json.Value.parse(last) catch { _ => return .None }
+    let .Some(p) = v.get_view("payload") else { return .None }
+    let .Some(r) = p.get_view("rate_limits") else { return .None }
+    let plan = text(r, ["plan_type"])
+    let a = Account { name: if plan.is_empty() { "Codex" } else { title(plan) }, service: if plan.is_empty() { "" } else { "Codex" } }
+    for (key, minutes) in [("primary", 300i64), ("secondary", 10080)] { if r.get_view(key) is .Some(w) { if window(w, "", minutes, now) is .Some(l) { a.windows.push(l.clone()) } } }
+    if a.windows.is_empty() { .None } else { .Some(a) }
+}
+
+pub fn from_claude(status: str, now: i64) -> Option<Account> {
+    let v = std.json.Value.parse(status) catch { _ => return .None }
+    let whole = if v.get_view("rate_limits") is .Some(r) { r.to_owned() } else { v.clone() }
+    let a = Account { name: "Claude" }
+    for (key, name, minutes) in [("five_hour", "", 300i64), ("seven_day", "", 10080), ("seven_day_opus", "Week, Opus", 10080), ("seven_day_sonnet", "Week, Sonnet", 10080)] {
+        let .Some(w) = whole.get_view(key) else { continue }
+        if window(w, "", minutes, now) is .Some(l) { let l = l.clone(); if !name.is_empty() { l.label = name.clone() }; a.windows.push(l) }
+    }
+    if a.windows.is_empty() { .None } else { .Some(a) }
+}
+
+pub fn from_claude_app(history: str, now: i64) -> Option<Account> {
+    let v = std.json.Value.parse(history) catch { _ => return .None }
+    let .Some(.List { items }) = v.get_view("samples") else { return .None }
+    let newest: f64 = 0.0
+    let at: u64 = 0
+    for i in 0..items.len() { let t = number(items[i], ["t"]) ?? 0.0; if t > newest { newest = t; at = i } }
+    if newest == 0.0 { return .None }
+    let .Some(u) = items[at].get_view("u") else { return .None }
+    let a = Account { name: "Claude", seen: (newest / 1000.0).to_i64() }
+    for (key, minutes) in [("fh", 300i64), ("sd", 10080)] {
+        let used = number(u, [key.clone()]) ?? continue
+        a.windows.push(Window { label: span(minutes), used: if now - a.seen >= minutes * 60 { 0.0 } else { float.paint.clamp01((used / 100.0).to_f32()) }, minutes })
+    }
+    if a.windows.is_empty() { .None } else { .Some(a) }
+}
+
+pub fn freshest(line: Option<Account>, app: Option<Account>) -> Option<Account> {
+    let .Some(l) = line else { return app.clone() }
+    let .Some(d) = app else { return .Some(l.clone()) }
+    if l.seen >= d.seen { return .Some(l.clone()) }
+    let out = d.clone()
+    for i in 0..out.windows.len() { for w in l.windows { if w.label == out.windows[i].label { out.windows[i].resets = w.resets } } }
+    .Some(out)
+}
+
+fn account(v: std.json.Value, other: str, now: i64) -> Option<Account> {
+    let own = text(v, ["name", "title"])
+    let a = Account { name: if own.is_empty() { other.clone() } else { own }, service: text(v, ["maker", "service"]) }
+    if v.get_view("windows") is .Some(.List { items }) { for i in 0..items.len() { if window(items[i], "Limit", 0, now) is .Some(l) { a.windows.push(l.clone()) } } } else if window(v, "Limit", 0, now) is .Some(l) { a.windows.push(l.clone()) }
+    if number(v, ["balance"]) is .Some(b) { a.balance = money(b, text(v, ["currency"])) }
+    if v.get_view("balance_infos") is .Some(.List { items }) && items.len() > 0 && number(items[0], ["total_balance"]) is .Some(b) { a.balance = money(b, text(items[0], ["currency"])) }
+    let total = number(v, ["total_credits"]) ?? 0.0
+    if total > 0.0 { a.balance = money(total - (number(v, ["total_usage"]) ?? 0.0), "USD") }
+    if a.windows.is_empty() && a.balance.is_empty() { .None } else { .Some(a) }
+}
+
+pub fn from_any(body: str, place: str, now: i64) -> Vec<Account> {
+    let out: Vec<Account> = []
+    let v = std.json.Value.parse(body) catch { _ => return out }
+    let name = if place.contains("openrouter") { "OpenRouter" } else if place.contains("deepseek") { "DeepSeek" } else { title(float.desk.file_name(place.replace("/", "\\").split("?")[0]).split(".")[0]) }
+    let list = if v.get_view("accounts") is .Some(l) { l.to_owned() } else if v.get_view("data") is .Some(d) { d.to_owned() } else { v.clone() }
+    if list is .List { items } { for i in 0..items.len() { if account(items[i], name, now) is .Some(a) { out.push(a.clone()) } } } else if account(list, name, now) is .Some(a) { out.push(a.clone()) }
+    out
+}
+
+pub fn for_how_long(seconds: i64) -> str {
+    let m = std.num.max(seconds / 60, 1)
+    if m < 60 { "${m}m" } else if m < 1440 { "${m / 60}h ${m % 60}m" } else { "${m / 1440}d ${m % 1440 / 60}h" }
+}
+
+pub fn Window.time_left(w: Window, now: i64) -> f32 { if w.resets == 0 || w.minutes == 0 { -1.0 } else { float.paint.clamp01((w.resets - now).to_f32() / (w.minutes * 60).to_f32()) } }
+
+pub fn Window.runs_out(w: Window, now: i64) -> Option<i64> {
+    let ahead = w.time_left(now)
+    if ahead < 0.0 || w.used < 0.03 || w.used >= 1.0 { return .None }
+    let spent = (w.minutes * 60).to_f32() * (1.0 - ahead)
+    if spent < (w.minutes * 60).to_f32() * 0.03 { return .None }
+    let seconds = ((1.0 - w.used) / (w.used / spent)).to_i64()
+    if now + seconds < w.resets { .Some(seconds) } else { .None }
+}
+
+pub const TIGHT: f32 = 0.8
+pub const NEARLY_OUT: f32 = 0.92
+
+pub fn Account.id(a: Account) -> str { if a.service.is_empty() { a.name.clone() } else { "${a.service} ${a.name}" } }
+
+pub fn seat(seats: [str], id: str) -> u8 {
+    for s in seats { if s == "1$id" { return 1 }; if s == "2$id" { return 2 } }
+    0
+}
+
+pub fn Account.trouble(a: Account, now: i64) -> str {
+    let soonest: i64 = 0
+    let words = ""
+    for w in a.windows {
+        if w.used >= 0.995 { continue }
+        if w.runs_out(now) is .Some(s) && (words.is_empty() || s < soonest) { soonest = s; words = "${w.label}: at this pace runs out in ${for_how_long(s)}" }
+    }
+    words
+}
+
+pub struct Turn { name: str, label: str, out: bool, used: f32, resets: i64 }
+
+pub fn turns(before: [Account], after: [Account]) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for a in after {
+        for b in before {
+            if b.id() != a.id() { continue }
+            for w in a.windows { for v in b.windows {
+                if v.label != w.label || v.minutes != w.minutes { continue }
+                let up = v.used < NEARLY_OUT && w.used >= NEARLY_OUT
+                if up || (v.used >= NEARLY_OUT && w.used < v.used * 0.5) { out.push(Turn { name: a.name.clone(), label: w.label.clone(), out: up, used: w.used, resets: w.resets }) }
+            } }
+        }
+    }
+    out
+}
+
+test "a limit is told of once when it runs low and once when it is back" {
+    let low = [Account { name: "Claude", windows: [Window { label: "Week", used: 0.95, minutes: 10080 }] }]
+    let ok = [Account { name: "Claude", windows: [Window { label: "Week", used: 0.5, minutes: 10080 }] }]
+    let fresh = [Account { name: "Claude", windows: [Window { label: "Week", used: 0.01, minutes: 10080 }] }]
+    let first = turns(ok, low)
+    assert first.len() == 1 && first[0].out
+    assert turns(low, low).is_empty()
+    let back = turns(low, fresh)
+    assert back.len() == 1 && !back[0].out
+    assert turns([], low).is_empty()
+    assert seat(["1Claude", "2Codex Plus"], "Codex Plus") == 2
+    assert seat([], "Claude") == 0
+}
+
+pub fn Account.least(a: Account) -> f32 { let n: f32 = 1.0; for w in a.windows { if 1.0 - w.used < n { n = 1.0 - w.used } }; n }
+
+fn newest(dir: str, deep: u64) -> str needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(dir) catch { _ => return "" }
+    let best = ""
+    for f in all { if (deep > 0 && f.kind is .Dir || deep == 0 && f.name.ends_with(".jsonl")) && f.name > best { best = f.name.clone() } }
+    if best.is_empty() { "" } else if deep == 0 { "$dir\\$best" } else { newest("$dir\\$best", deep - 1) }
+}
+
+fn claude(home: str, now: i64) -> Option<Account> needs { std.sys.Fs } {
+    let status = "$home\\.float\\claude-status.json"
+    let line = from_claude(std.sys.Fs.read_text(status) catch { _ => "" }, now)
+    if line is .Some(a) { let a = a.clone(); a.seen = written(status); line = .Some(a) }
+    let app: Option<Account> = .None
+    let places: Vec<str> = ["$home\\AppData\\Roaming\\Claude"]
+    for (root, start, rest) in [("$home\\AppData\\Local\\Packages", "Claude_", "\\LocalCache\\Roaming\\Claude"), ("$home\\AppData\\Local\\Claude-Data", "", "")] {
+        let all = std.sys.Fs.list(root) catch { _ => continue }
+        for f in all { if f.name.starts_with(start) { places.push("$root\\${f.name}$rest") } }
+    }
+    for p in places {
+        let .Some(a) = from_claude_app(std.sys.Fs.read_text("$p\\plan-usage-history.json") catch { _ => "" }, now) else { continue }
+        if app is .Some(b) && b.seen >= a.seen { continue }
+        app = .Some(a)
+    }
+    freshest(line, app)
+}
+
+fn written(path: str) -> i64 needs { std.sys.Fs } { (std.sys.Fs.stat(path) catch { _ => return 0 }).modified.ns / 1_000_000_000 }
+
+pub fn gather(home: str, places: str, now: i64) -> Vec<Account> needs { std.sys.Fs, float.win.Win } {
+    let out: Vec<Account> = []
+    if claude(home, now) is .Some(a) { out.push(a.clone()) }
+    let log = newest("$home\\.codex\\sessions", 3)
+    if !log.is_empty() && from_codex(float.hook.tail(log), now) is .Some(a) { out.push(a.clone()) }
+    for place in places.split(" ") {
+        if place.is_empty() { continue }
+        let body = if place.starts_with("https://") { float.net.get(place) ?? "" } else { std.sys.Fs.read_text(place) catch { _ => "" } }
+        for a in from_any(body, place, now) { let a = a.clone(); if float.net.split(place) is .Some((host, _)) { a.site = host.clone() }; out.push(a) }
+    }
+    out
+}
+
+test "limits are read from every kind of place" {
+    let c = from_codex("{\"payload\":{\"rate_limits\":{\"plan_type\":\"plus\",\"primary\":{\"used_percent\":42.5,\"window_minutes\":300,\"resets_at\":2000},\"secondary\":{\"used_percent\":7,\"window_minutes\":10080,\"resets_in_seconds\":60}}}}", 1000) ?? Account { name: "" }
+    assert c.name == "Plus" && c.service == "Codex"
+    assert c.windows[0].label == "Session" && c.windows[1].label == "Week"
+    assert c.windows[1].resets == 1060
+    let l = from_claude("{\"rate_limits\":{\"five_hour\":{\"used_percentage\":90,\"resets_at\":500}}}", 1000) ?? Account { name: "" }
+    assert l.windows[0].used == 0.0
+    let b = from_any("{\"name\":\"Budget\",\"windows\":[{\"label\":\"Tokens\",\"used\":40,\"of\":200,\"resets_at\":\"1970-01-03\",\"minutes\":43200}]}", "x.json", 0)
+    assert b[0].name == "Budget" && b[0].windows[0].used == 0.2
+    assert b[0].windows[0].resets == 172800
+    let d = from_any("[{\"name\":\"API\",\"balance\":12.4,\"currency\":\"USD\"}]", "x.json", 0)
+    assert d[0].balance == "$$12.40"
+    let o = from_any("{\"data\":{\"total_credits\":10,\"total_usage\":4}}", "https://openrouter.ai/api/v1/credits", 0)
+    assert o[0].name == "OpenRouter" && o[0].balance == "$$6.00"
+    let s = from_any("{\"is_available\":true,\"balance_infos\":[{\"currency\":\"CNY\",\"total_balance\":\"110.00\"}]}", "https://api.deepseek.com/user/balance", 0)
+    assert s[0].balance == "¥110.00"
+    assert from_any("nope", "x", 0).is_empty()
+}
+
+test "the newest reading of Claude wins and keeps the known restart" {
+    let text = "{\"version\":2,\"samples\":[{\"t\":900000000,\"u\":{\"fh\":90,\"sd\":50}},{\"t\":1000000000,\"u\":{\"fh\":30,\"sd\":4}}]}"
+    let a = from_claude_app(text, 1003600) ?? Account { name: "" }
+    assert a.seen == 1000000 && a.windows[0].used == 0.3 && a.windows[1].used == 0.04
+    let later = from_claude_app(text, 1020000) ?? Account { name: "" }
+    assert later.windows[0].used == 0.0 && later.windows[1].used == 0.04
+    let old = Account { name: "Claude", seen: 5, windows: [Window { label: "Week", used: 0.9, resets: 77 }] }
+    let both = freshest(.Some(old), .Some(a)) ?? Account { name: "" }
+    assert both.windows[1].used == 0.04 && both.windows[1].resets == 77
+    assert from_claude_app("{}", 0) is .None
+}
+
+test "the pace tells whether a plan lasts" {
+    let w = Window { label: "Week", used: 0.75, resets: 100000, minutes: 3333 }
+    assert w.time_left(0) > 0.49 && w.time_left(0) < 0.51
+    let s = w.runs_out(0) ?? 0
+    assert s > 33000 && s < 33700
+    let slow = Window { label: "Week", used: 0.3, resets: 100000, minutes: 3333 }
+    assert slow.runs_out(0) is .None
+    assert for_how_long(172800) == "2d 0h"
+    assert for_how_long(5400) == "1h 30m"
+}

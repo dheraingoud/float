@@ -1,0 +1,143 @@
+/// What is playing in any app, through Windows' own media controls, on its own thread.
+namespace float.media
+
+const MANAGER: float.shell.Guid = float.shell.Guid { a: 0x2050c4ee, b: 0x11a0, c: 0x57de, d: [0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45] }
+const STREAM: float.shell.Guid = float.shell.Guid { a: 0x0000000c, b: 0, c: 0, d: [0xc0, 0, 0, 0, 0, 0, 0, 0x46] }
+const COVER: u64 = 208
+
+@derive(Copy, Eq)
+pub enum Wish { Look, Toggle, Next, Back, Seek(i64) }
+
+pub struct Track { on: bool = false, playing: bool = false, title: str = "", artist: str = "", app: str = "", at: i64 = 0, length: i64 = 0, seen: i64 = 0 }
+
+pub enum News { Track(Track), Cover(float.paint.Canvas) }
+
+fn read(session: u64, slot: u64) -> str needs { float.shell.Ole, float.shell.Call } {
+    let text: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(session, slot), session, mut text)
+    float.shell.words(text)
+}
+
+fn tell(session: u64, wish: Wish) needs { float.shell.Ole, float.shell.Call, float.win.Win } {
+    let work: u64 = 0
+    let _ = match wish {
+        .Look => return
+        .Toggle => float.shell.Call.take(float.shell.slot(session, 20), session, mut work)
+        .Next => float.shell.Call.take(float.shell.slot(session, 16), session, mut work)
+        .Back => float.shell.Call.take(float.shell.slot(session, 17), session, mut work)
+        .Seek(at) => float.shell.Call.poke(float.shell.slot(session, 24), session, at, mut work)
+    }
+    float.shell.drop_(work)
+}
+
+fn times(session: u64, mut t: Track) needs { float.shell.Ole, float.shell.Call } {
+    let line: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(session, 8), session, mut line)
+    if line != 0 {
+        let _ = float.shell.Call.long(float.shell.slot(line, 7), line, mut t.length)
+        let _ = float.shell.Call.long(float.shell.slot(line, 10), line, mut t.at)
+        let _ = float.shell.Call.long(float.shell.slot(line, 11), line, mut t.seen)
+        float.shell.drop_(line)
+    }
+    let info: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(session, 9), session, mut info)
+    if info != 0 {
+        let state: i32 = 0
+        let _ = float.shell.Call.get_i32(float.shell.slot(info, 7), info, mut state)
+        t.playing = state == 4
+        float.shell.drop_(info)
+    }
+}
+
+fn cover(facts: u64) -> float.paint.Canvas needs { float.shell.Ole, float.shell.Call, float.win.Win } {
+    let source: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(facts, 15), facts, mut source)
+    if source == 0 { return .{} }
+    let work: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(source, 6), source, mut work)
+    float.shell.drop_(source)
+    let bytes = float.shell.settle(work)
+    if bytes == 0 { return .{} }
+    let stream: u64 = 0
+    let _ = float.shell.Ole.stream_over(bytes, STREAM, mut stream)
+    float.shell.drop_(bytes)
+    if stream == 0 { return .{} }
+    let out = float.picture.square(stream, COVER)
+    float.shell.drop_(stream)
+    out
+}
+
+fn differs(a: Track, b: Track) -> bool { a.on != b.on || a.playing != b.playing || a.title != b.title || a.artist != b.artist || a.length != b.length || a.seen != b.seen || a.at != b.at }
+
+pub fn serve(wishes: std.sync.Channel<Wish>, hwnd: u64, out: std.sync.Sink<News>) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let _ = float.shell.Ole.init(0, 0)
+    let maker = float.shell.runtime("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager", MANAGER)
+    if maker == 0 { return }
+    let work: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(maker, 6), maker, mut work)
+    let manager = float.shell.settle(work)
+    if manager == 0 { return }
+    let last = Track {}
+    let pictured = ""
+    loop {
+        let wish = wishes.recv() catch { _ => return }
+        let session: u64 = 0
+        let _ = float.shell.Call.take(float.shell.slot(manager, 6), manager, mut session)
+        let t = Track {}
+        if session != 0 {
+            tell(session, wish)
+            if wish != .Look { float.win.Win.sleep(120) }
+            times(session, mut t)
+            t.app = read(session, 6)
+            let asked: u64 = 0
+            let _ = float.shell.Call.take(float.shell.slot(session, 7), session, mut asked)
+            let facts = float.shell.settle(asked)
+            if facts != 0 {
+                t.title = read(facts, 6)
+                t.artist = read(facts, 9)
+                t.on = !t.title.is_empty()
+                let name = "${t.title}|${t.artist}"
+                if t.on && name != pictured {
+                    pictured = name
+                    let art = cover(facts)
+                    if art.w == 0 { pictured = "" }
+                    let _ = out.send(.Cover(move art))
+                    let _ = float.win.Win.post(hwnd, float.win.WAKE, 0, 0)
+                }
+                float.shell.drop_(facts)
+            }
+            float.shell.drop_(session)
+        }
+        if !t.on { pictured = "" }
+        if differs(t, last) {
+            last = t.clone()
+            let _ = out.send(.Track(move t))
+            let _ = float.win.Win.post(hwnd, float.win.WAKE, 0, 0)
+        }
+    }
+}
+
+pub fn Track.now(t: Track, clock: i64) -> i64 {
+    let past = if t.playing && t.seen > 0 && clock > t.seen { clock - t.seen } else { 0 }
+    let at = t.at + past
+    if at > t.length { t.length } else { at }
+}
+
+pub fn stamp(ticks: i64) -> str {
+    let s = (if ticks < 0 { 0 } else { ticks }) / 10_000_000
+    let rest = s % 60
+    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
+}
+
+test "the position moves on by itself while a song plays, and stops at the end" {
+    let t = Track { on: true, playing: true, at: 100, length: 1_000, seen: 50 }
+    assert t.now(250) == 300
+    assert t.now(5_000) == 1_000
+    t.playing = false
+    assert t.now(5_000) == 100
+}
+
+test "times read like a player" {
+    assert stamp(65 * 10_000_000) == "1:05"
+    assert stamp(600 * 10_000_000) == "10:00"
+}

@@ -1,0 +1,113 @@
+/// Live glass: Windows' compositor blurs whatever is behind Float's windows, inside rounded panes, on the graphics card.
+/// The visuals lie under the painted picture of each window. Without a compositor every call here does nothing.
+namespace float.frost
+
+const COMPOSITOR: str = "Windows.UI.Composition.Compositor"
+const BASE: float.shell.Guid = float.shell.Guid { a: 0xb403ca50, b: 0x7f8c, c: 0x4e83, d: [0x98, 0x5f, 0xcc, 0x45, 0x06, 0x00, 0x36, 0xd8] }
+const THIRD: float.shell.Guid = float.shell.Guid { a: 0xc9dd8ef0, b: 0x6eb1, c: 0x4e3c, d: [0xa6, 0x58, 0x67, 0x5d, 0x9c, 0x64, 0xd4, 0xab] }
+const FIFTH: float.shell.Guid = float.shell.Guid { a: 0x48ea31ad, b: 0x7fcd, c: 0x4076, d: [0xa7, 0x9c, 0x90, 0xcc, 0x4b, 0x85, 0x2c, 0x9b] }
+const SIXTH: float.shell.Guid = float.shell.Guid { a: 0x7a38b2bd, b: 0xcec8, c: 0x4eeb, d: [0x83, 0x0f, 0xd8, 0xd0, 0x7a, 0xed, 0xeb, 0xc3] }
+const DESKTOP: float.shell.Guid = float.shell.Guid { a: 0x29e691fa, b: 0x4567, c: 0x4dca, d: [0xb3, 0x19, 0xd0, 0xf2, 0x07, 0xeb, 0x68, 0x07] }
+const VISUAL: float.shell.Guid = float.shell.Guid { a: 0x117e202d, b: 0xa859, c: 0x4c89, d: [0x87, 0x3b, 0xc2, 0xaa, 0x56, 0x67, 0x88, 0xe3] }
+const TARGET: float.shell.Guid = float.shell.Guid { a: 0xa1bea8ba, b: 0xd726, c: 0x4663, d: [0x81, 0x29, 0x6b, 0x5e, 0x79, 0x27, 0xff, 0xa6] }
+const BRUSH: float.shell.Guid = float.shell.Guid { a: 0xab0d7608, b: 0x30c0, c: 0x40e9, d: [0xb5, 0x68, 0xb6, 0x0a, 0x6b, 0xd1, 0xfb, 0x46] }
+const GEOMETRY: float.shell.Guid = float.shell.Guid { a: 0xe985217c, b: 0x6a17, c: 0x4207, d: [0xab, 0xd8, 0x5f, 0xd3, 0xdd, 0x61, 0x2a, 0x9d] }
+const CLIP: float.shell.Guid = float.shell.Guid { a: 0x1ccd2a52, b: 0xcfc7, c: 0x4ace, d: [0x99, 0x83, 0x14, 0x6b, 0xb8, 0xeb, 0x6a, 0x3c] }
+
+@repr(C) @derive(Copy)
+struct Three { x: f32, y: f32, z: f32 = 0.0 }
+
+@repr(C) @derive(Copy)
+struct Queue { size: u32 = 12, thread: u32 = 2, rooms: u32 = 2 }
+
+pub shareable extern service Glass {
+    fn queue(how: Queue, mut out: u64) -> i32 = "CreateDispatcherQueueController"
+    fn start(name: u64, mut out: u64) -> i32 = "RoActivateInstance"
+    fn mark(hwnd: u64, what: u32, mut on: u32, size: u32) -> i32 = "DwmSetWindowAttribute"
+    @indirect fn target(at: u64, me: u64, hwnd: u64, above: i32, mut out: u64) -> i32
+    @indirect fn give(at: u64, me: u64, what: u64) -> i32
+    @indirect fn with(at: u64, me: u64, what: u64, mut out: u64) -> i32
+    @indirect fn two(at: u64, me: u64, v: u64) -> i32
+    @indirect fn three(at: u64, me: u64, v: Three) -> i32
+    @indirect fn one(at: u64, me: u64, v: f32) -> i32
+}
+
+@derive(Copy)
+struct Sheet { visual: u64 = 0, shape: u64 = 0, x: f32 = -1.0, y: f32 = -1.0, w: f32 = -1.0, h: f32 = -1.0, r: f32 = -1.0, o: f32 = -1.0 }
+
+pub struct Frost { base: u64 = 0, third: u64 = 0, fifth: u64 = 0, sixth: u64 = 0, desktop: u64 = 0, brush: u64 = 0, pub hwnd: u64 = 0, children: u64 = 0, sheets: Vec<Sheet> = [], shown: bool = false }
+
+fn pair(x: f32, y: f32) -> u64 { x.to_bits().to_u64() | (y.to_bits().to_u64() << 32) }
+
+fn asked(me: u64, id: float.shell.Guid) -> u64 needs { float.shell.Ole, float.shell.Call } {
+    if me == 0 { return 0 }
+    let out: u64 = 0
+    let _ = float.shell.Call.query(float.shell.slot(me, 0), me, id, mut out)
+    out
+}
+
+fn made(me: u64, n: u64) -> u64 needs { float.shell.Ole, float.shell.Call } {
+    let out: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(me, n), me, mut out)
+    out
+}
+
+pub fn Frost.open(mut f: Frost) -> bool needs { Glass, float.shell.Ole, float.shell.Call } {
+    if f.brush != 0 { return true }
+    let queue: u64 = 0
+    let _ = Glass.queue(Queue {}, mut queue)
+    let name = float.shell.string(COMPOSITOR)
+    let raw: u64 = 0
+    let _ = Glass.start(name, mut raw)
+    let _ = float.shell.Ole.text_free(name)
+    f.base = asked(raw, BASE)
+    f.third = asked(raw, THIRD)
+    f.fifth = asked(raw, FIFTH)
+    f.sixth = asked(raw, SIXTH)
+    f.desktop = asked(raw, DESKTOP)
+    if f.third == 0 || f.fifth == 0 || f.sixth == 0 || f.desktop == 0 { return false }
+    f.brush = asked(made(f.third, 6), BRUSH)
+    f.brush != 0
+}
+
+pub fn Frost.under(mut f: Frost, s: float.win.Rect) -> bool needs { Glass, float.shell.Ole, float.shell.Call, float.win.Win } {
+    if !f.open() { return false }
+    f.hwnd = float.win.Win.create_window(0x0828_00A8, float.win.wide("#32770"), float.win.wide("Float glass"), float.win.POPUP, s.left, s.top, s.right - s.left, s.bottom - s.top, 0, 0, 0, 0)
+    let _ = float.win.Win.layered(f.hwnd, 0, 255, 2)
+    let _ = float.win.Win.tag(f.hwnd, float.win.wide("NonRudeHWND"), 1)
+    let on: u32 = 1
+    let _ = Glass.mark(f.hwnd, 12, mut on, 4)
+    let raw: u64 = 0
+    if Glass.mark(f.hwnd, 17, mut on, 4) < 0 || Glass.target(float.shell.slot(f.desktop, 3), f.desktop, f.hwnd, 0, mut raw) < 0 { return false }
+    let target = asked(raw, TARGET)
+    let root = made(f.base, 9)
+    if target == 0 || root == 0 { return false }
+    let _ = Glass.give(float.shell.slot(target, 7), target, asked(root, VISUAL))
+    f.children = made(root, 6)
+    f.children != 0
+}
+
+pub fn Frost.lay(mut f: Frost, n: u64, b: float.paint.Box2, r: f32, o: f32) needs { Glass, float.shell.Ole, float.shell.Call } {
+    while f.sheets.len() <= n {
+        let sprite = made(f.base, 22)
+        let visual = asked(sprite, VISUAL)
+        let _ = Glass.give(float.shell.slot(sprite, 7), sprite, f.brush)
+        let shape = made(f.fifth, 20)
+        let clip: u64 = 0
+        let _ = Glass.with(float.shell.slot(f.sixth, 7), f.sixth, asked(shape, GEOMETRY), mut clip)
+        let _ = Glass.give(float.shell.slot(visual, 15), visual, asked(clip, CLIP))
+        let _ = Glass.give(float.shell.slot(f.children, 9), f.children, visual)
+        f.sheets.push(Sheet { visual, shape })
+    }
+    let s = f.sheets[n]
+    if s.o != o { let _ = Glass.one(float.shell.slot(s.visual, 23), s.visual, o); s.o = o }
+    if o > 0.0 && (s.x != b.x || s.y != b.y) { let _ = Glass.three(float.shell.slot(s.visual, 21), s.visual, .{ x: b.x, y: b.y }); s.x = b.x; s.y = b.y }
+    if o > 0.0 && (s.w != b.w || s.h != b.h) {
+        let _ = Glass.two(float.shell.slot(s.visual, 36), s.visual, pair(b.w, b.h))
+        let _ = Glass.two(float.shell.slot(s.shape, 11), s.shape, pair(b.w, b.h))
+        s.w = b.w
+        s.h = b.h
+    }
+    if o > 0.0 && s.r != r { let _ = Glass.two(float.shell.slot(s.shape, 7), s.shape, pair(r, r)); s.r = r }
+    f.sheets[n] = s
+}

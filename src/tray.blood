@@ -1,0 +1,160 @@
+/// The Windows taskbar: hidden while Float runs, and always given back.
+namespace float.tray
+
+const MAIN: str = "Shell_TrayWnd"
+const OTHER: str = "Shell_SecondaryTrayWnd"
+
+pub fn real() -> u64 needs { float.win.Win } {
+    let one: u64 = 0
+    for _ in 0..6 {
+        one = float.win.Win.find_next(0, one, float.win.wide(MAIN), 0)
+        if one == 0 || float.win.Win.find_next(one, 0, float.win.wide("TrayNotifyWnd"), 0) != 0 { return one }
+    }
+    0
+}
+
+pub fn show(on: bool) needs { float.win.Win } {
+    let how = if on { 5 } else { 0 }
+    let main_ = real()
+    if main_ != 0 && (float.win.Win.is_shown(main_) != 0) != on { let _ = float.win.Win.show_soon(main_, how) }
+    let after: u64 = 0
+    for _ in 0..8 {
+        after = float.win.Win.find_next(0, after, float.win.wide(OTHER), 0)
+        if after == 0 { break }
+        if (float.win.Win.is_shown(after) != 0) != on { let _ = float.win.Win.show_soon(after, how) }
+    }
+}
+
+const BUBBLES: str = "XamlExplorerHostIslandWindow"
+const ABOVE_ALL: u64 = 18
+
+fn bubbles() -> Vec<u64> needs { float.win.Win } {
+    let out: Vec<u64> = []
+    let one: u64 = 0
+    for _ in 0..32 {
+        one = float.win.Win.find_next(0, one, float.win.wide(BUBBLES), 0)
+        if one == 0 { break }
+        out.push(one)
+    }
+    out
+}
+
+pub fn faint(hwnd: u64, alpha: u8) needs { float.win.Win } {
+    let how = float.win.Win.style(hwnd, -20)
+    if how & 0x8_0000 == 0 {
+        if alpha == 255 { return }
+        let _ = float.win.Win.set_style(hwnd, -20, how | 0x8_0000)
+    }
+    let _ = float.win.Win.layered(hwnd, 0, alpha, 2)
+}
+
+pub fn veil() needs { float.shell.Call, float.win.Win } {
+    let name: Vec<u8> = std.bytes.of_str("GetWindowBand")
+    name.push(0)
+    let band = float.win.Win.address(float.win.Win.library(float.win.wide("user32.dll")), name)
+    if band == 0 { return }
+    for one in bubbles() {
+        let layer: u64 = 0
+        let _ = float.shell.Call.take(band, one, mut layer)
+        if layer & 0xFFFF_FFFF == ABOVE_ALL && float.win.Win.is_shown(one) == 0 { faint(one, 0) }
+    }
+}
+
+pub fn unveil() needs { float.win.Win } {
+    for one in bubbles() {
+        let how = float.win.Win.style(one, -20)
+        if how & 0x8_0000 == 0 { continue }
+        faint(one, 255)
+        let _ = float.win.Win.set_style(one, -20, how & (0x8_0000 ^ -1))
+    }
+}
+
+const SEE_THROUGH: i64 = 0x8_0020
+
+pub fn popups() -> u64 needs { float.win.Win } {
+    let one: u64 = 0
+    for _ in 0..64 {
+        one = float.win.Win.find_next(0, one, float.win.wide("Windows.UI.Core.CoreWindow"), 0)
+        if one == 0 { return 0 }
+        let r = float.win.Rect {}
+        let _ = float.win.Win.window_rect(one, mut r)
+        let wide = r.right - r.left
+        if wide > 200 && wide * 2 < float.win.Win.metric(0) && float.desk.owner_path(one).lower().ends_with("\\shellexperiencehost.exe") { return one }
+    }
+    0
+}
+
+pub fn hush_popups(one: u64) needs { float.win.Win } {
+    let how = float.win.Win.style(one, -20)
+    if how & SEE_THROUGH == SEE_THROUGH { return }
+    let _ = float.win.Win.set_style(one, -20, how | SEE_THROUGH)
+    let _ = float.win.Win.layered(one, 0, 0, 2)
+}
+
+pub fn free_popups(one: u64) needs { float.win.Win } {
+    let how = float.win.Win.style(one, -20)
+    if one == 0 || how & SEE_THROUGH != SEE_THROUGH { return }
+    let _ = float.win.Win.layered(one, 0, 255, 2)
+    let _ = float.win.Win.set_style(one, -20, how & (SEE_THROUGH ^ -1))
+}
+
+pub fn shown() -> bool needs { float.win.Win } {
+    let main_ = real()
+    main_ != 0 && float.win.Win.is_shown(main_) != 0
+}
+
+pub fn state() -> u32 needs { float.win.Win } { float.win.Win.app_bar(4, mut float.win.AppBar { hwnd: 0 }).to_u32() }
+
+pub fn set_hiding(how: u32) needs { float.win.Win } {
+    let one = real()
+    if one != 0 && state() != how { let _ = float.win.Win.app_bar(10, mut float.win.AppBar { hwnd: one, param: how.to_i64() }) }
+}
+
+fn note() -> str needs { std.sys.Env } { "${std.sys.Env.var("USERPROFILE") ?? "."}\\.float\\taskbar.txt" }
+
+pub fn take() -> u32 needs { std.sys.Env, std.sys.Fs, float.win.Win } {
+    let was = std.num.parse_u64((std.sys.Fs.read_text(note()) catch { _ => "" }).trim()) catch { _ => state().to_u64() }
+    std.sys.write_text(note(), "$was") catch { _ => return 2 }
+    show(false)
+    set_hiding(1)
+    was.to_u32()
+}
+
+pub fn give() needs { std.sys.Env, std.sys.Fs, float.win.Win } {
+    unveil()
+    free_popups(popups())
+    show(true)
+    let was = std.num.parse_u64((std.sys.Fs.read_text(note()) catch { _ => return }).trim()) catch { _ => 2 }
+    if real() == 0 { return }
+    set_hiding(was.to_u32())
+    std.sys.Fs.remove(note()) catch { _ => {} }
+}
+
+pub fn again(code: u32, lived: u32, falls: u32) -> Option<u32> {
+    let row = if lived < 3_600_000 { falls + 1 } else { 1 }
+    if code == 101 && lived > 60_000 && row < 4 { .Some(row) } else { .None }
+}
+
+pub fn guard(id: u32, falls: u32) -> Option<u32> needs { std.sys.Env, std.sys.Fs, float.win.Win } {
+    let process = float.win.Win.open_process(0x101000, 0, id)
+    let code: u32 = 0
+    let since = float.win.Win.ticks_32()
+    if process != 0 {
+        let _ = float.win.Win.wait_for(process, 0xFFFF_FFFF)
+        let _ = float.win.Win.exit_code(process, mut code)
+        let _ = float.win.Win.close_handle(process)
+    }
+    float.win.Win.sleep(2_500)
+    if float.win.Win.find_titled(0, float.win.wide("Float keys")) == 0 { give() }
+    again(code, float.win.Win.ticks_32().wrapping_sub(since), falls)
+}
+
+test "Float comes back after a fall, but not in circles and not when somebody closed it" {
+    assert again(101, 300_000, 0) == .Some(1)
+    assert again(101, 5_000, 0) is .None
+    assert again(0, 300_000, 0) is .None
+    assert again(101, 300_000, 3) is .None
+    assert again(101, 86_400_000, 3) == .Some(1)
+}
+
+pub fn hides() -> bool needs { float.win.Win } { float.win.Win.app_bar(4, mut float.win.AppBar { hwnd: 0 }) & 1 != 0 }

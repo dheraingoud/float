@@ -1,0 +1,116 @@
+/// The first meeting: the island comes down by itself, says hello, and asks for a look and three habits.
+/// The sun of Float's mark stands for the way through: it rises a little with every page.
+namespace float.app
+
+const HELLO_W: f32 = 620.0
+const HELLO_H: f32 = 252.0
+const SKY: f32 = 172.0
+const TEXT_X: f32 = 230.0
+const SWATCHES: [(str, f32, u32, u32); 3] = [("Live", 3.0, 0x6D8FB3, 0x2A3444), ("Dark", 0.0, 0x1C1F25, 0x13151A), ("Light", 2.0, 0xF8F9FA, 0xE4E8EE)]
+
+fn App.meets(a: App) -> bool { a.has_isle() && a.greets && !a.trial && !a.hidden && !a.edit && a.beats >= 3 && !a.isle.out && a.open is .Nothing && a.isle.word_until == 0 }
+
+fn App.hello_page(mut a: App, n: u64) needs { float.win.Win } {
+    if n < 3 {
+        a.isle.page_no = n
+        a.isle.swap = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
+        a.isle.sun.to = n.to_f32()
+        a.isle.stale = true
+        return
+    }
+    a.greets = false
+    a.changed = true
+    a.isle.pinned = false
+    a.fold()
+    if n == 4 { a.wish = 3 } else { a.isle_tell(.{ icon: "\u{E8B0}", title: "I live up here", body: "Point at the top of the screen to open me" }, 7_000) }
+}
+
+fn App.hello_button(mut a: App, right: f32, words: str, act: float.panel.Act, loud: bool) -> f32 needs { float.win.Win } {
+    let k = a.k()
+    let w = a.type_.width(.Strong, words) / k + (if loud { 40.0 } else { 26.0 })
+    let y = HELLO_H - 24.0 - 36.0
+    if loud { a.views[ISLE].frame.fill(float.paint.area((right - w) * k, y * k, w * k, 36.0 * k), 18.0 * k, a.isle.fore, 1.0) }
+    a.isle_mid(.Strong, (right - w * 0.5) * k, (y + 23.0) * k, words, if loud { a.isle.back } else { WHITE }, if loud { 1.0 } else { 0.62 })
+    a.isle_hit(right - w, y, w, 36.0, act, 18.0)
+    right - w - 8.0
+}
+
+fn App.hello_words(mut a: App, title: str, body: str) needs { float.win.Win } {
+    let k = a.k()
+    let _ = a.isle_text(.Figure, TEXT_X * k, 58.0 * k, (HELLO_W - TEXT_X - EDGE) * k, title, WHITE, 1.0)
+    let y: f32 = 86.0
+    for line in a.type_.wrap(.Body, body, (HELLO_W - TEXT_X - EDGE) * k) { let _ = a.isle_text(.Body, TEXT_X * k, y * k, 400.0 * k, line, WHITE, 0.68); y += 21.0 }
+}
+
+fn App.draw_hello(mut a: App) needs { float.win.Win } {
+    let k = a.k()
+    let right = HELLO_W - EDGE
+    match a.isle.page_no {
+        0 => {
+            let words = greeting((minutes_now() % 1440 / 60).to_u16())
+            a.hello_words(greeted(words, a.who), "This is Float. Your taskbar is glass now, in pieces you can move. This island comes down when something needs you, and tucks away again.")
+            let _ = a.hello_button(a.hello_button(right, "Set it up", .Isle(11), true), "Skip", .Isle(13), false)
+        }
+        1 => {
+            a.hello_words("Pick a look", "It changes right away, so look at your bar.")
+            let w = (right - TEXT_X - 20.0) / 3.0
+            for i in 0..SWATCHES.len() {
+                let (name, v, high, low) = SWATCHES[i].clone()
+                let x = TEXT_X + i.to_f32() * (w + 10.0)
+                let on = a.look.get(.Surface) == v
+                let c = float.paint.area(x * k, 104.0 * k, w * k, 58.0 * k)
+                a.views[ISLE].frame.fill(c, 13.0 * k, a.isle.fore, if on { 1.0 } else { 0.16 })
+                a.views[ISLE].frame.fill(float.paint.area(c.x + 2.0 * k, c.y + 2.0 * k, c.w - 4.0 * k, c.h - 4.0 * k), 11.0 * k, high, 1.0)
+                for n in 0u64..3 { a.views[ISLE].frame.fill(float.paint.area(c.x + (14.0 + n.to_f32() * 26.0) * k, c.y + 34.0 * k, 21.0 * k, 11.0 * k), 4.0 * k, float.paint.blend(low, if i == 2 { 0x1A1D22 } else { 0xFFFFFF }, if n == 0 { 0.34 } else { 0.16 }), 1.0) }
+                a.isle_mid(.Small, c.x + c.w * 0.5, 178.0 * k, name, WHITE, if on { 1.0 } else { 0.6 })
+                a.isle_hit(x, 104.0, w, 58.0, .Set(.Surface, v), 13.0)
+            }
+            let _ = a.hello_button(a.hello_button(right, "Next", .Isle(12), true), "Back", .Isle(10), false)
+        }
+        _ => {
+            a.hello_words("Three habits", "")
+            let rows: [(str, float.prefs.Field); 3] = [("The Windows key opens Float's Start", .WinKey), ("Alt and Tab shows live windows", .Switcher), ("Float starts with Windows", .Startup)]
+            for i in 0..rows.len() {
+                let (words, field) = rows[i].clone()
+                let y = 74.0 + i.to_f32() * 38.0
+                let on = a.look.get(field) > 0.5
+                let _ = a.isle_text(.Body, TEXT_X * k, (y + 20.0) * k, 300.0 * k, words, WHITE, 0.92)
+                a.views[ISLE].frame.fill(float.paint.area((right - 42.0) * k, (y + 3.0) * k, 42.0 * k, 24.0 * k), 12.0 * k, if on { GREEN } else { a.isle.fore }, if on { 1.0 } else { 0.2 })
+                a.views[ISLE].frame.dot((right - (if on { 12.0 } else { 30.0 })) * k, (y + 15.0) * k, 9.5 * k, 0xFFFFFF, 1.0)
+                a.isle_hit(TEXT_X - 8.0, y - 3.0, right - TEXT_X + 14.0, 36.0, .Set(field, if on { 0.0 } else { 1.0 }), 10.0)
+            }
+            let next = if a.installed { a.hello_button(right, "Done", .Isle(13), true) } else { a.hello_button(a.hello_button(right, "Install Float", .Isle(14), true), "Just try it", .Isle(13), false) }
+            let _ = a.hello_button(next, "Back", .Isle(11), false)
+        }
+    }
+}
+
+fn soft(d: f32) -> f32 { float.paint.clamp01(0.5 - d) }
+
+fn App.draw_sun(mut a: App, b: float.paint.Box2, o: f32) {
+    if o < 0.02 { return }
+    let k = a.k()
+    let s = SKY / 256.0 * k
+    let (left, top) = (b.x + 30.0 * k, b.y + 40.0 * k)
+    let up = a.isle.sun.x
+    let high = 176.0 - up * 34.0
+    let w = a.views[ISLE].frame.w
+    let tile = float.paint.area(left, top, SKY * k, SKY * k)
+    for y in std.num.max(top, 0.0).to_u64()..std.num.min((top + SKY * k + 1.0).to_u64(), a.views[ISLE].frame.h) {
+        let v = (y.to_f32() + 0.5 - top) / s
+        for x in left.to_u64()..std.num.min((left + SKY * k + 1.0).to_u64(), w) {
+            let u = (x.to_f32() + 0.5 - left) / s
+            let cover = soft(float.paint.rounded(x.to_f32() + 0.5, y.to_f32() + 0.5, tile, 40.0 * k))
+            if cover <= 0.0 { continue }
+            let far = ((u - 128.0) * (u - 128.0) + (v - high) * (v - high)).sqrt()
+            let rgb = float.paint.blend(0x17304F, 0x3B5C86, float.paint.clamp01(up * 0.4 * (1.0 - far / 210.0)))
+            let shade = ((u - 94.2) * (u - 94.2) + (v - high + 33.8) * (v - high + 33.8)).sqrt()
+            rgb = float.paint.blend(rgb, float.paint.blend(0xF07F2B, 0xFF9F43, soft((shade - 72.0) * s)), soft((far - 60.0) * s))
+            let swing = 7.0 * (u * motion.TAU / 85.33 + up * 0.9).cos()
+            rgb = float.paint.blend(rgb, 0x38B6C9, soft((139.0 + swing - v) * s))
+            rgb = float.paint.blend(rgb, 0x1F86A8, soft((187.0 - swing - v) * s))
+            let i = y * w + x
+            a.views[ISLE].frame.px[i] = float.paint.over(a.views[ISLE].frame.px[i], rgb, cover * o)
+        }
+    }
+}

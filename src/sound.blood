@@ -1,0 +1,58 @@
+/// The speaker: how loud it is, and turning it up or down.
+namespace float.sound
+
+const DEVICES: float.shell.Guid = float.shell.Guid { a: 0xBCDE0395, b: 0xE52F, c: 0x467C, d: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E] }
+const LISTING: float.shell.Guid = float.shell.Guid { a: 0xA95664D2, b: 0x9614, c: 0x4F35, d: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6] }
+const VOLUME: float.shell.Guid = float.shell.Guid { a: 0x5CDF2C82, b: 0x841E, c: 0x4546, d: [0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A] }
+
+const METER: float.shell.Guid = float.shell.Guid { a: 0xC02216F6, b: 0x8C67, c: 0x4B5B, d: [0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64] }
+
+pub struct Speaker { knob: u64 = 0, meter: u64 = 0 }
+
+pub fn Speaker.find(mut s: Speaker) needs { float.shell.Ole, float.shell.Call } {
+    let list: u64 = 0
+    if float.shell.Ole.create(DEVICES, 0, 23, LISTING, mut list) < 0 || list == 0 { return }
+    let device: u64 = 0
+    let _ = float.shell.Call.endpoint(float.shell.slot(list, 4), list, 0, 1, mut device)
+    float.shell.drop_(list)
+    if device == 0 { return }
+    let knob: u64 = 0
+    let _ = float.shell.Call.activate(float.shell.slot(device, 3), device, VOLUME, 23, 0, mut knob)
+    let meter: u64 = 0
+    let _ = float.shell.Call.activate(float.shell.slot(device, 3), device, METER, 23, 0, mut meter)
+    if meter != 0 { float.shell.drop_(s.meter); s.meter = meter }
+    float.shell.drop_(device)
+    if knob == 0 { return }
+    float.shell.drop_(s.knob)
+    s.knob = knob
+}
+
+pub fn Speaker.peak(s: Speaker) -> f32 needs { float.shell.Ole, float.shell.Call } {
+    if s.meter == 0 { return 0.0 }
+    let v: f32 = 0.0
+    let _ = float.shell.Call.get_f32(float.shell.slot(s.meter, 3), s.meter, mut v)
+    v
+}
+
+pub fn Speaker.level(s: Speaker) -> (f32, bool) needs { float.shell.Ole, float.shell.Call } {
+    if s.knob == 0 { return (0.0, true) }
+    let v: f32 = 0.0
+    let quiet: i32 = 0
+    let _ = float.shell.Call.get_f32(float.shell.slot(s.knob, 9), s.knob, mut v)
+    let _ = float.shell.Call.get_i32(float.shell.slot(s.knob, 15), s.knob, mut quiet)
+    (v, quiet != 0)
+}
+
+pub fn Speaker.set(s: Speaker, v: f32) needs { float.shell.Ole, float.shell.Call } {
+    if s.knob == 0 { return }
+    let _ = float.shell.Call.set_f32(float.shell.slot(s.knob, 7), s.knob, float.paint.clamp01(v), 0)
+    if v > 0.005 { let _ = float.shell.Call.set_i32(float.shell.slot(s.knob, 14), s.knob, 0, 0) }
+}
+
+pub fn Speaker.hush(s: Speaker, on: bool) needs { float.shell.Ole, float.shell.Call } {
+    if s.knob != 0 { let _ = float.shell.Call.set_i32(float.shell.slot(s.knob, 14), s.knob, if on { 1 } else { 0 }, 0) }
+}
+
+pub fn icon(v: f32, quiet: bool) -> str {
+    if quiet || v < 0.005 { "\u{E74F}" } else if v < 0.34 { "\u{E993}" } else if v < 0.67 { "\u{E994}" } else { "\u{E995}" }
+}

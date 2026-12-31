@@ -1,0 +1,72 @@
+/// Every app Windows knows, by name and identity, read from the same folder its own Start menu uses.
+namespace float.library
+
+const ITEMS: float.shell.Guid = float.shell.Guid { a: 0x94f60519, b: 0x2850, c: 0x4924, d: [0xaa, 0x5a, 0xd1, 0x5e, 0x84, 0x86, 0x80, 0x39] }
+const WALKER: float.shell.Guid = float.shell.Guid { a: 0x70629033, b: 0xe363, c: 0x4a28, d: [0xa5, 0x67, 0x0d, 0xb7, 0x80, 0x06, 0xe6, 0xd7] }
+const FOLDER: float.shell.Guid = float.shell.Guid { a: 0x43826d1e, b: 0xe718, c: 0x42ee, d: [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe] }
+
+pub fn read() -> str needs { float.shell.Ole, float.shell.Call, float.win.Win } {
+    let out = ""
+    let folder: u64 = 0
+    if float.shell.Ole.item(float.win.wide("shell:AppsFolder"), 0, FOLDER, mut folder) < 0 || folder == 0 { return out }
+    let walker: u64 = 0
+    let _ = float.shell.Call.enter(float.shell.slot(folder, 3), folder, 0, ITEMS, WALKER, mut walker)
+    float.shell.drop_(folder)
+    if walker == 0 { return out }
+    for _ in 0..3000 {
+        let item: u64 = 0
+        let got: u32 = 0
+        if float.shell.Call.next(float.shell.slot(walker, 3), walker, 1, mut item, mut got) != 0 || item == 0 { break }
+        let name = float.shell.shown(item, 0)
+        let id = float.shell.shown(item, 0x8001_8001)
+        float.shell.drop_(item)
+        if !name.is_empty() && !id.is_empty() && useful(name, id) && !gone(id) { out.push("$name\t$id\n") }
+    }
+    float.shell.drop_(walker)
+    out
+}
+
+const ROOTS: [(str, str); 4] = [("{6D809377-6AF0-444B-8957-A3773F02200E}", "%ProgramFiles%"), ("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", "%ProgramFiles(x86)%"), ("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", "%SystemRoot%\\System32"), ("{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}", "%SystemRoot%\\SysWOW64")]
+
+fn path_of(id: str) -> str {
+    for (mark, root) in ROOTS { if id.starts_with(mark) { return "$root${id[mark.len()..id.len()]}" } }
+    ""
+}
+
+fn gone(id: str) -> bool needs { float.win.Win } {
+    let path = path_of(id)
+    if path.is_empty() { return false }
+    let whole: Vec<u16> = Vec.filled(1024, 0)
+    if float.win.Win.fill_in(float.win.wide(path), mut whole, 1024) == 0 { return false }
+    let facts: [u8; 36] = [0; 36]
+    float.win.Win.file_facts(whole, 0, mut facts) == 0
+}
+
+test "an app in a known folder is checked on the disk, any other is trusted" {
+    assert path_of("{6D809377-6AF0-444B-8957-A3773F02200E}\\7-Zip\\7zFM.exe") == "%ProgramFiles%\\7-Zip\\7zFM.exe"
+    assert path_of("Claude!Claude").is_empty()
+}
+
+pub fn useful(name: str, id: str) -> bool {
+    let n = name.lower()
+    let i = id.lower()
+    !(n.contains("uninstall") || n.contains("readme") || n.contains("release notes") || i.ends_with(".url") || i.ends_with(".chm") || i.ends_with(".txt") || i.starts_with("http"))
+}
+
+pub fn parse(text: str) -> Vec<float.search.App> {
+    let out: Vec<float.search.App> = []
+    for line in text.split("\n") {
+        let parts = line.split("\t")
+        if parts.len() == 2 { out.push(float.search.App { name: parts[0].clone(), id: parts[1].clone() }) }
+    }
+    out.sort_by_key({ a => a.name.lower() })
+    out
+}
+
+test "the list is sorted by name and skips what nobody starts" {
+    let a = parse("Zed\tz\nalpha\ta\nBeta\tb\n")
+    assert a[0].name == "alpha"
+    assert a[2].name == "Zed"
+    assert !useful("Uninstall Git", "x")
+    assert useful("Git Bash", "x")
+}

@@ -1,0 +1,321 @@
+/// Settings: a list of pages on the left, slabs of rows on the right, and a field that finds any of them.
+namespace float.panel
+
+const WIDE: f32 = 880.0
+const SIDE: f32 = 216.0
+const BODY_X: f32 = 236.0
+const BODY_W: f32 = 624.0
+const END: f32 = 610.0
+const MOST: f32 = 2400.0
+
+const ORDER: [u64; 14] = [0, 1, 2, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+const SIGNS: [str; 14] = ["\u{E713}", "\u{E790}", "\u{E80A}", "\u{E74C}", "\u{E71D}", "\u{E9E9}", "\u{E721}", "\u{EA8F}", "\u{E765}", "\u{E99A}", "\u{E774}", "\u{EA18}", "\u{E946}", "\u{E75A}"]
+
+const KEYS: [(str, str); 9] = [
+    ("Start and search", "Win"), ("Open or switch to an app on the bar", "Win 1 to 9"), ("Another window of that app", "Win Shift 1 to 9"), ("Quick settings", "Win A"), ("The day", "Win N"),
+    ("What you copied", "Win V"), ("Walk along the bar", "Win B"), ("Tools", "Win X"), ("Sound", "Win Ctrl V"),
+]
+
+const OWN: [(str, str, str); 5] = [
+    ("Save a copy", "Goes to your Documents folder", "Save"), ("Bring a copy back", "Takes the newest one from Documents or Downloads", "Bring back"), ("Install Float", "Adds it to Start and to the apps of Windows", "Install"),
+    ("Remove Float", "Gives everything back and keeps your settings", "Remove"), ("Same as the main screen", "Forgets what you chose for this screen alone", "Forget"),
+]
+
+pub struct Desk { spare: Vec<float.layout.Piece>, look: float.prefs.Look, texts: float.prefs.Texts, tiles: Vec<str>, seen: Vec<str>, agents: Vec<u8>, plugged: Vec<u8>, status: bool, trouble: str, writing: Option<float.prefs.Field>, draft: str, installed: bool, armed: bool, second: bool, plans: Vec<(str, str, u8)> = [], sought: str = "", sky: str = "" }
+
+fn button(mut p: Page, words: str, right: f32, y: f32, strong: bool, act: Act, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let w = t.width(.Strong, words) / k + 30.0
+    p.canvas.fill(float.paint.area((right - w) * k, y * k, w * k, 32.0 * k), 10.0 * k, if strong { ink.accent } else { ink.text }, if strong { 1.0 } else { 0.11 })
+    middle(mut p, .Strong, right - w * 0.5, y + 21.0, w, words, if strong { ink.fill_text } else { ink.text }, 1.0, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(right - w, y, w, 32.0), act, round: 10.0 })
+    w
+}
+
+fn swatches(mut p: Page, now: f32, y: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    for i in 0..8 {
+        let x = END - (8 - i).to_f32() * 34.0 + 4.0
+        let on = i.to_f32() == now
+        if on { p.canvas.rim(float.paint.area(x * k, y * k, 30.0 * k, 30.0 * k), 10.0 * k, ink.text, 1.0) }
+        let b = float.paint.area((x + 4.0) * k, (y + 4.0) * k, 22.0 * k, 22.0 * k)
+        if i < 2 {
+            p.canvas.fill(b, 7.0 * k, ink.text, 0.14)
+            middle(mut p, .Tiny, x + 15.0, y + 18.6, 24.0, if i == 0 { "\u{E91B}" } else { "\u{E8BB}" }, ink.text, 1.0, mut t, k)
+        } else { p.canvas.fill(b, 7.0 * k, float.prefs.ACCENTS[i], 1.0) }
+        p.hits.push(Hit { place: float.paint.area(x, y, 30.0, 30.0), act: .Set(.Accent, i.to_f32()), round: 10.0 })
+    }
+}
+
+fn segments(names: [str], mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let total: f32 = 6.0
+    for n in names { total += t.width(.Strong, n) / k + 24.0 }
+    total
+}
+
+fn choices_of(mut p: Page, names: [str], now: f32, field: float.prefs.Field, y: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let x = END - segments(names, mut t, k)
+    p.canvas.fill(float.paint.area(x * k, y * k, (END - x) * k, 34.0 * k), 11.0 * k, ink.text, 0.07)
+    x += 3.0
+    for i in 0..names.len() {
+        let w = t.width(.Strong, names[i]) / k + 24.0
+        let on = i.to_f32() == now
+        if on { p.canvas.fill(float.paint.area(x * k, (y + 3.0) * k, w * k, 28.0 * k), 8.0 * k, ink.accent, 0.34) }
+        middle(mut p, if on { .Strong } else { .Body }, x + w * 0.5, y + 22.0, w, names[i], ink.text, if on { 1.0 } else { 0.72 }, mut t, k)
+        p.hits.push(Hit { place: float.paint.area(x, y + 3.0, w, 28.0), act: .Set(field, i.to_f32()), round: 8.0 })
+        x += w
+    }
+}
+
+fn seats_of(mut p: Page, i: u64, now: u8, y: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let names: [str; 3] = ["Bar", "Panel", "Hidden"]
+    let x = END - 216.0
+    p.canvas.fill(float.paint.area(x * k, y * k, 216.0 * k, 34.0 * k), 11.0 * k, ink.text, 0.07)
+    for n in 0..3 {
+        let on = n.to_u8() == now
+        let left = x + 3.0 + n.to_f32() * 70.0
+        if on { p.canvas.fill(float.paint.area(left * k, (y + 3.0) * k, 70.0 * k, 28.0 * k), 8.0 * k, ink.accent, 0.34) }
+        middle(mut p, if on { .Strong } else { .Body }, left + 35.0, y + 22.0, 68.0, names[n], ink.text, if on { 1.0 } else { 0.72 }, mut t, k)
+        p.hits.push(Hit { place: float.paint.area(left, y + 3.0, 70.0, 28.0), act: .Gauge(.Seat(i, n.to_u8())), round: 8.0 })
+    }
+}
+
+fn field_in(mut p: Page, f: float.prefs.Field, x: f32, y: f32, w: f32, hint: str, d: Desk, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let on = d.writing == .Some(f)
+    let words = if on { d.draft.clone() } else if f is .Find { d.sought.clone() } else { d.texts.get(f) }
+    let b = float.paint.area(x * k, y * k, w * k, 34.0 * k)
+    p.canvas.fill(b, 11.0 * k, ink.text, if on { 0.12 } else { 0.07 })
+    if on { p.canvas.rim(b, 11.0 * k, ink.accent, 0.9) }
+    let left = x + (if f is .Find { 36.0 } else { 13.0 })
+    if f is .Find { middle(mut p, .Icon, x + 19.0, y + 23.0, 24.0, "\u{E721}", ink.text, 0.7, mut t, k) }
+    let empty = words.is_empty()
+    let end = t.draw(mut p.canvas, .Body, left * k, (y + 22.0) * k, (x + w - left - 12.0) * k, if empty { hint } else { words }, ink.text, if empty { 0.45 } else { 1.0 })
+    if on { p.canvas.fill(float.paint.area(if empty { (left - 2.0) * k } else { end + 1.0 * k }, (y + 8.0) * k, 1.5 * k, 18.0 * k), 0.7 * k, ink.accent, 1.0) }
+    p.hits.push(Hit { place: float.paint.area(x, y, w, 34.0), act: .Write(f), round: if on { 0.0 } else { 11.0 } })
+}
+
+fn row_height(r: float.prefs.Row, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    if r.kind is .Head { return 40.0 }
+    let base: f32 = if r.note.is_empty() { 48.0 } else { 58.0 }
+    if r.kind is .Pick(names) && !(r.field is .Accent) && segments(names, mut t, k) + t.width(.Body, r.name) / k > BODY_W - 40.0 { base + 40.0 } else { base }
+}
+
+fn setting(mut p: Page, r: float.prefs.Row, y: f32, d: Desk, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let now = d.look.get(r.field)
+    let head: f32 = if r.note.is_empty() { 48.0 } else { 58.0 }
+    let own = row_height(r, mut t, k) > head
+    let room: f32 = if own || r.kind is .Switch { 520.0 } else { 330.0 }
+    let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y + (if r.note.is_empty() { 29.0 } else { 25.0 })) * k, room * k, r.name, ink.text, 1.0)
+    if !r.note.is_empty() { let _ = t.draw(mut p.canvas, .Small, 18.0 * k, (y + 43.0) * k, room * k, if r.field is .Town { d.sky } else { r.note }, ink.text, 0.55) }
+    let mid = y + head * 0.5
+    match r.kind {
+        .Head => {}
+        .Switch => {
+            p.hits.push(Hit { place: float.paint.area(5.0, y + 3.0, BODY_W - 10.0, head - 6.0), act: .Set(r.field, 1.0 - now), round: 10.0 })
+            lever(mut p, END - 42.0, mid - 11.0, now > 0.5, .Set(r.field, 1.0 - now), ink, k)
+        }
+        .Pick(names) => if r.field is .Accent { swatches(mut p, now, mid - 15.0, ink, mut t, k) } else { choices_of(mut p, names, now, r.field, if own { y + head - 6.0 } else { mid - 17.0 }, ink, mut t, k) }
+        .Text(hint) => field_in(mut p, r.field, END - 262.0, mid - 17.0, 262.0, hint, d, ink, mut t, k)
+        .Slide { low, high } => {
+            let b = float.paint.area(END - 262.0, mid - 15.0, 216.0, 30.0)
+            track(mut p.canvas, b, float.paint.clamp01((now - low) / (high - low)), ink, k)
+            p.hits.push(Hit { place: b, act: .Range(r.field), round: 0.0 })
+            let _ = ending(mut p, .Body, END - 2.0, mid + 5.0, 40.0, "${now.to_u64()}", ink.text, 0.7, mut t, k)
+        }
+    }
+}
+
+fn title(mut p: Page, words: str, y: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } { let _ = t.draw(mut p.canvas, .Strong, 6.0 * k, (y + 27.0) * k, 500.0 * k, words, ink.text, 0.78) }
+
+fn slab(mut p: Page, y: f32, h: f32, ink: Ink, k: f32) { p.plate_in(0.0, y, BODY_W, h, 0xFFFFFF, if ink.light < 1.0 { 0.6 } else { 0.055 }, ink, k) }
+
+fn seam(mut p: Page, y: f32, ink: Ink, k: f32) { p.canvas.fill(float.paint.area(18.0 * k, (y * k).floor(), (BODY_W - 36.0) * k, 1.0), 0.0, ink.text, 0.07) }
+
+fn list_rows(mut p: Page, rows: [float.prefs.Row], from_: f32, d: Desk, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let y = from_
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].kind is .Head { title(mut p, rows[i].name, y, ink, mut t, k); y += 40.0; i += 1; continue }
+        let past = i
+        let h: f32 = 0.0
+        while past < rows.len() && !(rows[past].kind is .Head) { h += row_height(rows[past], mut t, k); past += 1 }
+        slab(mut p, y, h, ink, k)
+        for n in i..past {
+            if n > i { seam(mut p, y, ink, k) }
+            setting(mut p, rows[n], y, d, ink, mut t, k)
+            y += row_height(rows[n], mut t, k)
+        }
+        y += 8.0
+        i = past
+    }
+    y
+}
+
+fn grid(mut p: Page, names: [str], on: [bool], across: u64, y: f32, act: (u64) -> Act, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let w = (BODY_W - 8.0 * (across - 1).to_f32()) / across.to_f32()
+    for i in 0..names.len() {
+        let (x, at) = ((i % across).to_f32() * (w + 8.0), y + (i / across).to_f32() * 40.0)
+        p.canvas.fill(float.paint.area(x * k, at * k, w * k, 34.0 * k), 11.0 * k, if on[i] { ink.accent } else { ink.text }, if on[i] { 0.3 } else { 0.08 })
+        middle(mut p, if on[i] { .Strong } else { .Body }, x + w * 0.5, at + 22.0, w - 12.0, names[i], ink.text, if on[i] { 1.0 } else { 0.85 }, mut t, k)
+        p.hits.push(Hit { place: float.paint.area(x, at, w, 34.0), act: act(i), round: 11.0 })
+    }
+    y + ((names.len() + across - 1) / across).to_f32() * 40.0 + 4.0
+}
+
+fn arrange(mut p: Page, y: f32, d: Desk, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    title(mut p, "Arrange", y, ink, mut t, k)
+    let y = words_in(mut p, "Drag pieces along the bar or to the other edge, and pull one off to remove it. Click a line between two pieces to cut or join them.", y + 34.0, ink, mut t, k)
+    let y = grid(mut p, ["Three panes", "One bar", "Many", "Two edges"], [false; 4], 4, y + 6.0, { i => .Preset(i) }, ink, mut t, k)
+    if d.spare.is_empty() { return y }
+    title(mut p, "Not on the bar, drag one there", y, ink, mut t, k)
+    let y = y + 38.0
+    let x: f32 = 0.0
+    for piece in d.spare {
+        let w = t.width(.Body, piece.name()) / k + 30.0
+        if x + w > BODY_W { x = 0.0; y += 40.0 }
+        choice(mut p, piece.name(), x, y, w, false, .Take(piece), ink, mut t, k)
+        x += w + 8.0
+    }
+    y + 44.0
+}
+
+fn faces_in(mut p: Page, faces: Map<str, float.paint.Canvas>, ids: [str], names: [str], on: [bool], y: f32, act: (u64) -> Act, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let w = (BODY_W - 16.0) / 3.0
+    for i in 0..ids.len() { chosen_face(mut p, faces, ids[i], names[i], (i % 3).to_f32() * (w + 8.0), y + (i / 3).to_f32() * 40.0, w, on[i], act(i), ink, mut t, k) }
+    y + ((ids.len() + 2) / 3).to_f32() * 40.0 + 4.0
+}
+
+fn words_in(mut p: Page, words: str, y: f32, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let y = y
+    for line in t.wrap(.Small, words, (BODY_W - 12.0) * k) { let _ = t.draw(mut p.canvas, .Small, 6.0 * k, (y + 15.0) * k, BODY_W * k, line, ink.text, 0.62); y += 18.0 }
+    y + 4.0
+}
+
+fn extras_of(mut p: Page, section: u8, from_: f32, d: Desk, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let y = from_
+    match section {
+        0 => {
+            title(mut p, "Language", y, ink, mut t, k)
+            let names: Vec<str> = []
+            let on: Vec<bool> = []
+            for i in 0..float.tongue.NAMES.len() { names.push(float.tongue.NAMES[i].clone()); on.push(d.look.tongue == i.to_u8()) }
+            y = grid(mut p, names, on, 4, y + 40.0, { i => .Set(.Tongue, i.to_f32()) }, ink, mut t, k)
+        }
+        4 if !d.texts.hidden.is_empty() => {
+            title(mut p, "Hidden, click to show again", y, ink, mut t, k)
+            let names: Vec<str> = []
+            for h in d.texts.hidden { names.push(float.signs.app_name(h.split("!")[0].replace("\\", "#"))) }
+            y = faces_in(mut p, faces, d.texts.hidden, names, Vec.filled(names.len(), false), y + 40.0, { i => .Reveal(i) }, ink, mut t, k)
+        }
+        5 => {
+            title(mut p, "Tiles, in the order you switch them on", y, ink, mut t, k)
+            let on: Vec<bool> = []
+            for n in d.tiles { on.push(d.texts.tiles.contains(n)) }
+            y = grid(mut p, d.tiles, on, 4, y + 40.0, { i => .Choose(i) }, ink, mut t, k)
+        }
+        7 if !d.seen.is_empty() => {
+            title(mut p, "Apps that may send them", y, ink, mut t, k)
+            let names: Vec<str> = []
+            let on: Vec<bool> = []
+            for id in d.seen { names.push(float.signs.app_name(id.split("!")[0])); on.push(!d.texts.quiet.contains(id)) }
+            y = faces_in(mut p, faces, d.seen, names, on, y + 40.0, { i => .Quiet(i) }, ink, mut t, k)
+        }
+        8 => {
+            title(mut p, "All shortcuts", y, ink, mut t, k)
+            y += 40.0
+            slab(mut p, y, KEYS.len().to_f32() * 44.0, ink, k)
+            for i in 0..KEYS.len() {
+                if i > 0 { seam(mut p, y, ink, k) }
+                let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y + 27.0) * k, 360.0 * k, KEYS[i].0, ink.text, 1.0)
+                let w = t.width(.Small, KEYS[i].1) / k + 18.0
+                p.canvas.fill(float.paint.area((END - w) * k, (y + 10.0) * k, w * k, 24.0 * k), 7.0 * k, ink.text, 0.11)
+                middle(mut p, .Small, END - w * 0.5, y + 26.5, w, KEYS[i].1, ink.text, 0.9, mut t, k)
+                y += 44.0
+            }
+            y += 8.0
+        }
+        9 => {
+            if !d.plans.is_empty() {
+                title(mut p, "Where each plan shows", y, ink, mut t, k)
+                y += 40.0
+                slab(mut p, y, d.plans.len().to_f32() * 50.0, ink, k)
+                for i in 0..d.plans.len() {
+                    face_or_shape(mut p.canvas, faces, d.plans[i].0, 18.0 * k, (y + 13.0) * k, 24.0 * k, ink, mut t)
+                    let _ = t.draw(mut p.canvas, .Body, 54.0 * k, (y + 30.0) * k, 250.0 * k, d.plans[i].1, ink.text, 1.0)
+                    seats_of(mut p, i, d.plans[i].2, y + 8.0, ink, mut t, k)
+                    y += 50.0
+                }
+                y += 18.0
+            }
+            title(mut p, "Connected agents", y, ink, mut t, k)
+            y = words_in(mut p, if !d.trouble.is_empty() { d.trouble } else if d.agents.is_empty() { "Float found no agent it knows on this PC." } else { "Connecting adds Float to the hooks of the agent itself. Nothing else changes, and one click takes it out again." }, y + 34.0, ink, mut t, k)
+            let ids: Vec<str> = []
+            let names: Vec<str> = []
+            let on: Vec<bool> = []
+            for n in d.agents { let word = float.apps.ALL[n.to_u64()].label(); ids.push(mark_of(word)); names.push(word); on.push(d.plugged.contains(n)) }
+            let all = d.agents.clone()
+            y = faces_in(mut p, faces, ids, names, on, y + 6.0, { i => .Crew(.Plug(all[i])) }, ink, mut t, k)
+            title(mut p, "Limits of Claude", y, ink, mut t, k)
+            y = words_in(mut p, "Claude Code tells them to its status line. Float can listen in, and a line you already have stays.", y + 34.0, ink, mut t, k)
+            choice(mut p, if d.status { "Listening" } else { "Listen in" }, 0.0, y + 6.0, 160.0, d.status, .Crew(.Status), ink, mut t, k)
+            y += 46.0
+        }
+        11 => {
+            title(mut p, "What goes online", y, ink, mut t, k)
+            y = words_in(mut p, "Only what you switch on: weather from Open-Meteo, your calendar address, public GitHub squares, song words from LRCLIB, and the question whether there is a new version. There is no account and nobody counts you.", y + 34.0, ink, mut t, k)
+        }
+        12 => {
+            title(mut p, "Your settings and this copy", y, ink, mut t, k)
+            y += 40.0
+            let shown: Vec<u64> = []
+            for i in 0..OWN.len() { if !((i < 4) == d.second || (i == 2 && d.installed) || (i == 3 && !d.installed)) { shown.push(i) } }
+            slab(mut p, y, (shown.len() + 1).to_f32() * 58.0, ink, k)
+            for i in shown {
+                let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y + 25.0) * k, 400.0 * k, OWN[i].0, ink.text, 1.0)
+                let _ = t.draw(mut p.canvas, .Small, 18.0 * k, (y + 43.0) * k, 400.0 * k, OWN[i].1, ink.text, 0.55)
+                let _ = button(mut p, if i == 3 && d.armed { "Click again to remove" } else { OWN[i].2 }, END, y + 13.0, i == 3 && d.armed, .Own(i.to_u8()), ink, mut t, k)
+                y += 58.0
+                seam(mut p, y, ink, k)
+            }
+            let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y + 25.0) * k, 400.0 * k, "Quit", ink.text, 1.0)
+            let _ = t.draw(mut p.canvas, .Small, 18.0 * k, (y + 43.0) * k, 400.0 * k, "The taskbar of Windows comes back at once", ink.text, 0.55)
+            let _ = button(mut p, "Quit Float", END, y + 13.0, false, .Quit, ink, mut t, k)
+            y += 66.0
+            y = words_in(mut p, "Float ${float.updates.VERSION}, written in Blood. An independent project that has nothing to do with Microsoft.", y, ink, mut t, k)
+        }
+        _ => {}
+    }
+    y
+}
+
+pub fn studio(section: u8, d: Desk, tall: f32, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(WIDE, tall, k)
+    p.canvas.fill(float.paint.area(SIDE * k, 18.0 * k, 1.0, (tall - 36.0) * k), 0.0, ink.text, 0.08)
+    p.canvas.stamp(float.emblem.draw((30.0 * k).to_u64()), (22.0 * k).to_i64(), (23.0 * k).to_i64(), 1.0)
+    let _ = t.draw(mut p.canvas, .Title, 62.0 * k, 44.0 * k, 140.0 * k, "Float", ink.text, 1.0)
+    field_in(mut p, .Find, 16.0, 64.0, SIDE - 32.0, "Find a setting", d, ink, mut t, k)
+    let finding = !d.sought.trim().is_empty()
+    let step = std.num.min((tall - 122.0) / SIGNS.len().to_f32(), 38.0)
+    for place in 0..ORDER.len() {
+        let i = ORDER[place]
+        let y = 110.0 + place.to_f32() * step
+        let on = i.to_u8() == section && !finding
+        if on {
+            p.canvas.fill(float.paint.area(12.0 * k, y * k, (SIDE - 24.0) * k, (step - 3.0) * k), 10.0 * k, ink.accent, 0.2)
+            p.canvas.fill(float.paint.area(12.0 * k, (y + step * 0.5 - 9.5) * k, 3.0 * k, 16.0 * k), 1.5 * k, ink.accent, 1.0)
+        }
+        middle(mut p, .Icon, 35.0, y + step * 0.5 + 5.0, 30.0, SIGNS[i], if on { ink.accent } else { ink.text }, if on { 1.0 } else { 0.85 }, mut t, k)
+        let _ = t.draw(mut p.canvas, if on { .Strong } else { .Body }, 56.0 * k, (y + step * 0.5 + 3.5) * k, (SIDE - 72.0) * k, float.prefs.SECTIONS[i], ink.text, if on { 1.0 } else { 0.88 })
+        p.hits.push(Hit { place: float.paint.area(12.0, y, SIDE - 24.0, step - 3.0), act: .Section(i.to_u8()), round: 10.0 })
+    }
+    let _ = t.draw(mut p.canvas, .Title, (BODY_X + 4.0) * k, 44.0 * k, 460.0 * k, if finding { "Found" } else { float.prefs.SECTIONS[section.to_u64()] }, ink.text, 1.0)
+    corner(mut p, WIDE - 52.0, 22.0, "\u{E711}", .Done, ink, mut t, k)
+    let rows = if finding { float.prefs.found(d.sought) } else { float.prefs.rows(section) }
+    let q = blank(BODY_W, if finding { rows.len().to_f32() * 64.0 + 100.0 } else { MOST }, k)
+    let y: f32 = 0.0
+    if !finding && section == 2 { y = arrange(mut q, y, d, ink, mut t, k) }
+    y = list_rows(mut q, rows, y, d, ink, mut t, k)
+    if finding && rows.is_empty() { y = words_in(mut q, "Nothing is called that. Try a shorter word.", 8.0, ink, mut t, k) }
+    if !finding { y = extras_of(mut q, section, y, d, faces, ink, mut t, k) }
+    q.crop(std.num.min(y + 14.0, MOST), k)
+    p.nest(move q, float.paint.area(BODY_X, 62.0, BODY_W, tall - 62.0 - 14.0))
+    p
+}

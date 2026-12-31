@@ -1,0 +1,305 @@
+/// `float hook <agent> <event>`: turns an agent's event into a note for the bar, and a click into its answer.
+namespace float.hook
+
+fn text_at(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(found) && found.as_str_view() is .Some(s) { s.to_owned() } else { "" }
+}
+
+fn snippet(text: str) -> str {
+    let line = ""
+    for part in text.lines() {
+        if !part.trim().is_empty() { line = part.trim(); break }
+    }
+    if line.len() <= 160 { return line }
+    line[0..line.floor_char_boundary(160)].clone()
+}
+
+fn folder(path: str) -> str {
+    let last = ""
+    for part in path.replace("\\", "/").split("/") { if !part.is_empty() { last = part.clone() } }
+    last
+}
+
+pub fn describe(input: std.json.Value) -> str {
+    let lines: Vec<str> = []
+    let command = text_at(input, "command")
+    if !command.is_empty() { lines.push(command.clone()) }
+    if input is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key: view str = keys[i]
+            if !command.is_empty() && (key == "command" || key == "description") { continue }
+            let value = if values[i].as_str_view() is .Some(s) { s.to_owned() } else { values[i].encode() }
+            lines.push("$key: $value")
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+fn first_of(v: std.json.Value, keys: [str]) -> str {
+    for key in keys {
+        let found = text_at(v, key)
+        if !found.is_empty() { return found }
+    }
+    ""
+}
+
+fn place(event: std.json.Value) -> str {
+    let cwd = first_of(event, ["cwd", "workspaceRoot"])
+    if !cwd.is_empty() { return folder(cwd) }
+    if event.get_view("workspace_roots") is .Some(.List { items }) && items.len() > 0 && items[0].as_str_view() is .Some(root) { return folder(root.to_owned()) }
+    ""
+}
+
+pub enum Moment { Start, Work, Step, Stop, Fail, End, Notice, Ask, Bill }
+
+fn moment(event: str) -> Option<Moment> {
+    match event.lower().replace("_", "") {
+        "sessionstart" => .Some(.Start)
+        "userpromptsubmit" | "beforeagent" | "beforesubmitprompt" => .Some(.Work)
+        "posttooluse" | "aftertool" => .Some(.Step)
+        "stop" | "afteragent" => .Some(.Stop)
+        "stopfailure" => .Some(.Fail)
+        "sessionend" => .Some(.End)
+        "notification" => .Some(.Notice)
+        "permissionrequest" => .Some(.Ask)
+        "status" => .Some(.Bill)
+        _ => .None
+    }
+}
+
+fn dollars(event: std.json.Value) -> u64 {
+    if event.get_view("cost") is .Some(cost) && cost.get_view("total_cost_usd") is .Some(n) { return ((n.as_f64() ?? 0.0) * 1_000_000.0 + 0.5).to_u64() }
+    0
+}
+
+pub fn note_from(app: float.apps.App, name: str, event: std.json.Value) -> Option<float.world.Note> {
+    let .Some(now) = moment(name) else { return .None }
+    let note = float.world.Note {
+        kind: .Idle, app: app.label(), session: first_of(event, ["session_id", "sessionId", "conversation_id"]), name: place(event),
+    }
+    if note.session.is_empty() { return .None }
+    match now {
+        .Start => note.kind = .Start
+        .Work => { note.kind = .Work; note.text = snippet(text_at(event, "prompt")) }
+        .Step => note.kind = .Step
+        .Stop => {
+            note.text = snippet(first_of(event, ["last_assistant_message", "prompt_response"]))
+            if text_at(event, "status") == "error" { note.kind = .Fail }
+        }
+        .Fail => { note.kind = .Fail; note.text = snippet(first_of(event, ["last_assistant_message", "error_details", "error"])) }
+        .End => note.kind = .End
+        .Notice => {
+            let kind = first_of(event, ["notification_type", "notificationType"])
+            if kind != "permission_prompt" && kind != "ToolPermission" { return .None }
+            note.kind = .Wait
+            note.text = snippet(text_at(event, "message"))
+        }
+        .Ask => {
+            let tool = first_of(event, ["tool_name", "toolName"])
+            if tool == "AskUserQuestion" || tool == "ExitPlanMode" || app.answer('a').is_empty() { note.kind = .Wait; return .Some(note) }
+            note.kind = .Ask
+            note.text = tool
+            for key in ["tool_input", "toolArgs"] {
+                if note.detail.is_empty() && event.get_view(key) is .Some(input) { note.detail = describe(input) }
+            }
+        }
+        .Bill => { note.kind = .Spend; note.bill = dollars(event) }
+    }
+    .Some(note)
+}
+
+const MOST_USES: u64 = 64
+
+fn count_at(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
+
+fn claude_use(entry: std.json.Value, mut uses: Vec<float.world.Use>) {
+    let .Some(message) = entry.get_view("message") else { return }
+    let kind = text_at(entry, "type")
+    if kind == "user" && message.get_view("content") is .Some(content) && !content.encode().contains("\"tool_result\"") {
+        for u in mut uses { u.fresh = false }
+    }
+    let .Some(usage) = message.get_view("usage") else { return }
+    let id = text_at(message, "id")
+    if kind != "assistant" || (uses.len() > 0 && uses[uses.len() - 1].id == id) { return }
+    uses.push(.{ id, tokens: count_at(usage, "output_tokens"), fresh: true })
+}
+
+fn codex_use(entry: std.json.Value, mut uses: Vec<float.world.Use>) {
+    let .Some(payload) = entry.get_view("payload") else { return }
+    let kind = text_at(payload, "type")
+    if kind == "user_message" { for u in mut uses { u.fresh = false } }
+    if kind != "token_count" { return }
+    let .Some(info) = payload.get_view("info") else { return }
+    let .Some(total) = info.get_view("total_token_usage") else { return }
+    let .Some(last) = info.get_view("last_token_usage") else { return }
+    let id = "${count_at(total, "output_tokens")}"
+    if uses.len() > 0 && uses[uses.len() - 1].id == id { return }
+    uses.push(.{ id, tokens: count_at(last, "output_tokens"), fresh: true })
+}
+
+pub fn uses_in(app: float.apps.App, transcript: str) -> Vec<float.world.Use> {
+    let uses: Vec<float.world.Use> = []
+    for line in transcript.lines() {
+        if !line.contains("\"user") && !line.contains("\"output_tokens\"") { continue }
+        let entry = std.json.Value.parse(line) ?? continue
+        match app {
+            .Claude => claude_use(entry, mut uses)
+            .Codex => codex_use(entry, mut uses)
+            _ => {}
+        }
+    }
+    if uses.len() <= MOST_USES { return uses }
+    let recent: Vec<float.world.Use> = []
+    for i in uses.len() - MOST_USES..uses.len() { recent.push(uses[i].clone()) }
+    recent
+}
+
+const TAIL_BYTES: u64 = 1_048_576
+
+const HEAD_BYTES: u64 = 32_768
+
+pub fn claude_kind(entry: str) -> str {
+    if entry.starts_with("claude-desktop") { "Claude desktop" } else if entry.contains("vscode") { "Claude in VS Code" } else { "Claude Code" }
+}
+
+pub fn codex_kind(head: str) -> str {
+    let mark = "\"originator\":\""
+    let line = head.split("\n")[0].clone()
+    let parts = line.split(mark)
+    if parts.len() < 2 { return "Codex" }
+    let who = parts[1].lower()
+    if who.starts_with("codex desktop") { "Codex desktop" } else if who.starts_with("codex_vscode") { "Codex in VS Code" } else if who.starts_with("codex") { "Codex CLI" } else { "Codex" }
+}
+
+pub fn tail(path: str) -> str needs { std.sys.Fs } {
+    let size = (std.sys.Fs.stat(path) catch { _ => return "" }).len
+    piece(path, if size > TAIL_BYTES { size - TAIL_BYTES } else { 0 }, TAIL_BYTES)
+}
+
+fn piece(path: str, from_: u64, most: u64) -> str needs { std.sys.Fs } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        let file = std.sys.Fs.open(path, .Read)?
+        let _ = std.sys.Fs.read_at(file, from_, most, mut bytes) catch { _ => 0 }
+        std.sys.Fs.close(move file)?
+    } catch { _ => return "" }
+    std.text.from_utf8_lossy(bytes.into_vec().view_of())
+}
+
+fn speaker(named: float.apps.App, event: std.json.Value) -> float.apps.App needs { std.sys.Env } {
+    if std.sys.Env.var("GROK_SESSION_ID") is .Some(_) { return .Grok }
+    if event.get_view("cursor_version") is .Some(_) { return .Cursor }
+    named
+}
+
+pub fn status() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, float.win.Win } fails { std.sys.IoError } {
+    let raw = std.sys.Stdio.read_all_bytes(TAIL_BYTES)?
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    if text.contains("\"rate_limits\"") {
+        let folder = "${std.sys.Env.var("USERPROFILE") ?? "."}\\.float"
+        std.sys.Fs.make_dir_all(folder) catch { _ => {} }
+        std.sys.Fs.write("$folder\\claude-status.json", std.bytes.of_str(text)) catch { _ => {} }
+    }
+    if std.sys.Env.arg(1) == .Some("through") { std.sys.Stdio.write_out(text)?; return }
+    let a = float.limits.from_claude(text, float.app.unix_now()) ?? return
+    let line = ""
+    for w in a.windows { if !line.is_empty() { line.push(", ") }; line.push("${w.label} ${((1.0 - w.used) * 100.0 + 0.5).to_u64()}% left") }
+    std.sys.Stdio.write_out(line)?
+}
+
+pub fn run() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, float.win.Win } fails { std.sys.IoError } {
+    let .Some(named) = float.apps.App.find(std.sys.Env.arg(1) ?? "") else { return }
+    if named is .Gemini | .Cursor { std.sys.Stdio.write_out("{}")? }
+    let raw = std.sys.Stdio.read_all_bytes(8 * TAIL_BYTES)?
+    let event = std.json.Value.parse_bytes(raw.view_of()) catch { _ => return }
+    let app = speaker(named, event)
+    let .Some(note) = note_from(app, std.sys.Env.arg(2) ?? "", event) else { return }
+    let transcript = text_at(event, "transcript_path")
+    note.app = match app {
+        .Claude => claude_kind(std.sys.Env.var("CLAUDE_CODE_ENTRYPOINT") ?? "")
+        .Codex => codex_kind(piece(transcript, 0, HEAD_BYTES))
+        _ => app.label()
+    }
+    if note.kind is .Step | .Idle | .Fail { note.uses = uses_in(app, tail(transcript)) }
+    let answer = float.pipe.send(note)
+    if note.kind is .Ask {
+        let reply = app.answer(answer)
+        if !reply.is_empty() { std.sys.Stdio.write_out(reply)? }
+    }
+}
+
+fn heard(app: float.apps.App, name: str, json: str) -> Option<float.world.Note> { note_from(app, name, std.json.Value.parse(json) ?? .Null) }
+
+test "a permission request shows the whole command and every other field" {
+    let .Some(note) = heard(.Claude, "PermissionRequest", r#"{"session_id":"s","cwd":"C:\\code\\website","tool_name":"Bash","tool_input":{"command":"npm test","description":"Runs tests","dangerouslyDisableSandbox":true}}"#) else { assert false; return }
+    assert note.kind is .Ask && note.name == "website" && note.text == "Bash" && note.app == "Claude"
+    assert note.detail == "npm test\ndangerouslyDisableSandbox: true"
+}
+
+test "desktop, terminal and editor versions are told apart" {
+    assert claude_kind("claude-desktop-3p") == "Claude desktop" && claude_kind("cli") == "Claude Code" && claude_kind("claude-vscode") == "Claude in VS Code"
+    assert codex_kind(r#"{"type":"session_meta","payload":{"id":"1","originator":"Codex Desktop","source":"vscode"}}"#) == "Codex desktop"
+    assert codex_kind(r#"{"payload":{"originator":"codex-tui","source":"cli"}}"#) == "Codex CLI" && codex_kind("") == "Codex"
+}
+
+test "questions and plans are left to the app, as are agents that take no answer" {
+    let .Some(plan) = heard(.Claude, "PermissionRequest", r#"{"session_id":"s","tool_name":"ExitPlanMode"}"#) else { assert false; return }
+    let .Some(grok) = heard(.Grok, "PermissionRequest", r#"{"sessionId":"s","toolName":"Bash"}"#) else { assert false; return }
+    assert plan.kind is .Wait && grok.kind is .Wait
+}
+
+test "prompts are shortened to one line and unknown events are ignored" {
+    let .Some(note) = heard(.Codex, "UserPromptSubmit", r#"{"session_id":"s","cwd":"/a/b/","prompt":"\n  fix it \nplease"}"#) else { assert false; return }
+    assert note.text == "fix it" && note.name == "b" && note.app == "Codex"
+    assert heard(.Claude, "PreToolUse", r#"{"session_id":"s"}"#) is .None
+    assert heard(.Claude, "Stop", "[]") is .None
+}
+
+test "other agents' names for the same moments are understood" {
+    let .Some(work) = heard(.Cursor, "beforeSubmitPrompt", r#"{"conversation_id":"c","workspace_roots":["C:/x/app"],"prompt":"go"}"#) else { assert false; return }
+    assert work.kind is .Work && work.session == "c" && work.name == "app"
+    let .Some(broke) = heard(.Cursor, "stop", r#"{"conversation_id":"c","status":"error"}"#) else { assert false; return }
+    let .Some(done) = heard(.Gemini, "AfterAgent", r#"{"session_id":"g","prompt_response":"Done."}"#) else { assert false; return }
+    let .Some(asks) = heard(.Gemini, "Notification", r#"{"session_id":"g","notification_type":"ToolPermission","message":"Run?"}"#) else { assert false; return }
+    assert broke.kind is .Fail && done.kind is .Idle && done.text == "Done." && asks.kind is .Wait
+}
+
+test "a status line reports the session's running price" {
+    let .Some(note) = heard(.Claude, "Status", r#"{"session_id":"s","cost":{"total_cost_usd":0.0125}}"#) else { assert false; return }
+    assert note.kind is .Spend && note.bill == 12_500
+}
+
+test "a tool without a command shows its description" {
+    assert describe(std.json.Value.parse(r#"{"title":"Pay","description":"Send $500"}"#)?) == "title: Pay\ndescription: Send $$500"
+}
+
+test "only an explicit click becomes an answer" {
+    for app in [float.apps.App.Claude, .Codex, .Copilot, .Qwen] {
+        assert app.answer('a').contains("\"allow\"") && app.answer('d').contains("\"deny\"")
+        assert app.answer('n').is_empty() && app.answer(0).is_empty()
+    }
+    assert float.apps.App.Gemini.answer('a').is_empty()
+}
+
+test "claude's messages are listed once, and only this turn's are fresh" {
+    let log = r#"{"type":"user","message":{"content":"one"}}
+{"type":"assistant","message":{"id":"a","usage":{"output_tokens":5}}}
+{"type":"user","message":{"content":[{"type":"image"},{"type":"text","text":"two"}]}}
+{"type":"assistant","message":{"id":"b","usage":{"output_tokens":7}}}
+{"type":"assistant","message":{"id":"b","usage":{"output_tokens":7}}}
+{"type":"user","message":{"content":[{"type":"tool_result"}]}}
+{"type":"assistant","message":{"id":"c","usage":{"output_tokens":10}}}
+not json"#
+    let uses = uses_in(.Claude, log)
+    assert uses.len() == 3 && !uses[0].fresh && uses[1].fresh && uses[2].fresh && uses[1].tokens + uses[2].tokens == 17
+}
+
+test "codex token counts are read once each" {
+    let log = r#"{"type":"event_msg","payload":{"type":"user_message"}}
+{"type":"event_msg","payload":{"type":"token_count","info":null}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":40},"last_token_usage":{"output_tokens":40}}}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":40},"last_token_usage":{"output_tokens":40}}}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":65},"last_token_usage":{"output_tokens":25}}}}"#
+    let uses = uses_in(.Codex, log)
+    assert uses.len() == 2 && uses[0].tokens == 40 && uses[1].tokens == 25
+}

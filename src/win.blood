@@ -1,0 +1,379 @@
+/// Win32 calls used by Float. Handles are plain `u64`; `0` is NULL.
+namespace float.win
+
+
+@repr(C) @derive(Copy)
+pub struct Point { x: i32 = 0, y: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Message {
+    hwnd: u64 = 0
+    id: u32 = 0
+    pad: u32 = 0
+    wparam: u64 = 0
+    lparam: i64 = 0
+    time: u32 = 0
+    x: i32 = 0
+    y: i32 = 0
+    private_: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct Blend { op: u8 = 0, flags: u8 = 0, alpha: u8 = 255, format: u8 = 1 }
+
+@repr(C) @derive(Copy)
+pub struct BitmapInfo {
+    size: u32 = 40
+    width: i32
+    height: i32
+    planes: u16 = 1
+    bits: u16 = 32
+    compression: u32 = 0
+    image_bytes: u32 = 0
+    x_ppm: i32 = 0
+    y_ppm: i32 = 0
+    used: u32 = 0
+    important: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct GlyphMetrics {
+    w: u32 = 0
+    h: u32 = 0
+    left: i32 = 0
+    top: i32 = 0
+    advance: i16 = 0
+    advance_y: i16 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct Matrix {
+    a_frac: u16 = 0
+    a: i16 = 1
+    b_frac: u16 = 0
+    b: i16 = 0
+    c_frac: u16 = 0
+    c: i16 = 0
+    d_frac: u16 = 0
+    d: i16 = 1
+}
+
+@repr(C) @derive(Copy)
+pub struct Rect { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Track { size: u32 = 24, flags: u32 = 2, hwnd: u64, hover: u32 = 0, pad: u32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct LocalTime { year: u16 = 0, month: u16 = 0, weekday: u16 = 0, day: u16 = 0, hour: u16 = 0, minute: u16 = 0, second: u16 = 0, ms: u16 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct AppBar { size: u32 = 48, pad: u32 = 0, hwnd: u64, message: u32 = 0, edge: u32 = 3, area: Rect = .{}, param: i64 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Placement { size: u32 = 44, flags: u32 = 0, how: u32 = 0, small: Point = .{}, large: Point = .{}, left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct MemoryState { size: u32 = 64, load: u32 = 0, total: u64 = 0, free: u64 = 0, page: u64 = 0, page_free: u64 = 0, own: u64 = 0, own_free: u64 = 0, more: u64 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Join { mode: u32 = 0, pad: u32 = 0, profile: u64, ssid: u64 = 0, list: u64 = 0, kind: u32 = 1, flags: u32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Class { size: u32 = 80, style: u32 = 0, handler: u64, more: i32 = 0, more_: i32 = 0, instance: u64, icon: u64 = 0, cursor: u64 = 0, ground: u64 = 0, menu: u64 = 0, name: u64, small: u64 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Inherit { size: u32 = 24, pad: u32 = 0, rights: u64 = 0, on: i32 = 1, end: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Startup { size: u32 = 104, pad: u32 = 0, a: u64 = 0, b: u64 = 0, c: u64 = 0, x: u32 = 0, y: u32 = 0, w: u32 = 0, h: u32 = 0, cw: u32 = 0, ch: u32 = 0, fill: u32 = 0, flags: u32 = 0x101, show: u16 = 0, more: u16 = 0, pad2: u32 = 0, rest: u64 = 0, input: u64, output: u64, error: u64 }
+
+@repr(C) @derive(Copy)
+pub struct Made { process: u64 = 0, thread: u64 = 0, id: u32 = 0, thread_id: u32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Number { value: u32 }
+
+@repr(C) @derive(Copy)
+pub struct Power { plugged: u8 = 0, flag: u8 = 0, percent: u8 = 255, saver: u8 = 0, left: u32 = 0, full: u32 = 0 }
+
+pub const TOPMOST_TOOL_LAYERED: u32 = 0x0008_0088
+pub const NO_ACTIVATE: u32 = 0x0800_0000
+pub const POPUP: u32 = 0x8000_0000
+pub const GLYPH_GRAY_UNHINTED: u32 = 0x106
+pub const WAKE: u32 = 0x8001
+pub const GDI_ERROR: u32 = 0xFFFF_FFFF
+
+pub shareable extern service Win {
+    fn create_window(ex: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
+        parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn show(hwnd: u64, how: i32) -> i32 = "ShowWindow"
+    fn get_message(mut m: Message, hwnd: u64, low: u32, high: u32) -> i32 = "GetMessageW"
+    fn peek_message(mut m: Message, hwnd: u64, low: u32, high: u32, remove: u32) -> i32 = "PeekMessageW"
+    fn translate(m: Message) -> i32 = "TranslateMessage"
+    fn dispatch(m: Message) -> i64 = "DispatchMessageW"
+    fn post(hwnd: u64, id: u32, wparam: u64, lparam: i64) -> i32 = "PostMessageW"
+    fn update_layered(hwnd: u64, screen: u64, at: Point, size: Point, source: u64, from_: Point, key: u32, blend: Blend, flags: u32) -> i32 = "UpdateLayeredWindow"
+    fn get_dc(hwnd: u64) -> u64 = "GetDC"
+    fn release_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn dpi(hwnd: u64) -> u32 = "GetDpiForWindow"
+    fn metric(index: i32) -> i32 = "GetSystemMetrics"
+    fn wait_for_frame() -> i32 = "DwmFlush"
+    fn create_dc(like: u64) -> u64 = "CreateCompatibleDC"
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn create_bitmap(dc: u64, info: BitmapInfo, usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection"
+    fn select(dc: u64, object: u64) -> u64 = "SelectObject"
+    fn delete(object: u64) -> i32 = "DeleteObject"
+    fn copy_pixels(to: u64, @ptr from_: [u32], bytes: u64) = "RtlMoveMemory"
+    fn create_font(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32,
+        strike: u32, charset: u32, precision: u32, clip: u32, quality: u32, pitch: u32, @ptr face: [u16]) -> u64 = "CreateFontW"
+    fn face_name(dc: u64, room: i32, @ptr mut out: [u16]) -> i32 = "GetTextFaceW"
+    fn glyph(dc: u64, char_: u32, format: u32, mut metrics: GlyphMetrics, cap: u32, @ptr mut out: [u8], matrix: Matrix) -> u32 = "GetGlyphOutlineW"
+    fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    fn set_timer(hwnd: u64, id: u64, ms: u32, callback: u64) -> u64 = "SetTimer"
+    fn open_program(hwnd: u64, @ptr verb: [u16], @ptr file: [u16], @ptr args: [u16], folder: u64, how: i32) -> u64 = "ShellExecuteW"
+    fn kill_timer(hwnd: u64, id: u64) -> i32 = "KillTimer"
+    fn hotkey(hwnd: u64, id: i32, mods: u32, key: u32) -> i32 = "RegisterHotKey"
+    fn foreground() -> u64 = "GetForegroundWindow"
+    fn set_foreground(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn set_style(hwnd: u64, index: i32, value: i64) -> i64 = "SetWindowLongPtrW"
+    fn capture(hwnd: u64) -> u64 = "SetCapture"
+    fn release_capture() -> i32 = "ReleaseCapture"
+    fn cursor(mut p: Point) -> i32 = "GetCursorPos"
+    fn track(mut t: Track) -> i32 = "TrackMouseEvent"
+    fn work_area(what: u32, zero: u32, mut r: Rect, flags: u32) -> i32 = "SystemParametersInfoW"
+    fn window_rect(hwnd: u64, mut r: Rect) -> i32 = "GetWindowRect"
+    fn class_name(hwnd: u64, @ptr mut out: [u16], room: i32) -> i32 = "GetClassNameW"
+    fn local_time(mut t: LocalTime) = "GetLocalTime"
+    fn ticks(mut n: i64) -> i32 = "QueryPerformanceCounter"
+    fn tick_rate(mut n: i64) -> i32 = "QueryPerformanceFrequency"
+    fn menu_new() -> u64 = "CreatePopupMenu"
+    fn menu_add(menu: u64, flags: u32, id: u64, @ptr label: [u16]) -> i32 = "AppendMenuW"
+    fn menu_show(menu: u64, flags: u32, x: i32, y: i32, zero: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
+    fn menu_free(menu: u64) -> i32 = "DestroyMenu"
+    fn module_path(module: u64, @ptr mut out: [u16], room: u32) -> u32 = "GetModuleFileNameW"
+    fn top_window(parent: u64) -> u64 = "GetTopWindow"
+    fn next_window(hwnd: u64, how: u32) -> u64 = "GetWindow"
+    fn is_window(hwnd: u64) -> i32 = "IsWindow"
+    fn is_shown(hwnd: u64) -> i32 = "IsWindowVisible"
+    fn is_small(hwnd: u64) -> i32 = "IsIconic"
+    fn is_large(hwnd: u64) -> i32 = "IsZoomed"
+    fn style(hwnd: u64, index: i32) -> i64 = "GetWindowLongPtrW"
+    fn title(hwnd: u64, @ptr mut out: [u16], room: i32) -> i32 = "GetWindowTextW"
+    fn owner_process(hwnd: u64, mut id: u32) -> u32 = "GetWindowThreadProcessId"
+    fn open_process(rights: u32, inherit: i32, id: u32) -> u64 = "OpenProcess"
+    fn process_path(process: u64, flags: u32, @ptr mut out: [u16], mut room: u32) -> i32 = "QueryFullProcessImageNameW"
+    fn my_id() -> u32 = "GetCurrentProcessId"
+    fn wait_for(handle: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn show_soon(hwnd: u64, how: i32) -> i32 = "ShowWindowAsync"
+    fn switch_to(hwnd: u64, alt_tab: i32) = "SwitchToThisWindow"
+    fn find(@ptr class: [u16], title: u64) -> u64 = "FindWindowW"
+    fn find_titled(class: u64, @ptr title: [u16]) -> u64 = "FindWindowW"
+    fn find_next(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW"
+    fn place(hwnd: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn dwm_get(hwnd: u64, what: u32, @ptr mut out: [u8], size: u32) -> i32 = "DwmGetWindowAttribute"
+    fn thumb_new(to: u64, from_: u64, mut id: u64) -> i32 = "DwmRegisterThumbnail"
+    fn thumb_free(id: u64) -> i32 = "DwmUnregisterThumbnail"
+    fn thumb_set(id: u64, @ptr props: [u8]) -> i32 = "DwmUpdateThumbnailProperties"
+    fn thumb_size(id: u64, mut size: Point) -> i32 = "DwmQueryThumbnailSourceSize"
+    fn app_bar(what: u32, mut data: AppBar) -> u64 = "SHAppBarMessage"
+    fn key(code: u8, scan: u8, flags: u32, extra: u64) = "keybd_event"
+    fn key_down(code: i32) -> i16 = "GetAsyncKeyState"
+    fn power(mut p: Power) -> i32 = "GetSystemPowerStatus"
+    fn time_text(locale: u64, flags: u32, when: u64, format: u64, @ptr mut out: [u16], room: i32) -> i32 = "GetTimeFormatEx"
+    fn date_text(locale: u64, flags: u32, when: u64, @ptr format: [u16], @ptr mut out: [u16], room: i32, calendar: u64) -> i32 = "GetDateFormatEx"
+    fn online(mut flags: u32, zero: u32) -> i32 = "InternetGetConnectedState"
+    fn mutex(security: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn last_error() -> u32 = "GetLastError"
+    fn dib_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut out: [u32], mut info: BitmapInfo, usage: u32) -> i32 = "GetDIBits"
+    fn object(handle: u64, size: i32, @ptr mut out: [u8]) -> i32 = "GetObjectW"
+    fn wallpaper(what: u32, room: u32, @ptr mut out: [u16], flags: u32) -> i32 = "SystemParametersInfoW"
+    fn flag(what: u32, zero: u32, mut out: i32, flags: u32) -> i32 = "SystemParametersInfoW"
+    fn open_device(@ptr name: [u16], rights: u32, share: u32, security: u64, how: u32, flags: u32, like: u64) -> u64 = "CreateFileW"
+    fn device_ask(device: u64, code: u32, in_: u64, in_size: u32, @ptr mut out: [u8], size: u32, mut got: u32, overlapped: u64) -> i32 = "DeviceIoControl"
+    fn device_tell(device: u64, code: u32, @ptr in_: [u8], in_size: u32, out: u64, size: u32, mut got: u32, overlapped: u64) -> i32 = "DeviceIoControl"
+    fn shell_news(hwnd: u64) -> i32 = "RegisterShellHookWindow"
+    fn message_id(@ptr name: [u16]) -> u32 = "RegisterWindowMessageW"
+    fn sleep(ms: u32) = "Sleep"
+    fn file_time(mut t: i64) = "GetSystemTimeAsFileTime"
+    fn motion_info(what: u32, size: u32, mut out: Point, flags: u32) -> i32 = "SystemParametersInfoW"
+    fn placement(hwnd: u64, mut p: Placement) -> i32 = "GetWindowPlacement"
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow"
+    fn busy_times(mut idle: i64, mut kernel: i64, mut user: i64) -> i32 = "GetSystemTimes"
+    fn memory_state(mut m: MemoryState) -> i32 = "GlobalMemoryStatusEx"
+    fn disk_space(@ptr path: [u16], mut mine: i64, mut total: i64, mut free: i64) -> i32 = "GetDiskFreeSpaceExW"
+    fn net_table(@ptr mut out: [u8], mut size: u32, order: i32) -> u32 = "GetIfTable"
+    fn every_process(what: u32, @ptr mut out: [u8], size: u32, mut got: u32) -> i32 = "NtQuerySystemInformation"
+    fn my_name(form: i32, @ptr mut out: [u16], mut room: u32) -> u8 = "GetUserNameExW"
+    fn file_facts(@ptr path: [u16], level: i32, @ptr mut out: [u8]) -> i32 = "GetFileAttributesExW"
+    fn time_as(locale: u64, flags: u32, when: u64, @ptr format: [u16], @ptr mut out: [u16], room: i32) -> i32 = "GetTimeFormatEx"
+    fn registry(root: u64, @ptr path: [u16], @ptr name: [u16], flags: u32, kind: u64, mut value: u32, mut size: u32) -> i32 = "RegGetValueW"
+    fn library(@ptr path: [u16]) -> u64 = "LoadLibraryW"
+    fn address(library: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
+    fn hook(kind: i32, call: u64, library: u64, thread: u32) -> u64 = "SetWindowsHookExW"
+    fn unhook(hook: u64) -> i32 = "UnhookWindowsHookEx"
+    fn focus(hwnd: u64) -> u64 = "SetFocus"
+    fn focused() -> u64 = "GetFocus"
+    fn my_thread() -> u32 = "GetCurrentThreadId"
+    fn lock() -> i32 = "LockWorkStation"
+    fn clipboard_open(hwnd: u64) -> i32 = "OpenClipboard"
+    fn clipboard_close() -> i32 = "CloseClipboard"
+    fn clipboard_empty() -> i32 = "EmptyClipboard"
+    fn clipboard_get(format: u32) -> u64 = "GetClipboardData"
+    fn clipboard_set(format: u32, memory: u64) -> u64 = "SetClipboardData"
+    fn memory_new(flags: u32, size: u64) -> u64 = "GlobalAlloc"
+    fn memory_lock(memory: u64) -> u64 = "GlobalLock"
+    fn memory_unlock(memory: u64) -> i32 = "GlobalUnlock"
+    fn text_from(@ptr mut out: [u16], from_: u64, room: i32) -> u64 = "lstrcpynW"
+    fn text_to(to: u64, @ptr from_: [u16]) -> u64 = "lstrcpyW"
+    fn http_open(@ptr agent: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen"
+    fn http_patience(session: u64, find: i32, join: i32, send: i32, hear: i32) -> i32 = "WinHttpSetTimeouts"
+    fn http_connect(session: u64, @ptr host: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect"
+    fn http_request(line: u64, @ptr verb: [u16], @ptr path: [u16], version: u64, referrer: u64, types: u64, flags: u32) -> u64 = "WinHttpOpenRequest"
+    fn http_send(request: u64, @ptr headers: [u16], size: u32, @ptr body: [u8], body_size: u32, total: u32, context: u64) -> i32 = "WinHttpSendRequest"
+    fn http_receive(request: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse"
+    fn http_status(request: u64, what: u32, name: u64, mut status: u32, mut size: u32, index: u64) -> i32 = "WinHttpQueryHeaders"
+    fn http_available(request: u64, mut count: u32) -> i32 = "WinHttpQueryDataAvailable"
+    fn http_read(request: u64, @ptr mut into_: [u8], size: u32, mut count: u32) -> i32 = "WinHttpReadData"
+    fn http_close(handle: u64) -> i32 = "WinHttpCloseHandle"
+    fn layout_of(thread: u32) -> u64 = "GetKeyboardLayout"
+    fn layouts(room: i32, @ptr mut out: [u64]) -> i32 = "GetKeyboardLayoutList"
+    fn locale(id: u32, what: u32, @ptr mut out: [u16], room: i32) -> i32 = "GetLocaleInfoW"
+    fn registry_raw(root: u64, @ptr path: [u16], @ptr name: [u16], flags: u32, kind: u64, @ptr mut value: [u8], mut size: u32) -> i32 = "RegGetValueW"
+    fn read_bytes(@ptr mut out: [u8], from_: u64, size: u64) = "RtlMoveMemory"
+    fn wlan_open(version: u32, zero: u64, mut got: u32, mut line: u64) -> u32 = "WlanOpenHandle"
+    fn wlan_close(line: u64, zero: u64) -> u32 = "WlanCloseHandle"
+    fn wlan_cards(line: u64, zero: u64, mut list: u64) -> u32 = "WlanEnumInterfaces"
+    fn wlan_list(line: u64, @ptr card: [u8], flags: u32, zero: u64, mut list: u64) -> u32 = "WlanGetAvailableNetworkList"
+    fn wlan_join(line: u64, @ptr card: [u8], join: Join, zero: u64) -> u32 = "WlanConnect"
+    fn wlan_free(memory: u64) = "WlanFreeMemory"
+    fn device_list_size(mut size: u32, @ptr filter: [u16], flags: u32) -> u32 = "CM_Get_Device_ID_List_SizeW"
+    fn device_list(@ptr filter: [u16], @ptr mut out: [u16], size: u32, flags: u32) -> u32 = "CM_Get_Device_ID_ListW"
+    fn device_find(mut node: u32, @ptr id: [u16], flags: u32) -> u32 = "CM_Locate_DevNodeW"
+    fn device_text(node: u32, key: float.shell.Key, mut kind: u32, @ptr mut out: [u16], mut size: u32, flags: u32) -> u32 = "CM_Get_DevNode_PropertyW"
+    fn device_bytes(node: u32, key: float.shell.Key, mut kind: u32, @ptr mut out: [u8], mut size: u32, flags: u32) -> u32 = "CM_Get_DevNode_PropertyW"
+    fn drives() -> u32 = "GetLogicalDrives"
+    fn drive_kind(@ptr path: [u16]) -> u32 = "GetDriveTypeW"
+    fn registry_set(root: u64, @ptr path: [u16], @ptr name: [u16], kind: u32, value: float.win.Number, size: u32) -> i32 = "RegSetKeyValueW"
+    fn tell_all(hwnd: u64, id: u32, w: u64, @ptr words: [u16]) -> i32 = "SendNotifyMessageW"
+    fn monitor(x: i64, flags: u32) -> u64 = "MonitorFromPoint"
+    fn panels(monitor: u64, count: u32, @ptr mut out: [u8]) -> i32 = "GetPhysicalMonitorsFromHMONITOR"
+    fn panel_get(panel: u64, mut low: u32, mut now: u32, mut high: u32) -> i32 = "GetMonitorBrightness"
+    fn panel_set(panel: u64, value: u32) -> i32 = "SetMonitorBrightness"
+    fn panel_close(panel: u64) -> i32 = "DestroyPhysicalMonitor"
+    fn copy_screen(to: u64, x: i32, y: i32, w: i32, h: i32, from_: u64, sx: i32, sy: i32, how: u32) -> i32 = "BitBlt"
+    fn clipboard_watch(hwnd: u64) -> i32 = "AddClipboardFormatListener"
+    fn clipboard_owner() -> u64 = "GetClipboardOwner"
+    fn clipboard_has(format: u32) -> i32 = "IsClipboardFormatAvailable"
+    fn clipboard_format(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW"
+    fn memory_size(memory: u64) -> u64 = "GlobalSize"
+    fn memory_free(memory: u64) -> u64 = "GlobalFree"
+    fn write_bytes(to: u64, @ptr from_: [u8], size: u64) = "RtlMoveMemory"
+    fn drop_file(drop: u64, index: u32, @ptr mut out: [u16], room: u32) -> u32 = "DragQueryFileW"
+    fn drop_done(drop: u64) = "DragFinish"
+    fn drop_accept(hwnd: u64, on: i32) = "DragAcceptFiles"
+    fn drop_at(drop: u64, mut at: Point) -> i32 = "DragQueryPoint"
+    fn gdip_start(mut token: u64, how: float.clips.Ignition, out: u64) -> i32 = "GdiplusStartup"
+    fn gdip_from(bitmap: u64, palette: u64, mut image: u64) -> i32 = "GdipCreateBitmapFromHBITMAP"
+    fn gdip_load(@ptr file: [u16], mut image: u64) -> i32 = "GdipCreateBitmapFromFile"
+    fn gdip_bitmap(image: u64, mut bitmap: u64, back: u32) -> i32 = "GdipCreateHBITMAPFromBitmap"
+    fn gdip_save(image: u64, @ptr file: [u16], kind: float.shell.Guid, how: u64) -> i32 = "GdipSaveImageToFile"
+    fn gdip_free(image: u64) -> i32 = "GdipDisposeImage"
+    fn vault_close(from_: float.clips.Blob, name: u64, salt: u64, zero: u64, ask: u64, flags: u32, mut to: float.clips.Blob) -> i32 = "CryptProtectData"
+    fn vault_open(from_: float.clips.Blob, name: u64, salt: u64, zero: u64, ask: u64, flags: u32, mut to: float.clips.Blob) -> i32 = "CryptUnprotectData"
+    fn beep(kind: u32) -> i32 = "MessageBeep"
+    fn stream_on(@ptr file: [u16], mode: u32, id: float.shell.Guid, mut out: u64) -> i32 = "CreateRandomAccessStreamOnFile"
+    fn sql_open(@ptr file: [u8], mut base: u64, flags: i32, zero: u64) -> i32 = "sqlite3_open_v2"
+    fn sql_prepare(base: u64, @ptr text: [u8], size: i32, mut row: u64, rest: u64) -> i32 = "sqlite3_prepare_v2"
+    fn sql_step(row: u64) -> i32 = "sqlite3_step"
+    fn sql_blob(row: u64, n: i32) -> u64 = "sqlite3_column_blob"
+    fn sql_size(row: u64, n: i32) -> i32 = "sqlite3_column_bytes"
+    fn sql_number(row: u64, n: i32) -> i64 = "sqlite3_column_int64"
+    fn sql_finish(row: u64) -> i32 = "sqlite3_finalize"
+    fn sql_close(base: u64) -> i32 = "sqlite3_close"
+    fn registry_open(root: u64, @ptr path: [u16], zero: u32, rights: u32, mut key: u64) -> i32 = "RegOpenKeyExW"
+    fn registry_key(key: u64, index: u32, @ptr mut name: [u16], mut room: u32, a: u64, b: u64, c: u64, d: u64) -> i32 = "RegEnumKeyExW"
+    fn registry_close(key: u64) -> i32 = "RegCloseKey"
+    fn ole_start(zero: u64) -> i32 = "OleInitialize"
+    fn path_id(@ptr path: [u16]) -> u64 = "ILCreateFromPathW"
+    fn path_free(id: u64) = "ILFree"
+    fn item_list(count: u32, @ptr ids: [u64], mut out: u64) -> i32 = "SHCreateShellItemArrayFromIDLists"
+    fn drag_out(hwnd: u64, data: u64, source: u64, allowed: u32, mut how: u32) -> i32 = "SHDoDragDrop"
+    fn bin_empty(hwnd: u64, root: u64, flags: u32) -> i32 = "SHEmptyRecycleBinW"
+    fn create_pipe(@ptr name: [u16], open: u32, mode: u32, most: u32, out: u32, in_: u32, timeout: u32, security: u64) -> u64 = "CreateNamedPipeW"
+    fn connect_pipe(pipe: u64, overlapped: u64) -> i32 = "ConnectNamedPipe"
+    fn flush_pipe(pipe: u64) -> i32 = "FlushFileBuffers"
+    fn peek_pipe(pipe: u64, out: u64, size: u32, read: u64, available: u64, left: u64) -> i32 = "PeekNamedPipe"
+    fn call_pipe(@ptr name: [u16], @ptr text: [u8], size: u32, @ptr mut reply: [u8], room: u32, mut count: u32, timeout: u32) -> i32 = "CallNamedPipeW"
+    fn read_file(handle: u64, @ptr mut into_: [u8], size: u32, mut count: u32, overlapped: u64) -> i32 = "ReadFile"
+    fn write_file(handle: u64, @ptr from_: [u8], size: u32, mut count: u32, overlapped: u64) -> i32 = "WriteFile"
+    fn bin_look(root: u64, @ptr mut out: [u64]) -> i32 = "SHQueryRecycleBinW"
+    fn last_input(@ptr mut out: [u32]) -> i32 = "GetLastInputInfo"
+    fn ticks_32() -> u32 = "GetTickCount"
+    fn wall_set(what: u32, zero: u32, @ptr file: [u16], flags: u32) -> i32 = "SystemParametersInfoW"
+    fn end_process(process: u64, code: u32) -> i32 = "TerminateProcess"
+    fn cards(@ptr mut out: [u64]) -> i32 = "D3DKMTEnumAdapters2"
+    fn card_ask(@ptr mut out: [u64]) -> i32 = "D3DKMTQueryAdapterInfo"
+    fn card_stats(@ptr mut raw: [u64]) -> i32 = "D3DKMTQueryStatistics"
+    fn card_close(@ptr one: [u32]) -> i32 = "D3DKMTCloseAdapter"
+    fn file_work(@ptr mut how: [u64]) -> i32 = "SHFileOperationW"
+    fn display(device: u64, index: u32, @ptr mut about: [u8], flags: u32) -> i32 = "EnumDisplayDevicesW"
+    fn display_mode(@ptr name: [u16], which: u32, @ptr mut mode: [u8], flags: u32) -> i32 = "EnumDisplaySettingsExW"
+    fn volume_name(@ptr path: [u16], @ptr mut name: [u16], room: u32, serial: u64, longest: u64, flags: u64, system: u64, zero: u32) -> i32 = "GetVolumeInformationW"
+    fn set_title(hwnd: u64, @ptr words: [u16]) -> i32 = "SetWindowTextW"
+    fn tell_reader(event: u32, hwnd: u64, object: i32, child: i32) = "NotifyWinEvent"
+    fn contrast(what: u32, size: u32, @ptr mut out: [u32], flags: u32) -> i32 = "SystemParametersInfoW"
+    fn registry_text(root: u64, @ptr path: [u16], @ptr name: [u16], kind: u32, @ptr value: [u16], size: u32) -> i32 = "RegSetKeyValueW"
+    fn registry_forget(root: u64, @ptr path: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+    fn registry_drop(root: u64, @ptr path: [u16]) -> i32 = "RegDeleteTreeW"
+    fn text_out(dc: u64, x: i32, y: i32, @ptr words: [u16], count: i32) -> i32 = "TextOutW"
+    fn text_size(dc: u64, @ptr words: [u16], count: i32, mut size: float.win.Point) -> i32 = "GetTextExtentPoint32W"
+    fn text_paint(dc: u64, rgb: u32) -> u32 = "SetTextColor"
+    fn text_ground(dc: u64, rgb: u32) -> u32 = "SetBkColor"
+    fn text_anchor(dc: u64, how: u32) -> u32 = "SetTextAlign"
+    fn ui_language() -> u16 = "GetUserDefaultUILanguage"
+    fn fill_in(@ptr words: [u16], @ptr mut out: [u16], room: u32) -> u32 = "ExpandEnvironmentStringsW"
+    fn register_class(c: float.win.Class) -> u16 = "RegisterClassExW"
+    fn module(name: u64) -> u64 = "GetModuleHandleW"
+    fn keep_text(@ptr words: [u16]) -> u64 = "StrDupW"
+    fn draw_icon(dc: u64, x: i32, y: i32, icon: u64, w: i32, h: i32, step: u32, brush: u64, how: u32) -> i32 = "DrawIconEx"
+    fn drop_icon(icon: u64) -> i32 = "DestroyIcon"
+    fn let_forward(process: u32) -> i32 = "AllowSetForegroundWindow"
+    fn hear_shows(low: u32, high: u32, module: u64, handler: u64, process: u32, thread: u32, how: u32) -> u64 = "SetWinEventHook"
+    fn pipe_pair(mut out: u64, mut in_: u64, how: float.win.Inherit, size: u32) -> i32 = "CreatePipe"
+    fn handle_info(handle: u64, mask: u32, flags: u32) -> i32 = "SetHandleInformation"
+    fn start_process(app: u64, @ptr mut line: [u16], a: u64, b: u64, inherit: i32, flags: u32, env: u64, @ptr folder: [u16], how: float.win.Startup, mut made: float.win.Made) -> i32 = "CreateProcessW"
+    fn peek_count(pipe: u64, out: u64, size: u32, read: u64, mut available: u32, left: u64) -> i32 = "PeekNamedPipe"
+    fn date_in(@ptr locale: [u16], flags: u32, when: u64, @ptr format: [u16], @ptr mut out: [u16], room: i32, calendar: u64) -> i32 = "GetDateFormatEx"
+    fn month_in(@ptr locale: [u16], flags: u32, when: float.win.LocalTime, @ptr format: [u16], @ptr mut out: [u16], room: i32, calendar: u64) -> i32 = "GetDateFormatEx"
+    fn own_handle(which: u32) -> u64 = "GetStdHandle"
+    fn std_handle(which: u32, file: u64) -> i32 = "SetStdHandle"
+    fn exit_code(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
+    fn layered(h: u64, key: u32, alpha: u8, how: u32) -> i32 = "SetLayeredWindowAttributes"
+    fn tag(h: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW"
+    fn hurry(thread: i64, how: i32) -> i32 = "SetThreadPriority"
+    fn window_at(spot: u64) -> u64 = "WindowFromPoint"
+    fn resource(module: u64, name: u64, kind: u64) -> u64 = "FindResourceW"
+    fn resource_size(module: u64, found: u64) -> u32 = "SizeofResource"
+    fn resource_open(module: u64, found: u64) -> u64 = "LoadResource"
+    fn resource_at(opened: u64) -> u64 = "LockResource"
+    fn exit(code: u32) = "ExitProcess"
+    fn glyph_indices(dc: u64, @ptr text: [u16], count: i32, @ptr mut out: [u16], flags: u32) -> u32 = "GetGlyphIndicesW"
+}
+
+pub fn wide(text: str) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(text.len() + 1)
+    for c in text.chars() {
+        let code: u32 = c
+        if code < 0x10000 {
+            out.push(code.to_u16())
+        } else {
+            out.push((0xD800 + ((code - 0x10000) >> 10)).to_u16())
+            out.push((0xDC00 + ((code - 0x10000) & 0x3FF)).to_u16())
+        }
+    }
+    out.push(0)
+    out
+}
+
+pub fn text(units: [u16], count: i32) -> str { if count <= 0 { "" } else { std.utf16.utf16_to_utf8_lossy(units[0..count.to_u64()]) } }

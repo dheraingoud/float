@@ -1,0 +1,331 @@
+/// How busy the computer is: processor, memory, disk, network, and the programs behind it.
+namespace float.load
+
+const KEEP: u64 = 60
+
+pub struct Load { fresh: bool = false,
+    cpu: f32 = 0.0
+    history: Vec<f32> = []
+    downs: Vec<f32> = []
+    ups: Vec<f32> = []
+    cards: Vec<f32> = []
+    fills: Vec<f32> = []
+    adapter: str = ""
+    came: f32 = 0.0
+    went: f32 = 0.0
+    spindles: Vec<u64> = []
+    turned: [u64; 4] = [0; 4]
+    busy_disk: f32 = 0.0
+    reads: f32 = 0.0
+    writes: f32 = 0.0
+    used: f32 = 0.0
+    total: f32 = 0.0
+    disk_free: f32 = 0.0
+    disk_total: f32 = 0.0
+    down: f32 = 0.0
+    up: f32 = 0.0
+    idle: i64 = 0
+    busy: i64 = 0
+    heard: u64 = 0
+    said: u64 = 0
+    at: u64 = 0
+    times: Map<u32, i64> = Map.new()
+    top: Vec<Hog> = []
+    card: f32 = 0.0
+    heat: f32 = 0.0
+    drive: str = ""
+    engines: Vec<(u64, u32, u64)> = []
+    engines_at: i64 = 0
+}
+
+pub struct Hog { name: str, share: f32, memory: f32, id: u32, most: f32 = 0.0, path: str = "" }
+
+pub fn share(idle: i64, all: i64) -> f32 { if all <= 0 { 0.0 } else { float.paint.clamp01(1.0 - idle.to_f32() / all.to_f32()) } }
+
+fn word(raw: [u8], at: u64) -> u32 { raw[at].to_u32() | (raw[at + 1].to_u32() << 8) | (raw[at + 2].to_u32() << 16) | (raw[at + 3].to_u32() << 24) }
+
+fn long(raw: [u8], at: u64) -> u64 { word(raw, at).to_u64() | (word(raw, at + 4).to_u64() << 32) }
+
+fn table() -> Vec<u8> needs { float.win.Win } {
+    let size: u32 = 0
+    let none: [u8; 0] = []
+    let _ = float.win.Win.net_table(mut none, mut size, 0)
+    if size < 4 || size > 4_000_000 { return [] }
+    let raw: Vec<u8> = Vec.filled(size.to_u64(), 0)
+    if float.win.Win.net_table(mut raw, mut size, 0) != 0 { [] } else { raw }
+}
+
+fn adapter_name(raw: [u8], at: u64) -> str {
+    let n = std.num.min(word(raw, at + 600).to_u64(), 255)
+    let out = ""
+    for i in 0..n { let b = raw[at + 604 + i]; if b == 0 { break }; if b >= 32 && b < 127 { std.text.push_char(mut out, std.text.Char(b.to_u32())) } }
+    out
+}
+
+pub fn adapters() -> Vec<str> needs { float.win.Win } {
+    let raw = table()
+    let out: Vec<str> = []
+    if raw.is_empty() { return out }
+    for i in 0..word(raw, 0).to_u64() {
+        let at = 4 + i * 860
+        if at + 860 > raw.len() { break }
+        let kind = word(raw, at + 516)
+        let name = adapter_name(raw, at)
+        if (kind == 6 || kind == 71) && word(raw, at + 552) > 0 && !name.contains("Filter") && !name.contains("-0000") && !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+fn traffic(only: str) -> (u64, u64) needs { float.win.Win } {
+    let raw = table()
+    if raw.is_empty() { return (0, 0) }
+    let best: (u64, u64) = (0, 0)
+    for i in 0..word(raw, 0).to_u64() {
+        let at = 4 + i * 860
+        if at + 860 > raw.len() { break }
+        let kind = word(raw, at + 516)
+        if kind != 6 && kind != 71 { continue }
+        if !only.is_empty() && adapter_name(raw, at) != only { continue }
+        let one = (word(raw, at + 552).to_u64(), word(raw, at + 576).to_u64())
+        if one.0 + one.1 > best.0 + best.1 { best = one }
+    }
+    best
+}
+
+fn push(mut all: Vec<f32>, v: f32) { all.push(v); if all.len() > KEEP { let _ = all.remove(0) catch { _ => return } } }
+
+pub fn Load.disks(mut l: Load) needs { float.win.Win } {
+    if l.spindles.is_empty() { for n in 0..8 { let one = float.win.Win.open_device(float.win.wide("\\\\.\\PhysicalDrive$n"), 0, 3, 0, 3, 0, 0); if one != 0 && one != 0xFFFF_FFFF_FFFF_FFFF { l.spindles.push(one) } } }
+    let now: [u64; 4] = [0; 4]
+    for one in l.spindles {
+        let raw: [u8; 88] = [0; 88]
+        let got: u32 = 0
+        if float.win.Win.device_ask(one, 0x7_0020, 0, 0, mut raw, 88, mut got, 0) == 0 { continue }
+        for (to, from_) in [(0u64, 0u64), (1, 8), (2, 32), (3, 56)] { now[to] += long(raw, from_) }
+    }
+    if l.turned[3] != 0 && now[3] > l.turned[3] {
+        let (busy, reads, writes) = turned_by(l.turned, now, l.spindles.len())
+        l.busy_disk = busy
+        l.reads = reads
+        l.writes = writes
+    }
+    l.turned = now
+}
+
+fn turned_by(was: [u64; 4], now: [u64; 4], disks: u64) -> (f32, f32, f32) {
+    let past = (now[3] - was[3]).to_f32()
+    let seconds = past / 10_000_000.0 / std.num.max(disks, 1).to_f32()
+    (float.paint.clamp01(1.0 - now[2].wrapping_sub(was[2]).to_f32() / past), now[0].wrapping_sub(was[0]).to_f32() / seconds, now[1].wrapping_sub(was[1]).to_f32() / seconds)
+}
+
+test "a disk's own counts tell how busy it was and how much went through" {
+    let (busy, reads, writes) = turned_by([100, 0, 0, 10], [2_000_100, 1_000_000, 15_000_000, 20_000_010], 1)
+    assert (busy - 0.25).abs() < 0.001 && (reads - 1_000_000.0).abs() < 10.0 && (writes - 500_000.0).abs() < 10.0
+}
+
+pub fn Load.rest_disks(mut l: Load) needs { float.win.Win } {
+    for one in l.spindles { let _ = float.win.Win.close_handle(one) }
+    l.spindles.clear()
+    l.turned = [0; 4]
+}
+
+fn calmed(was: f32, now: f32) -> f32 { was + (now - was) * 0.3 }
+
+pub fn Load.sample(mut l: Load, now: u64) needs { float.win.Win } {
+    let idle: i64 = 0
+    let kernel: i64 = 0
+    let user: i64 = 0
+    let _ = float.win.Win.busy_times(mut idle, mut kernel, mut user)
+    let all = kernel + user
+    if l.busy != 0 { l.cpu = if l.history.len() < 2 { share(idle - l.idle, all - l.busy) } else { calmed(l.cpu, share(idle - l.idle, all - l.busy)) } }
+    l.idle = idle
+    l.busy = all
+    l.history.push(l.cpu)
+    if l.history.len() > KEEP { let _ = l.history.remove(0) catch { _ => 0.0 } }
+    let m = float.win.MemoryState {}
+    let _ = float.win.Win.memory_state(mut m)
+    let gb: f32 = 1073741824.0
+    l.total = m.total.to_f32() / gb
+    l.used = l.total - m.free.to_f32() / gb
+    push(mut l.fills, l.used / std.num.max(l.total, 0.1))
+    let mine: i64 = 0
+    let total: i64 = 0
+    let free: i64 = 0
+    let _ = float.win.Win.disk_space(float.win.wide(if l.drive.is_empty() { "C:\\" } else { "${l.drive[0..1]}:\\" }), mut mine, mut total, mut free)
+    l.disk_free = mine.to_f32() / gb
+    l.disk_total = total.to_f32() / gb
+    let (heard, said) = traffic(l.adapter)
+    let past = (now - l.at).to_f32() / 1000.0
+    if l.at != 0 && past > 0.2 && heard >= l.heard && said >= l.said {
+        l.down = (heard - l.heard).to_f32() / past
+        l.up = (said - l.said).to_f32() / past
+        l.came = (heard - l.heard).to_f32() / 1048576.0
+        l.went = (said - l.said).to_f32() / 1048576.0
+        push(mut l.downs, l.down)
+        push(mut l.ups, l.up)
+    }
+    l.heard = heard
+    l.said = said
+    l.at = now
+}
+
+fn asked(card: u64, what: u32, node: u32) -> (u64, u32) needs { float.win.Win } {
+    let raw: Vec<u64> = Vec.filled(101, 0)
+    raw[0] = what.to_u64() | (card << 32)
+    raw[1] = card >> 32
+    raw[100] = node.to_u64()
+    if float.win.Win.card_stats(mut raw) != 0 { return (0, 0) }
+    (raw[3], (raw[3] >> 32).to_u32())
+}
+
+fn engines() -> Vec<(u64, u32, u64)> needs { float.win.Win } {
+    let out: Vec<(u64, u32, u64)> = []
+    let room = float.win.Win.memory_new(0x40, 512)
+    if room == 0 { return out }
+    let ask: [u64; 2] = [16, room]
+    if float.win.Win.cards(mut ask) == 0 {
+        let raw: [u8; 320] = [0; 320]
+        float.win.Win.read_bytes(mut raw, room, 320)
+        for i in 0..std.num.min(ask[0] & 0xFFFF_FFFF, 16) {
+            let card = long(raw, i * 20 + 4)
+            for node in 0u32..std.num.min(asked(card, 0, 0).1, 64) { out.push((card, node, asked(card, 5, node).0)) }
+            let _ = float.win.Win.card_close([word(raw, i * 20)])
+        }
+    }
+    let _ = float.win.Win.memory_free(room)
+    out
+}
+
+pub fn Load.graphics(mut l: Load, on: bool) needs { float.win.Win } {
+    if !on { l.engines.clear(); return }
+    let now: i64 = 0
+    float.win.Win.file_time(mut now)
+    let past = now - l.engines_at
+    l.engines_at = now
+    if l.engines.is_empty() { l.engines = engines(); return }
+    let most: f32 = 0.0
+    for i in 0..l.engines.len() {
+        let (card, node, was) = l.engines[i]
+        let ran = asked(card, 5, node).0
+        l.engines[i] = (card, node, ran)
+        if ran >= was && past > 0 { most = std.num.max(most, (ran - was).to_f32() / past.to_f32()) }
+    }
+    l.card = calmed(l.card, float.paint.clamp01(most))
+    push(mut l.cards, l.card)
+}
+
+fn weight(h: Hog, by_memory: bool) -> f32 { if by_memory { h.memory } else { h.share + h.memory * 0.001 } }
+
+pub fn Load.look(mut l: Load, by_memory: bool) needs { float.win.Win, float.shell.Ole } {
+    let raw: Vec<u8> = Vec.filled(1_500_000, 0)
+    let size: u32 = 0
+    if float.win.Win.every_process(5, mut raw, 1_500_000, mut size) != 0 { return }
+    let names: Map<str, u64> = Map.new()
+    let hogs: Vec<Hog> = []
+    let times: Map<u32, i64> = Map.new()
+    let at: u64 = 0
+    for _ in 0..5000 {
+        let id = word(raw, at + 80)
+        let spent = (long(raw, at + 40) + long(raw, at + 48)).to_i64()
+        times.insert(id, spent)
+        let n = word(raw, at + 56) & 0xFFFF
+        if id != 0 && n > 0 {
+            let units: Vec<u16> = Vec.filled(n.to_u64() / 2 + 1, 0)
+            let _ = float.shell.Ole.copy_text(mut units, long(raw, at + 64), (n / 2 + 1).to_i32())
+            let name = float.win.text(units, (n / 2).to_i32())
+            let name = if name.lower().ends_with(".exe") { name[0..name.len() - 4].clone() } else { name }
+            let more = if l.times.lookup(id) is .Some(before) && spent > before { (spent - before).to_f32() } else { 0.0 }
+            let memory = long(raw, at + 8).to_f32() / 1048576.0
+            if names.lookup(name) is .Some(i) {
+                hogs[i].share += more
+                hogs[i].memory += memory
+                if memory > hogs[i].most { hogs[i].most = memory; hogs[i].id = id }
+            } else {
+                names.insert(name.clone(), hogs.len())
+                hogs.push(Hog { name, share: more, memory, id, most: memory })
+            }
+        }
+        let next = word(raw, at).to_u64()
+        if next == 0 { break }
+        at += next
+    }
+    let all: f32 = 0.0
+    for h in hogs { all += h.share }
+    l.times = move times
+    l.top.clear()
+    for _ in 0..6 {
+        let best: Option<u64> = .None
+        for i in 0..hogs.len() {
+            let v = weight(hogs[i], by_memory)
+            if v <= 0.0 { continue }
+            if best is .Some(b) && v <= weight(hogs[b], by_memory) { continue }
+            best = .Some(i)
+        }
+        let .Some(b) = best else { break }
+        l.top.push(Hog { name: hogs[b].name.clone(), share: if all > 0.0 { hogs[b].share / all * l.cpu } else { 0.0 }, memory: hogs[b].memory, id: hogs[b].id, path: float.desk.path_of(hogs[b].id) })
+        hogs[b].share = 0.0
+        hogs[b].memory = 0.0
+    }
+}
+
+pub fn tenth(v: f32) -> str {
+    let n = (v * 10.0 + 0.5).to_u64()
+    if n >= 1000 || n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" }
+}
+
+pub fn Load.warm(mut l: Load) needs { float.win.Win } {
+    let room = float.win.Win.memory_new(0x40, 512)
+    if room == 0 { return }
+    let ask: [u64; 2] = [16, room]
+    if float.win.Win.cards(mut ask) == 0 {
+        let raw: [u8; 320] = [0; 320]
+        float.win.Win.read_bytes(mut raw, room, 320)
+        let best: f32 = 0.0
+        for i in 0..std.num.min(ask[0] & 0xFFFF_FFFF, 16) {
+            let card = word(raw, i * 20)
+            let one: [u64; 3] = [card.to_u64() | (62 << 32), room + 384, 64]
+            let blank: [u8; 64] = [0; 64]
+            float.win.Win.write_bytes(room + 384, blank, 64)
+            if float.win.Win.card_ask(mut one) == 0 {
+                let facts: [u8; 64] = [0; 64]
+                float.win.Win.read_bytes(mut facts, room + 384, 64)
+                let t = word(facts, 56).to_f32() / 10.0
+                if t > best && t < 130.0 { best = t }
+            }
+            let _ = float.win.Win.card_close([card])
+        }
+        l.heat = best
+    }
+    let _ = float.win.Win.memory_free(room)
+}
+
+pub fn flow(bytes: f32, bits: bool) -> str {
+    if !bits { return speed(bytes) }
+    let n = bytes * 8.0
+    if n < 1000000.0 { "${(n / 1000.0 + 0.5).to_u64()} Kbit/s" } else { "${tenth(n / 1000000.0)} Mbit/s" }
+}
+
+pub fn speed(bytes: f32) -> str { if bytes < 1048576.0 { "${(bytes / 1024.0 + 0.5).to_u64()} KB/s" } else { "${tenth(bytes / 1048576.0)} MB/s" } }
+
+pub fn size(mb: f32) -> str { if mb < 1024.0 { "${(mb + 0.5).to_u64()} MB" } else { "${tenth(mb / 1024.0)} GB" } }
+
+test "one busy second does not make the reading jump" {
+    let v: f32 = 0.1
+    v = calmed(v, 0.9)
+    assert v < 0.4
+    for _ in 0..12 { v = calmed(v, 0.9) }
+    assert v > 0.88
+}
+
+test "busy is what is not idle" {
+    assert share(25, 100) == 0.75
+    assert share(0, 0) == 0.0
+    assert share(200, 100) == 0.0
+}
+
+test "sizes and speeds stay short" {
+    assert speed(2048.0) == "2 KB/s"
+    assert speed(3670016.0) == "3.5 MB/s"
+    assert size(512.0) == "512 MB"
+    assert size(1945.6) == "1.9 GB"
+}

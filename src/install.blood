@@ -1,0 +1,76 @@
+/// Putting Float on a PC and taking it off again: its files, the Start menu, starting with Windows, and Windows' own list of apps.
+namespace float.install
+
+const USER: u64 = 0xFFFF_FFFF_8000_0001
+const RUN: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+const LISTED: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Float"
+
+fn put_text(path: str, name: str, value: str) -> bool needs { float.win.Win } {
+    let units = float.win.wide(value)
+    float.win.Win.registry_text(USER, float.win.wide(path), float.win.wide(name), 1, units, (units.len() * 2).to_u32()) == 0
+}
+
+pub fn startup(exe: str, on: bool) needs { float.win.Win } { if on { let _ = put_text(RUN, "Float", "\"$exe\"") } else { let _ = float.win.Win.registry_forget(USER, float.win.wide(RUN), float.win.wide("Float")) } }
+
+pub fn starts() -> bool needs { float.win.Win } {
+    let units: Vec<u8> = Vec.filled(1040, 0)
+    let size: u32 = 1040
+    float.win.Win.registry_raw(USER, float.win.wide(RUN), float.win.wide("Float"), 0x2, 0, mut units, mut size) == 0
+}
+
+pub fn place(base: str) -> str { "$base\\Programs\\Float" }
+
+pub fn is_installed(exe: str) -> bool { exe.lower().contains("\\programs\\float\\") }
+
+pub fn copy(exe: str, to: str) -> bool needs { std.sys.Fs } {
+    let from_ = exe[0..exe.len() - float.desk.file_name(exe).len() - 1].clone()
+    try {
+        std.sys.Fs.make_dir_all(to)?
+        std.sys.Fs.write("$to\\float.exe", std.sys.Fs.read(exe)?)?
+        if std.sys.Fs.exists("$from_\\keys.dll")? { std.sys.Fs.write("$to\\keys.dll", std.sys.Fs.read("$from_\\keys.dll")?)? }
+    } catch { _ => return false }
+    true
+}
+
+fn link_script(target: str, menu: str) -> str { "-NoProfile -WindowStyle Hidden -Command \"$$s=(New-Object -ComObject WScript.Shell).CreateShortcut('${menu.replace("'", "''")}\\Float.lnk');$$s.TargetPath='${target.replace("'", "''")}';$$s.Save()\"" }
+
+fn quietly(program: str, words: str) needs { float.win.Win } { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(program), float.win.wide(words), 0, 0) }
+
+pub fn close_running() needs { float.win.Win } {
+    for _ in 0..40 {
+        let one = float.win.Win.find_titled(0, float.win.wide("Float keys"))
+        if one == 0 { return }
+        let _ = float.win.Win.post(one, 0x0012, 0, 0)
+        float.win.Win.sleep(100)
+    }
+}
+
+pub fn add(exe: str, base: str, menu: str) -> bool needs { std.sys.Fs, float.win.Win } {
+    let to = place(base)
+    close_running()
+    if !copy(exe, to) { return false }
+    let mine = "$to\\float.exe"
+    for (name, value) in [("DisplayName", "Float"), ("DisplayVersion", float.updates.VERSION.clone()), ("DisplayIcon", mine.clone()), ("InstallLocation", to.clone()), ("UninstallString", "\"$mine\" uninstall")] { let _ = put_text(LISTED, name, value) }
+    quietly("powershell.exe", link_script(mine, menu))
+    let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(mine), float.win.wide(""), 0, 1)
+    true
+}
+
+pub fn remove(home: str, base: str, menu: str) needs { std.sys.Env, std.sys.Fs, float.win.Win } {
+    close_running()
+    float.tray.give()
+    for app in float.apps.ALL { if float.plug.plugged(home, app) { let _ = float.plug.set(home, app, "$home\\.float\\float.exe", false) } }
+    if float.plug.listens(home) { let _ = float.plug.listen(home, "$home\\.float\\float.exe", false) }
+    startup("", false)
+    let _ = float.win.Win.registry_drop(USER, float.win.wide(LISTED))
+    std.sys.Fs.remove("$menu\\Float.lnk") catch { _ => {} }
+    quietly("cmd.exe", "/c timeout /t 2 /nobreak >nul & del /q \"${place(base)}\\float.exe\" \"${place(base)}\\keys.dll\" & rmdir \"${place(base)}\"")
+}
+
+test "a name with an apostrophe cannot break out of the shortcut script" {
+    let s = link_script("C:\\Users\\O'Neil\\float.exe", "C:\\Menu")
+    assert s.contains("'C:\\Users\\O''Neil\\float.exe'")
+    assert s.contains("$$s.Save()")
+    assert is_installed("C:\\Users\\a\\AppData\\Local\\Programs\\Float\\float.exe")
+    assert !is_installed("C:\\Users\\a\\Downloads\\float.exe")
+}

@@ -1,0 +1,141 @@
+/// The bar's shape: the strip behind the panes, names and badges on apps, and what leaves first when room runs out.
+namespace float.app
+
+fn App.draw_strip(mut a: App, v: u64, top: bool) {
+    if !a.stripped { return }
+    let k = a.k()
+    let ink = a.ink()
+    let deep = (a.high.x + a.look.edge * 2.0) * k
+    let gone = (1.0 - a.up.x) * deep
+    let first = a.starts(top)
+    let y = if first { -gone } else { a.deep_() - a.inset(v) - deep + gone }
+    let b = a.turned(float.paint.area(-2.0, y, a.far() + 4.0, deep))
+    a.body(v, b, 0.0, 1.0, if top { 13 } else { 12 })
+    a.views[v].frame.fill(a.turned(float.paint.area(0.0, if first { y + deep - 1.0 } else { y }, a.far(), 1.0)), 0.0, ink.rim, ink.rim_power)
+}
+
+fn App.dress_items(mut a: App) needs { float.win.Win } {
+    let k = a.k()
+    for i in 0..a.dock.items.len() {
+        let news: u64 = 0
+        let share: f32 = 0.0
+        let words = a.dock.items[i].pin.name.clone()
+        for hwnd in a.dock.items[i].windows {
+            let .Some(w) = a.dock.windows.find_index({ w => w.hwnd == hwnd }) else { continue }
+            news += float.jumps.count_in(a.dock.windows[w].title)
+            share = std.num.max(share, float.jumps.share_in(a.dock.windows[w].title))
+            words = a.dock.windows[w].title.clone()
+        }
+        a.dock.items[i].news = if a.look.badges { news } else { 0 }
+        a.dock.items[i].share = if a.look.badges && share < 1.0 { share } else { 0.0 }
+        a.dock.items[i].label = words.clone()
+        a.dock.items[i].extra = if a.look.labels && !a.stands() && !a.dock.items[i].windows.is_empty() { std.num.min(a.type_.width(.Small, words), 110.0 * k) + 10.0 * k } else { 0.0 }
+    }
+}
+
+fn App.draw_extras(mut a: App, v: u64, i: u64, b: float.paint.Box2, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    if a.dock.items[i].extra > 1.0 {
+        let words = a.dock.items[i].label.clone()
+        let _ = a.type_.draw(mut a.views[v].frame, .Small, b.x + b.w + 7.0 * k, mid + 4.5 * k, a.dock.items[i].extra - 9.0 * k, words, ink.text, 0.9 * o)
+    }
+    if a.dock.items[i].share > 0.0 {
+        a.views[v].frame.fill(float.paint.area(b.x, b.y + b.h + 1.5 * k, b.w, 3.0 * k), 1.5 * k, ink.text, 0.2 * o)
+        a.views[v].frame.fill(float.paint.area(b.x, b.y + b.h + 1.5 * k, std.num.max(b.w * a.dock.items[i].share, 3.0 * k), 3.0 * k), 1.5 * k, 0x4CC38A, o)
+    }
+    let n = a.dock.items[i].news
+    if n == 0 { return }
+    let words = if n > 99 { "99+" } else { "$n" }
+    let w = std.num.max(a.type_.width(.Small, words) + 8.0 * k, 16.0 * k)
+    let x = b.x + b.w - w + 4.0 * k
+    let y = b.y - 4.0 * k
+    a.views[v].frame.fill(float.paint.area(x, y, w, 16.0 * k), 8.0 * k, 0xE5484D, o)
+    let _ = a.type_.draw(mut a.views[v].frame, .Small, x + (w - a.type_.width(.Small, words)) * 0.5, y + 12.0 * k, w, words, 0xFFFFFF, o)
+}
+
+fn App.newest_picture(a: App) -> Option<str> {
+    for i in a.desk_.kept { if i.kind is .Picture { return .Some(i.file.clone()) } }
+    .None
+}
+
+fn App.side_width(a: App, top: bool) -> f32 {
+    let k = a.k()
+    let total: f32 = 2.0 * a.look.edge * k
+    for pane in a.shown.side(top) {
+        total += float.layout.PAD * 2.0 * k + a.look.gap * k
+        for p in pane { total += a.piece_width(p) }
+    }
+    total
+}
+
+fn App.squeeze(mut a: App) {
+    if a.edit || a.open != .Nothing { return }
+    for top in [false, true] {
+        if a.side_width(top) > a.far() + 1.0 {
+            if a.shown.least(top) is .Some(p) { a.squeezed.push(p); a.relayout(a.layout.clone()); return }
+        }
+    }
+    if a.squeezed.is_empty() { return }
+    let last = a.squeezed[a.squeezed.len() - 1]
+    let up = a.layout.top.find_index({ pane => pane.contains(last) }) is .Some(_)
+    let roomy = a.dock.count() == 0.0 || a.pitch >= (a.look.icon + 15.5) * a.k()
+    if roomy && a.side_width(up) + a.piece_width(last) + 60.0 * a.k() < a.far() { let _ = a.squeezed.pop() catch { _ => return }; a.relayout(a.layout.clone()) }
+}
+
+pub fn App.settle_on(mut a: App, s: float.win.Rect, parent: u64) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.second = true
+    a.parent = parent
+    a.screen = s
+    for i in 0..a.views.len() {
+        a.views[i].ox = s.left
+        a.views[i].oy = s.top
+        let _ = float.win.Win.place(a.views[i].surface.hwnd, -1, s.left, s.top, 10, 10, 0x10)
+        a.views[i].surface.scale = float.win.Win.dpi(a.views[i].surface.hwnd).to_f32() / 96.0
+    }
+    a.type_ = float.text.Type.load(a.k(), a.texts.font)
+    a.measure()
+}
+
+fn App.watch_screens(mut a: App) needs { float.win.Win } {
+    if a.second { if a.parent != 0 && float.win.Win.wait_for(a.parent, 0) != 0x102 { a.quit = true }; return }
+    if a.trial || a.look.screens == a.spawned { return }
+    a.spawned = a.look.screens
+    if !a.spawned { return }
+    let n = float.screens.others().len()
+    for i in 0..n { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(float.own_path()), float.win.wide("screen $i ${float.win.Win.my_id()}"), 0, 0) }
+}
+
+fn steady(words: str) -> str {
+    let out = ""
+    for c in words.chars() { if c >= '0' && c <= '9' { out.push("8") } else { std.text.push_char(mut out, c) } }
+    out
+}
+
+test "numbers keep their width while they change" {
+    assert steady("17%") == steady("41%")
+    assert steady("5.5 GB") == "8.8 GB"
+}
+
+fn App.draw_ring_of(mut a: App, v: u64, share: f32, icon: str, strong: str, soft: str, left: f32, wide: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let sw = a.type_.width(.Strong, steady(strong))
+    let w = sw + a.type_.width(.Body, soft) + 35.0 * k
+    let x = left + (wide - w) * 0.5
+    a.views[v].frame.ring(x + 11.0 * k, mid, 9.8 * k, 2.6 * k, share, if share > 0.9 { 0xE5636B } else if share > 0.8 { 0xF5B83D } else { ink.accent }, ink.text, o)
+    let _ = a.type_.draw(mut a.views[v].frame, .Tiny, x + 11.0 * k - a.type_.width(.Tiny, icon) * 0.5, mid + 3.8 * k, 20.0 * k, icon, ink.text, 0.85 * o)
+    let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 29.0 * k, mid + 5.0 * k, 100.0 * k, strong, ink.text, o)
+    let _ = a.type_.draw(mut a.views[v].frame, .Body, x + 35.0 * k + sw, mid + 5.0 * k, 80.0 * k, soft, ink.text, 0.6 * o)
+}
+
+fn App.draw_wire(mut a: App, v: u64, left: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let x = left + 12.0 * k
+    for (icon, speed, rgb) in [("\u{E74B}", a.load.down, ink.accent), ("\u{E74A}", a.load.up, 0x4ADE80u32)] {
+        let _ = a.type_.draw(mut a.views[v].frame, .Tiny, x, mid + 4.0 * k, 20.0 * k, icon, rgb, o)
+        let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 13.0 * k, mid + 5.0 * k, 66.0 * k, float.load.flow(speed, a.look.bits), ink.text, o)
+        x += 79.0 * k
+    }
+}

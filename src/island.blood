@@ -1,0 +1,781 @@
+/// The island: a slim lip tucked into the top edge that widens for what is going on and opens under the pointer.
+/// One shape and one window; what it shows small travels to its place in the large card instead of being swapped.
+namespace float.app
+
+const ISLE: u64 = 6
+const SOFT: f32 = 26.0
+const BLACK: u32 = 0x000000
+const WHITE: u32 = 0xF5F5F7
+const ORANGE: u32 = 0xFF9F0A
+const SMALL: f32 = 34.0
+const TIMES: f32 = 560.0
+const EDGE: f32 = 26.0
+const BLOOM: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.26 }
+const DROP: motion.Spring = motion.Spring { duration: 0.47, bounce: 0.22 }
+const FOLD: motion.Spring = motion.Spring { duration: 0.4, bounce: 0.14 }
+const LIVE: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.24 }
+const HINT: motion.Spring = motion.Spring { duration: 0.28, bounce: 0.3 }
+const SWAP: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+const RISE_SLOW: motion.Spring = motion.Spring { duration: 0.9, bounce: 0.22 }
+const DWELL_MS: u64 = 110
+const AWAY_MS: u64 = 260
+const TITLE_MS: u64 = 3_600
+const HURRY_MS: u64 = 2_600
+
+@derive(Copy, Eq)
+pub enum Mood { Rest, Song, Named, Timer, Level(u64), Word, Needs, Thinking, Answer, Busy }
+
+@derive(Copy, Eq)
+pub enum Face { Home, Ask, Crew, Time, Hello }
+
+pub struct Told { bubble: float.panel.Bubble, ms: u64, go: str = "", kind: u8 = 0 }
+
+pub struct Isle {
+    w: motion.Value = motion.Value { x: 124.0, v: 0.0, to: 124.0 }
+    h: motion.Value = motion.Value { x: 6.0, v: 0.0, to: 6.0 }
+    t: motion.Value = REST
+    turn: motion.Value = motion.Value { x: 1.0, v: 0.0, to: 1.0 }
+    live: Mood = .Rest
+    face: Face = .Home
+    out: bool = false
+    pinned: bool = false
+    stale: bool = true
+    alive: bool = false
+    hits: Vec<float.panel.Hit> = []
+    page: float.panel.Page = .{}
+    dirty: bool = true
+    tight: bool = false
+    over: Option<float.panel.Act> = .None
+    pressed: Option<float.panel.Act> = .None
+    want_at: u64 = 0
+    away_at: u64 = 0
+    word_until: u64 = 0
+    waiting: Vec<Told> = []
+    swap: motion.Value = motion.Value { x: 1.0, v: 0.0, to: 1.0 }
+    catching: bool = false
+    heard: str = ""
+    swell: motion.Value = REST
+    firm: motion.Value = motion.Value { x: 1.0, v: 0.0, to: 1.0 }
+    small: float.paint.Canvas = .{}
+    art: float.paint.Canvas = .{}
+    big: float.paint.Canvas = .{}
+    small_w: f32 = 124.0
+    small_h: f32 = 6.0
+    big_w: f32 = 604.0
+    big_h: f32 = 192.0
+    room: float.paint.Spot = float.paint.Spot { x: 0.0, y: 0.0 }
+    redo: bool = true
+    page_no: u64 = 0
+    sun: motion.Value = REST
+    fall: motion.Value = REST
+    fore: u32 = 0xF5F5F7
+    back: u32 = 0
+    pale: bool = false
+    title: str = ""
+    title_until: u64 = 0
+    news: bool = false
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+fn App.has_isle(a: App) -> bool { a.look.island && !a.second }
+
+fn App.isle_glass(a: App) -> bool { a.look.isle_look == 0 }
+
+fn App.isle_ink(a: App) -> float.panel.Ink {
+    if a.isle_glass() || a.firm { return a.ink() }
+    let paper = a.look.isle_look == 2
+    let ink = if paper { float.panel.PAPER } else { float.panel.GRAPHITE }
+    ink.high = if paper { 0xFFFFFF } else { BLACK }
+    ink.low = ink.high
+    ink.text = if paper { 0x1A1D22 } else { WHITE }
+    ink
+}
+
+fn App.isle_colours(mut a: App) {
+    let ink = a.isle_ink()
+    a.isle.pale = if a.isle_glass() || a.firm { a.paper() } else { a.look.isle_look == 2 }
+    a.isle.fore = ink.text
+    a.isle.back = if a.isle.pale { 0xFFFFFF } else { BLACK }
+}
+
+fn App.isle_top(a: App) -> f32 { (if a.look.isle_shape == 1 { 8.0 * a.k() } else { 0.0 }) + a.isle.fall.x * a.k() * a.up.x }
+
+fn App.under_bar(a: App) -> bool { !a.stands() && !(if a.carry is .Some(p) && moves_in(p) { a.base.top.is_empty() } else { a.shown.top.is_empty() }) }
+
+fn App.isle_box(a: App) -> float.paint.Box2 {
+    let k = a.k()
+    let swell = a.isle.swell.x
+    let (w, h) = ((a.isle.w.x + swell * 14.0) * k, std.num.max(a.isle.h.x + swell * 3.0, 1.0) * k)
+    float.paint.area((a.wide - w) * 0.5, a.isle_top(), w, h)
+}
+
+fn App.isle_left(a: App) -> f32 { (a.wide - a.isle.w.to * a.k()) * 0.5 }
+
+fn App.on_isle(a: App, x: f32, y: f32) -> bool {
+    if !a.has_isle() || !a.views[ISLE].shown { return false }
+    let b = a.isle_box()
+    x >= b.x && x < b.x + b.w && y >= (if a.look.isle_shape == 1 { b.y - 10.0 * a.k() } else { b.y - 2.0 }) && y < b.y + std.num.max(b.h, 3.0)
+}
+
+fn App.live_now(a: App) -> Mood {
+    for n in 0u64..2 { if a.levels[n].until > a.now && a.levels[n].until >= a.levels[1 - n].until { return .Level(n) } }
+    if a.isle.word_until > a.now { return .Word }
+    let (waits, works) = (false, false)
+    for one in a.world.seen() { if one.mood is .Waiting { waits = true } else if one.mood is .Working { works = true } }
+    if waits || !a.world.requests.is_empty() { return .Needs }
+    if a.isle.news { return .Answer }
+    if a.ask.busy { return .Thinking }
+    if !a.diary.timers.is_empty() { return .Timer }
+    if a.look.isle_songs && a.track.on && a.track.playing && !a.track.title.is_empty() { return if a.isle.title_until > a.now { .Named } else { .Song } }
+    if works && a.look.isle_agents { .Busy } else { .Rest }
+}
+
+fn App.word_wide(mut a: App) -> f32 needs { float.win.Win } {
+    let k = a.k()
+    let words = std.num.min(std.num.max(a.type_.width(.Strong, a.bubble.title), a.type_.width(.Small, a.bubble.body)) / k, 300.0)
+    let button = if a.bubble.button.is_empty() { 0.0 } else { a.type_.width(.Strong, a.bubble.button) / k + 34.0 }
+    words + 74.0 + button
+}
+
+fn App.live_size(mut a: App, l: Mood) -> (f32, f32) needs { float.win.Win } {
+    match l {
+        .Rest => if a.look.isle_rest == 2 && !a.isle.tight { (92.0, 32.0) } else { (a.look.isle_wide, if a.look.isle_rest == 1 && a.isle.live is .Rest { 1.0 } else { 6.0 }) }
+        .Song => (164.0, SMALL)
+        .Named => (std.num.clamp(std.num.max(a.type_.width(.Strong, a.track.title), a.type_.width(.Small, a.track.artist)) / a.k() + 96.0, 200.0, 340.0), 46.0)
+        .Timer => (154.0, SMALL)
+        .Level(_) => (252.0, SMALL)
+        .Word => if a.bubble.share >= 0.0 { (a.type_.width(.Strong, a.bubble.title) / a.k() + 152.0, SMALL) } else { (a.word_wide(), if a.bubble.body.is_empty() { 40.0 } else { 54.0 }) }
+        .Needs => (186.0, SMALL)
+        .Thinking => (132.0, SMALL)
+        .Answer => (182.0, SMALL)
+        .Busy => (190.0, SMALL)
+    }
+}
+
+fn App.home_tall(a: App) -> f32 { BODY + COVER + 24.0 }
+
+fn App.unfold(mut a: App, face: Face, pin: bool) {
+    a.isle.want_at = 0
+    a.isle.away_at = 0
+    if a.isle.out && a.isle.face != face { a.isle.swap = motion.Value { x: 0.0, v: 0.0, to: 1.0 } }
+    a.isle.out = true
+    a.isle.face = face
+    a.isle.dirty = true
+    a.isle.pinned = pin
+    a.isle.stale = true
+}
+
+pub fn App.fold(mut a: App) needs { float.win.Win } {
+    if !a.isle.out { return }
+    let held = a.isle.pinned && a.isle.face is .Ask
+    a.isle.out = false
+    a.isle.pinned = false
+    a.isle.over = .None
+    a.isle.news = false
+    a.isle.stale = true
+    if held { a.give_back() }
+}
+
+fn App.go_face(mut a: App, face: Face) needs { float.win.Win } {
+    if a.isle.face == face { return }
+    if face is .Ask { a.isle_ask(); return }
+    if a.asks_there() { a.give_back() }
+    a.unfold(face, false)
+}
+
+fn App.asks_there(a: App) -> bool { a.isle.out && a.isle.face is .Ask && a.isle.pinned }
+
+fn App.isle_ask(mut a: App) needs { float.win.Win } {
+    a.pick_way()
+    for n in ["Claude", "Codex"] { a.want_mark(n, "") }
+    a.unfold(.Ask, true)
+    a.isle.news = false
+    if !a.ours(float.win.Win.foreground()) { a.before = float.win.Win.foreground() }
+    a.focus_on(ISLE)
+}
+
+fn App.isle_wheel(mut a: App, up: bool) -> bool {
+    if !(a.over is .Isle) || !a.isle.out || a.isle.face is .Home { return false }
+    if a.isle.face is .Ask { a.scroll_ask(up) }
+    true
+}
+
+pub fn App.watched(a: App) -> bool { a.open != .Nothing || a.edit || a.isle.out }
+
+fn App.next_word(mut a: App) needs { float.win.Win } {
+    if a.isle.word_until != 0 || a.isle.waiting.is_empty() || a.isle.pinned { return }
+    let next = a.isle.waiting.remove(0) catch { _ => return }
+    a.fold()
+    a.bubble = next.bubble.clone()
+    a.desk_.go = next.go.clone()
+    a.desk_.go_kind = next.kind
+    a.isle.word_until = a.now + (if a.isle.waiting.is_empty() { next.ms } else { std.num.min(next.ms, HURRY_MS) })
+    a.isle.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
+    a.isle.stale = true
+    a.raise()
+}
+
+fn App.isle_tell(mut a: App, b: float.panel.Bubble, ms: u64) needs { float.win.Win } {
+    if a.isle.word_until != 0 && a.bubble.title == b.title && a.bubble.body == b.body { a.isle.word_until = a.now + ms; return }
+    if a.isle.waiting.find_index({ t => t.bubble.title == b.title && t.bubble.body == b.body }) is .Some(_) || a.isle.waiting.len() > 3 { return }
+    let ms = match a.look.isle_stay { 1 => ms * 6 / 10, 2 => ms * 2, _ => ms }
+    a.isle.waiting.push(Told { bubble: b.clone(), ms, go: a.desk_.go.clone(), kind: a.desk_.go_kind })
+    if a.isle.word_until > a.now + HURRY_MS { a.isle.word_until = a.now + HURRY_MS }
+    a.next_word()
+}
+
+fn App.in_shade(a: App, x: f32, y: f32) -> bool {
+    let (left, top) = (a.views[ISLE].x, a.views[ISLE].y)
+    x >= left && y >= top && x < left + a.views[ISLE].frame.w.to_f32() && y < top + a.views[ISLE].frame.h.to_f32()
+}
+
+fn App.isle_move(mut a: App, x: f32, y: f32) -> bool needs { float.win.Win } {
+    if !a.on_isle(x, y) {
+        if a.isle.over is .Some(_) { a.isle.over = .None; a.isle.stale = true }
+        a.isle.want_at = 0
+        return a.views[ISLE].shown && a.in_shade(x, y) && a.find(x, y) == .Nothing
+    }
+    if a.near && a.leave_at == 0 { a.leave_at = a.now + LINGER_MS }
+    a.track()
+    a.isle.away_at = 0
+    if a.over != .Isle { a.over = .Isle; a.over_hit = .None; a.stale = true }
+    let act = a.isle_act(x, y)
+    if a.isle.pressed == .Some(.Seek) { a.seek_here(); a.isle.stale = true; return true }
+    if act != a.isle.over { a.isle.over = act; a.isle.stale = true }
+    if a.isle.live is .Word { a.isle.word_until = std.num.max(a.isle.word_until, a.now + 1_500) }
+    if !a.isle.out && a.isle.want_at == 0 && a.look.island_hover == 0 && !(a.isle.live is .Word) { a.isle.want_at = a.now + (if a.lip() { DWELL_MS * 2 } else { DWELL_MS }) }
+    true
+}
+
+fn App.isle_act(a: App, x: f32, y: f32) -> Option<float.panel.Act> {
+    let b = a.isle_box()
+    let k = a.k()
+    if a.isle.out && a.isle.t.x < 0.6 { return .None }
+    let (u, v) = ((x - a.isle_left()) / k, (y - b.y) / k)
+    let found: Option<float.panel.Act> = .None
+    for h in a.isle.hits { if u >= h.place.x && u < h.place.x + h.place.w && v >= h.place.y && v < h.place.y + h.place.h { found = .Some(h.act) } }
+    found
+}
+
+fn App.isle_press(mut a: App) -> bool needs { float.win.Win } {
+    if !a.on_isle(a.mouse.x, a.mouse.y) { return false }
+    let act = a.isle_act(a.mouse.x, a.mouse.y)
+    if a.edit && act is .Some(.Take(p)) {
+        a.keep_on_isle(p, false)
+        a.grab = .{ x: a.mouse.x.to_i32(), y: a.mouse.y.to_i32() }
+        a.slots[p.index()].w = motion.rest(a.piece_width(p))
+        a.slots[p.index()].o = motion.rest(1.0)
+        a.lift(p, a.along(a.mouse.x, a.mouse.y).0 - a.piece_width(p) * 0.5, a.along(a.mouse.x, a.mouse.y).1 - a.high.x * a.k() * 0.5)
+        return true
+    }
+    a.isle.pressed = act
+    a.pressed = .Isle
+    a.isle.stale = true
+    true
+}
+
+fn App.isle_release(mut a: App) -> bool needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.pressed != .Isle { return false }
+    a.pressed = .Nothing
+    let was = a.isle.pressed
+    a.isle.pressed = .None
+    a.isle.stale = true
+    if !a.on_isle(a.mouse.x, a.mouse.y) { return true }
+    let now = a.isle_act(a.mouse.x, a.mouse.y)
+    if !a.isle.out && !(a.isle.live is .Word) { a.unfold(if a.isle.live is .Answer { .Ask } else if a.isle.live is .Needs { .Crew } else { .Home }, false); return true }
+    let .Some(act) = now else { if a.isle.live is .Word && !a.isle.out { a.isle.word_until = a.now }; return true }
+    if was != now { return true }
+    if act is .Seek { a.seek_here(); a.wishes.push(.Seek(a.track.at)); return true }
+    if a.edit { return true }
+    if act is .Isle(n) && n >= 10 { a.hello_page((n - 10).to_u64()); return true }
+    if act is .Isle(n) { a.go_face(match n { 0 => .Ask, 1 => .Crew, 2 => .Home, _ => .Time }); return true }
+    if a.isle.live is .Word && !a.isle.out { a.isle.word_until = 0 }
+    if act is .Edit { a.fold() }
+    a.act(act)
+    a.isle.stale = true
+    true
+}
+
+fn App.seek_here(mut a: App) needs { float.win.Win } {
+    for h in a.isle.hits {
+        if !(h.act is .Seek) { continue }
+        let share = float.paint.clamp01(((a.mouse.x - a.isle_left()) / a.k() - h.place.x) / h.place.w)
+        a.track.at = (a.track.length.to_f32() * share).to_i64()
+        a.track.seen = clock_now()
+        return
+    }
+}
+
+pub fn App.isle_watch(mut a: App) needs { float.win.Win } {
+    if !a.isle.out || a.carry is .Some(_) { return }
+    let (x, y) = a.pointer()
+    let b = a.isle_box()
+    let slop = 10.0 * a.k()
+    if x >= b.x - slop && x < b.x + b.w + slop && y < b.y + b.h + slop { a.isle.away_at = 0; return }
+    if a.isle.face is .Hello { return }
+    if a.isle.pinned {
+        let front = float.win.Win.foreground()
+        if (float.win.Win.key_down(1) | float.win.Win.key_down(2)) != 0 || (a.isle.face is .Ask && front != 0 && !a.ours(front)) { a.fold() }
+        return
+    }
+    if a.isle.away_at == 0 { a.isle.away_at = a.now + AWAY_MS } else if a.now >= a.isle.away_at { a.fold() }
+}
+
+fn App.isle_page(mut a: App) needs { float.win.Win } {
+    if !a.isle.dirty { return }
+    a.isle.dirty = false
+    a.isle.stale = true
+    let ink = a.isle_ink()
+    a.isle.page = if a.isle.face is .Ask { a.build_ask(ink, a.k()) } else { float.panel.crew(a.world, a.faces, !a.plugged.is_empty(), a.now, ink, mut a.type_, a.k()) }
+}
+
+fn App.watch_sound(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.second || a.beats % 3 != 0 { return }
+    let now = float.mixer.main_output()
+    if now.is_empty() || now == a.isle.heard { return }
+    let first = a.isle.heard.is_empty()
+    a.isle.heard = now.clone()
+    if first { return }
+    a.speaker.find()
+    if a.look.changes { a.tell(.{ icon: "\u{E7F6}", title: now.split(" (")[0].clone(), body: "Sound plays here now", rgb: 0xF5F5F7 }, 3_500) }
+}
+
+pub fn App.isle_sways(a: App) -> bool {
+    if !a.has_isle() || a.hidden || a.saving { return false }
+    if a.isle.out { return a.isle.face is .Home && a.has_song() && a.track.playing }
+    a.isle.live is .Thinking || ((a.isle.live is .Song | .Named) && !a.lip())
+}
+
+fn App.lip(a: App) -> bool { a.isle.tight && !a.isle.out && a.isle.live is .Rest | .Song | .Timer | .Busy | .Thinking }
+
+fn App.watch_isle(mut a: App) needs { float.win.Win } {
+    if !a.has_isle() { return }
+    let tight = false
+    let k = a.k()
+    for w in a.dock.windows {
+        if w.small || float.win.Win.is_small(w.hwnd) != 0 { continue }
+        let r = float.win.Rect {}
+        let _ = float.win.Win.window_rect(w.hwnd, mut r)
+        let mid = a.screen.left.to_f32() + a.wide * 0.5
+        if r.left.to_f32() < mid + 90.0 * k && r.right.to_f32() > mid - 90.0 * k && r.top.to_f32() < a.screen.top.to_f32() + a.isle_top() + SMALL * k && r.bottom > a.screen.top { tight = true }
+    }
+    tight = tight && a.look.isle_way
+    if a.look.isle_rest == 2 { a.isle.stale = true }
+    if a.meets() { a.unfold(.Hello, true) }
+    if tight != a.isle.tight { a.isle.tight = tight; a.isle.stale = true }
+    if a.isle.out || a.isle.live is .Timer | .Busy || (a.lip() && a.isle.live is .Song) { a.isle.stale = true }
+    if a.isle.out && a.isle.face is .Crew { a.isle.dirty = true }
+}
+
+fn App.isle_waits(a: App) -> bool { a.isle.want_at != 0 || a.isle.word_until != 0 || a.isle.title_until != 0 }
+
+fn App.step_isle(mut a: App, dt: f32) needs { float.win.Win } {
+    if !a.has_isle() || a.hidden { a.isle.alive = false; return }
+    if a.isle.want_at != 0 && a.now >= a.isle.want_at {
+        a.isle.want_at = 0
+        let (x, y) = a.pointer()
+        if a.on_isle(x, y) { a.unfold(if a.isle.live is .Needs { .Crew } else if a.isle.live is .Answer { .Ask } else { .Home }, false) }
+    }
+    if a.isle.word_until != 0 && a.now >= a.isle.word_until { a.isle.word_until = 0; a.isle.stale = true }
+    a.next_word()
+    if a.isle.title_until != 0 && a.now >= a.isle.title_until { a.isle.title_until = 0; a.isle.stale = true }
+    if a.track.title != a.isle.title { a.isle.title = a.track.title.clone(); if a.track.playing && a.beats > 3 { a.isle.title_until = a.now + TITLE_MS }; a.isle.stale = true }
+    let live = a.live_now()
+    if live != a.isle.live {
+        let slight = live is .Level(_) && a.isle.live is .Level(_)
+        a.isle.live = live
+        if !slight { a.isle.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 } }
+        a.isle.stale = true
+    }
+    let (w, h) = if a.lip() { a.live_size(.Rest) } else if !a.isle.out { a.live_size(live) } else {
+        match a.isle.face { .Home => (total(a.columns()), a.home_tall()), .Time => (TIMES, a.home_tall()), .Hello => (HELLO_W, HELLO_H), _ => { a.isle_page(); (a.isle.page.w, a.isle.page.h + HEAD) } }
+    }
+    a.isle.w.to = w
+    a.isle.h.to = h
+    a.isle.t.to = if a.isle.out { 1.0 } else { 0.0 }
+    let how = if a.isle.out { BLOOM } else if a.isle.t.x > 0.05 { FOLD } else { LIVE }
+    let alive = false
+    if go(mut a.isle.w, how, dt) { alive = true }
+    if go(mut a.isle.h, if a.isle.out { DROP } else { how }, dt) { alive = true }
+    a.isle.swell.to = if a.isle.out { 0.0 } else if a.pressed is .Isle { 1.7 } else if a.over is .Isle { 1.0 } else { 0.0 }
+    if go(mut a.isle.swell, HINT, dt) { alive = true }
+    if go(mut a.isle.t, if a.isle.out { SWAP } else { FOLD }, dt) { alive = true }
+    if go(mut a.isle.turn, SWAP, dt) { alive = true }
+    if go(mut a.isle.swap, SWAP, dt) { alive = true }
+    if go(mut a.isle.sun, RISE_SLOW, dt) { alive = true }
+    a.isle.fall.to = if a.under_bar() { a.look.edge + a.high.x + 6.0 } else { 0.0 }
+    if go(mut a.isle.fall, MOVE, dt) { alive = true }
+    if a.levels[0].fill.x != a.levels[0].fill.to || a.levels[1].fill.x != a.levels[1].fill.to { a.isle.stale = true }
+    a.isle.firm.to = if alive && (a.isle.w.v.abs() + a.isle.h.v.abs() > 24.0) { 1.0 } else { 0.0 }
+    if go(mut a.isle.firm, SWAP, dt) { alive = true }
+    if a.isle.stale { a.isle.redo = true }
+    if alive || a.isle.alive { a.isle.stale = true }
+    a.isle.alive = alive
+}
+
+fn App.hide_isle(mut a: App) needs { float.win.Win } {
+    if !a.views[ISLE].shown { return }
+    a.views[ISLE].shown = false
+    a.panes_of[18].o = 0.0
+    let _ = float.win.Win.show(a.views[ISLE].surface.hwnd, 0)
+    a.views[ISLE].drop_frame()
+    a.isle.stale = true
+}
+
+fn corner_of(px: f32, py: f32, b: float.paint.Box2, r: f32) -> f32 {
+    let qx = (px - b.x - b.w * 0.5).abs() - b.w * 0.5 + r
+    let qy = (py - b.y - b.h * 0.5).abs() - b.h * 0.5 + r
+    if qx <= 0.0 || qy <= 0.0 { return std.num.max(qx, qy) - r }
+    let (u, v) = (qx * qx, qy * qy)
+    (u + v).sqrt() * 0.55 + (u * u + v * v).sqrt().sqrt() * 0.45 - r
+}
+
+fn outline(px: f32, py: f32, b: float.paint.Box2, whole: float.paint.Box2, e: f32, r: f32, round: bool) -> f32 {
+    let body = if round { float.paint.rounded(px, py, whole, r) } else { corner_of(px, py, whole, r) }
+    let near = if px < b.x + b.w * 0.5 { b.x - px } else { px - b.x - b.w }
+    if e < 0.5 || near <= -1.0 || near > e || py - b.y > e { return body }
+    let (dx, dy) = (near - e, py - b.y - e)
+    std.num.min(body, e - (dx * dx + dy * dy).sqrt())
+}
+
+test "the island grows out of the edge of the screen in hollow curves" {
+    let b = float.paint.area(100.0, 0.0, 200.0, 40.0)
+    let whole = float.paint.area(100.0, -32.0, 200.0, 72.0)
+    assert outline(200.0, 20.0, b, whole, 8.0, 16.0, true) < 0.0
+    assert outline(99.0, 0.5, b, whole, 8.0, 16.0, true) < 0.0
+    assert outline(93.0, 7.0, b, whole, 8.0, 16.0, true) > 0.0
+    assert outline(101.0, 39.0, b, whole, 8.0, 16.0, true) > 0.0
+}
+
+fn App.draw_isle(mut a: App) needs { float.win.Win } {
+    if !a.has_isle() || a.hidden { a.hide_isle(); a.isle.stale = false; return }
+    if !a.isle.stale && a.views[ISLE].shown { return }
+    a.isle.stale = false
+    let k = a.k()
+    let at = a.isle_box()
+    let flush = at.y < 0.5
+    let pad = SOFT * k
+    let need = float.paint.at(std.num.max(at.w, if a.isle.alive { a.isle.w.to * k * 1.05 + 24.0 * k } else { 0.0 }), std.num.max(at.h, if a.isle.alive { a.isle.h.to * k * 1.08 + 8.0 * k } else { 0.0 }))
+    if a.isle.alive { a.isle.room = float.paint.at(std.num.max(a.isle.room.x, need.x), std.num.max(a.isle.room.y, need.y)) } else { a.isle.room = need }
+    a.views[ISLE].x = (a.wide * 0.5 - a.isle.room.x * 0.5 - pad).floor()
+    a.views[ISLE].y = if flush { 0.0 } else { (at.y - pad).floor() }
+    let b = float.paint.area(at.x - a.views[ISLE].x, at.y - a.views[ISLE].y, at.w, at.h)
+    a.isle_colours()
+    if a.isle.redo { a.isle.redo = false; a.lay_out() }
+    a.views[ISLE].frame.reset((a.isle.room.x + pad * 2.0 + 2.0).ceil().to_u64(), (b.y + a.isle.room.y + pad * 1.6).ceil().to_u64())
+    let t = float.paint.clamp01(a.isle.t.x)
+    let r = std.num.min(at.h * 0.5, mix(std.num.min(14.0, a.look.isle_round), a.look.isle_round, t) * k)
+    let weight = float.paint.clamp01((a.isle.h.x - 6.0) / 28.0)
+    let whole = if flush { float.paint.area(b.x, b.y - r * 2.0, b.w, b.h + r * 2.0) } else { b }
+    if a.isle.h.x < 3.0 && weight == 0.0 { a.whisper(b); return }
+    let shade = (0.2 + 0.2 * t) * weight * a.look.shadow / 50.0
+    if shade > 0.01 { a.views[ISLE].frame.shadow(float.paint.area(whole.x, whole.y + 7.0 * k, whole.w, whole.h), r, (12.0 + 10.0 * t) * k, float.paint.clamp01(shade)) }
+    let e = if flush { std.num.min(at.h * 0.32, mix(9.0, 19.0, t) * k) } else { 0.0 }
+    a.grow_shell(b, whole, e, r, weight)
+    let shell: Vec<u32> = if a.isle.alive || a.glows() { a.views[ISLE].frame.px.clone() } else { [] }
+    if a.lip() || (a.isle.live is .Rest && !a.isle.out) { a.draw_lip(b) }
+    let haze = std.num.max(4.0 * t * (1.0 - t), std.num.max(1.0 - a.isle.turn.x, 1.0 - a.isle.swap.x))
+    a.put_layers(b, t)
+    if a.isle.alive && !a.calm && haze > 0.06 { a.views[ISLE].frame.mist(b, (haze * 6.0 * k).to_u64()) }
+    a.draw_flight(b, t)
+    if a.isle.face is .Hello { a.draw_sun(float.paint.area(b.x + (b.w - HELLO_W * k) * 0.5, b.y, b.w, b.h), float.paint.ease(0.3, 1.0, t)) }
+    a.draw_touch(b)
+    if !shell.is_empty() { a.trim_isle(shell, b, whole, e, r) }
+    a.put_up()
+}
+
+fn App.glows(a: App) -> bool { a.look.isle_glow && a.isle.out && a.isle.face is .Home && a.has_song() }
+
+fn App.lay_out(mut a: App) needs { float.win.Win } {
+    let k = a.k()
+    let b = float.paint.area(0.0, 0.0, a.isle.w.to * k, a.isle.h.to * k)
+    a.isle.hits.clear()
+    let page = float.paint.Canvas {}
+    std.mem.swap(mut page, mut a.views[ISLE].frame)
+    let was = if a.isle.out { a.isle.big.clone() } else { a.isle.small.clone() }
+    a.views[ISLE].frame = move was
+    a.views[ISLE].frame.reset(b.w.ceil().to_u64(), b.h.ceil().to_u64())
+    if a.isle.out {
+        if a.glows() { a.views[ISLE].frame.halo(82.0 * k, 112.0 * k, 200.0 * k, a.shades[1], if a.isle.pale { 0.2 } else { 0.34 }, b) }
+        match a.isle.face { .Home => a.draw_home(b), .Time => a.draw_time(b), .Hello => a.draw_hello(), _ => a.draw_face(b) }
+        if !(a.isle.face is .Hello) { a.draw_head(b) }
+        a.isle.big_w = a.isle.w.to
+        a.isle.big_h = a.isle.h.to
+        std.mem.swap(mut a.isle.big, mut a.views[ISLE].frame)
+    } else {
+        if !a.lip() { a.draw_tucked(b) }
+        a.isle.small_w = a.isle.w.to
+        a.isle.small_h = a.isle.h.to
+        std.mem.swap(mut a.isle.small, mut a.views[ISLE].frame)
+    }
+    std.mem.swap(mut page, mut a.views[ISLE].frame)
+}
+
+fn App.put_layers(mut a: App, b: float.paint.Box2, t: f32) {
+    let mid = b.x + b.w * 0.5
+    let still = !a.isle.alive
+    let low = (1.0 - float.paint.ease(0.0, 0.4, t)) * float.paint.ease(0.1, 1.0, a.isle.turn.x)
+    let high = float.paint.ease(0.25, 1.0, t) * float.paint.ease(0.1, 1.0, a.isle.swap.x)
+    for (big, o, size) in [(false, low, mix(0.9, 1.0, a.isle.turn.x) * mix(1.0, 1.12, t)), (true, high, mix(0.86, 1.0, t) * mix(0.96, 1.0, a.isle.swap.x))] {
+        if o < 0.01 { continue }
+        let layer = float.paint.Canvas {}
+        if big { std.mem.swap(mut layer, mut a.isle.big) } else { std.mem.swap(mut layer, mut a.isle.small) }
+        let (w, h) = (layer.w.to_f32(), layer.h.to_f32())
+        if still { a.views[ISLE].frame.stamp_in(layer, (mid - w * 0.5 + 0.5).floor().to_i64(), b.y.to_i64(), o, b) } else {
+            let top = if big { b.y } else { b.y + (b.h - h * size) * 0.5 * (1.0 - t) }
+            let left = (mid - w * 0.5 + 0.5).floor() + w * (1.0 - size) * 0.5
+            a.views[ISLE].frame.zoom(layer, left, top, size, o, b)
+        }
+        if big { std.mem.swap(mut layer, mut a.isle.big) } else { std.mem.swap(mut layer, mut a.isle.small) }
+    }
+}
+
+fn App.whisper(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
+    let w = a.views[ISLE].frame.w
+    for y in 0..std.num.min((b.y + 3.0).to_u64(), a.views[ISLE].frame.h) { for x in b.x.to_u64()..std.num.min((b.x + b.w).to_u64(), w) { a.views[ISLE].frame.px[y * w + x] = 0x0100_0000 } }
+    a.panes_of[18].o = 0.0
+    a.isle.hits.clear()
+    a.put_up()
+}
+
+fn App.put_up(mut a: App) needs { float.win.Win } {
+    if a.look.isle_shape == 1 && !a.isle.out {
+        let w = a.views[ISLE].frame.w
+        let pad = (SOFT * a.k()).to_u64()
+        for y in 0..std.num.min(pad, a.views[ISLE].frame.h) { for x in pad..w - std.num.min(pad, w) { if a.views[ISLE].frame.px[y * w + x] >> 24 == 0 { a.views[ISLE].frame.px[y * w + x] = 0x0100_0000 } } }
+    }
+    a.views[ISLE].present()
+    if a.views[ISLE].shown { return }
+    a.views[ISLE].shown = true
+    let _ = float.win.Win.show(a.views[ISLE].surface.hwnd, 4)
+    let _ = float.win.Win.place(a.views[ISLE].surface.hwnd, -1, 0, 0, 0, 0, 0x13)
+}
+
+fn App.grow_shell(mut a: App, b: float.paint.Box2, whole: float.paint.Box2, e: f32, r: f32, weight: f32) {
+    let glass = a.isle_glass()
+    let ink = a.isle_ink()
+    if glass { a.body(ISLE, whole, r, 1.0, 18) }
+    if glass && a.clear { a.panes_of[18].o = weight }
+    let firm = if !glass { 1.0 } else if a.clear { std.num.max(float.paint.clamp01(a.isle.firm.x) * 0.94, 1.0 - weight) } else { 0.0 }
+    let rim = if glass { float.paint.blend(a.isle.fore, a.isle_tint(), 0.4) } else { a.isle.fore }
+    let lit = (if glass { ink.rim_power } else { 0.15 }) * weight
+    let reach = (if e > 0.5 { 62.0 } else { 0.0 }) * a.k() * weight + 0.01
+    let w = a.views[ISLE].frame.w
+    let first = std.num.max(b.x - e - 1.0, 0.0).to_u64()
+    let past = std.num.min((b.x + b.w + e + 2.0).to_u64(), w)
+    for y in std.num.max(b.y, 0.0).to_u64()..std.num.min((b.y + b.h + 2.0).to_u64(), a.views[ISLE].frame.h) {
+        let py = y.to_f32() + 0.5
+        let down = float.paint.clamp01((py - b.y) / reach)
+        let solid = std.num.max(firm, 0.96 * (1.0 - down * down * (3.0 - 2.0 * down)) * (if e > 0.5 { 1.0 } else { 0.0 }))
+        let glint = lit * float.paint.clamp01((py - b.y - e) / (b.h * 0.6 + 1.0))
+        let level = py > b.y + (if e > 0.5 { e + 1.0 } else { r }) && py < b.y + b.h - r
+        for x in first..past {
+            let px = x.to_f32() + 0.5
+            let d = if level && px > b.x + 3.0 && px < b.x + b.w - 3.0 { -9.0 } else { outline(px, py, b, whole, e, r, glass) }
+            let cover = float.paint.clamp01(0.5 - d)
+            if cover <= 0.0 { continue }
+            let i = y * w + x
+            if solid > 0.0 { a.views[ISLE].frame.px[i] = float.paint.over(a.views[ISLE].frame.px[i], ink.high, solid * cover) }
+            if glint > 0.0 && d > -1.4 { a.views[ISLE].frame.px[i] = float.paint.over(a.views[ISLE].frame.px[i], rim, glint * cover * float.paint.clamp01(1.4 + d)) }
+        }
+    }
+}
+
+
+fn App.trim_isle(mut a: App, shell: [u32], b: float.paint.Box2, whole: float.paint.Box2, e: f32, r: f32) {
+    let glass = a.isle_glass()
+    let w = a.views[ISLE].frame.w
+    for y in 0..a.views[ISLE].frame.h {
+        let py = y.to_f32() + 0.5
+        let level = py < b.y + b.h - r && (whole.y < b.y || py > b.y + r)
+        for x in 0..w {
+            let px = x.to_f32() + 0.5
+            if level && px > b.x + 1.0 && px < b.x + b.w - 1.0 { continue }
+            if outline(px, py, b, whole, e, r, glass) > -0.6 { a.views[ISLE].frame.px[y * w + x] = shell[y * w + x] }
+        }
+    }
+}
+
+fn App.draw_lip(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
+    for (on, rgb, n) in [(!a.desk_.ears.is_empty(), ORANGE, 0.0f32), (!a.desk_.eyes.is_empty(), GREEN, 1.0)] { if on { a.views[ISLE].frame.dot(b.x + b.w - (7.0 + n * 6.0) * a.k(), b.y + b.h - 3.2 * a.k(), 1.9 * a.k(), rgb, 1.0) } }
+    let o = float.paint.clamp01(1.4 - (a.isle.h.x - 6.0) / 24.0)
+    if a.isle.live is .Rest || o < 0.01 { return }
+    let k = a.k()
+    let share = if a.isle.live is .Timer { a.first_timer().0 } else if a.isle.live is .Song && a.track.length > 0 { float.paint.clamp01(a.song_now().to_f32() / a.track.length.to_f32()) } else { 1.0 }
+    let rail = float.paint.area(b.x + 14.0 * k, b.y + b.h - 4.0 * k, b.w - 28.0 * k, 2.0 * k)
+    a.views[ISLE].frame.fill(rail, k, a.isle_tint(), 0.3 * o)
+    a.views[ISLE].frame.fill(float.paint.area(rail.x, rail.y, std.num.max(rail.w * share, rail.h), rail.h), k, a.isle_tint(), 0.95 * o)
+}
+
+fn App.isle_tint(a: App) -> u32 {
+    match a.isle.live { .Song | .Named => a.shades[1], .Timer => ORANGE, .Needs => 0xF5B83D, .Word if a.bubble.rgb != 0 => a.bubble.rgb, .Answer | .Thinking | .Busy => a.isle_ink().accent, _ => WHITE }
+}
+
+fn App.toned(a: App, rgb: u32) -> u32 { if rgb == WHITE { a.isle.fore } else if a.isle.pale && rgb != BLACK && rgb != a.isle.fore && rgb != a.isle.back { float.paint.blend(rgb, BLACK, 0.3) } else { rgb } }
+
+fn App.isle_text(mut a: App, style: float.text.Style, x: f32, y: f32, room: f32, words: str, rgb: u32, o: f32) -> f32 needs { float.win.Win } {
+    if o < 0.01 || room < 1.0 { return x }
+    let shown = a.toned(rgb)
+    a.type_.draw(mut a.views[ISLE].frame, style, x, y, room, words, shown, o)
+}
+
+fn App.isle_end(mut a: App, style: float.text.Style, x: f32, y: f32, words: str, rgb: u32, o: f32) needs { float.win.Win } { let w = a.type_.width(style, words); let _ = a.isle_text(style, x - w, y, w + 1.0, words, rgb, o) }
+
+fn App.isle_mid(mut a: App, style: float.text.Style, x: f32, y: f32, words: str, rgb: u32, o: f32) needs { float.win.Win } { let w = a.type_.width(style, words); let _ = a.isle_text(style, x - w * 0.5, y, w + 1.0, words, rgb, o) }
+
+fn App.isle_face(mut a: App, key: str, x: f32, y: f32, size: f32, o: f32) {
+    let face = a.faces.lookup(key) ?? float.paint.Canvas {}
+    if face.w == 0 || o < 0.01 { return }
+    let b = float.paint.area(x, y, size, size)
+    a.views[ISLE].frame.view(face, float.paint.area(0.0, 0.0, face.w.to_f32(), face.h.to_f32()), b, o, 0.0, b)
+}
+
+fn App.isle_cover(mut a: App, b: float.paint.Box2, t: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    if o < 0.04 { return }
+    let full = mix(22.0, COVER, t) * k
+    let s = full * (0.5 + 0.5 * o)
+    let at = float.paint.area(b.x + mix(6.0, EDGE, t) * k + (full - s) * 0.5, b.y + mix(6.0, BODY, t) * k + (full - s) * 0.5, s, s)
+    let r = mix(6.0, 11.0, t) * k
+    if a.cover.w > 0 {
+        let side = (COVER * k).ceil()
+        if a.isle.art.w == 0 {
+            a.isle.art.reset(side.to_u64(), side.to_u64())
+            let whole = float.paint.area(0.0, 0.0, side, side)
+            a.isle.art.view(a.cover, float.paint.area(0.0, 0.0, a.cover.w.to_f32(), a.cover.h.to_f32()), whole, 1.0, 0.0, whole)
+        }
+        a.views[ISLE].frame.tile(a.isle.art, at, r, 1.0)
+    } else {
+        a.views[ISLE].frame.fill(at, r, a.isle.fore, 0.13 * o)
+        a.isle_mid(if t > 0.5 { .Hero } else { .Icon }, at.x + s * 0.5, at.y + s * 0.5 + (if t > 0.5 { 12.0 } else { 6.0 }) * k, "\u{266A}", WHITE, 0.6 * o)
+    }
+    if t < 0.5 { return }
+    for i in 0..a.dock.items.len() {
+        if !a.plays_in(i) || a.dock.items[i].icon.w == 0 { continue }
+        let d = 25.0 * k
+        let c = float.paint.area(at.x + s - d * 0.72, at.y + s - d * 0.72, d, d)
+        let face = a.dock.items[i].icon.clone()
+        a.views[ISLE].frame.view(face, float.paint.area(0.0, 0.0, face.w.to_f32(), face.h.to_f32()), c, o * (t * 2.0 - 1.0), 0.0, c)
+        return
+    }
+}
+
+fn App.isle_bars(mut a: App, b: float.paint.Box2, o: f32) {
+    let k = a.k()
+    if o < 0.02 { return }
+    let (tall, wide) = (15.0 * k, 2.6 * k)
+    for n in 0..5 {
+        let v = if a.track.playing { a.bars[n * 2] } else { 0.0 }
+        let h = std.num.max(tall * (0.2 + 0.8 * v), wide)
+        let x = b.x + b.w - 13.0 * k - wide - (4u64 - n).to_f32() * wide * 1.75
+        a.views[ISLE].frame.fill(float.paint.area(x, b.y + SMALL * 0.5 * k - h * 0.5, wide, h), wide * 0.5, float.paint.blend(a.shades[n / 2], a.isle.fore, 0.3), o)
+    }
+}
+
+fn App.agent_word(a: App) -> str {
+    if !a.world.requests.is_empty() { return a.world.requests[0].app.clone() }
+    for one in a.world.seen() { if one.mood is .Waiting { return one.app.clone() } }
+    for one in a.world.seen() { if one.mood is .Working { return one.app.clone() } }
+    a.ask_name()
+}
+
+fn App.draw_flight(mut a: App, b: float.paint.Box2, t: f32) needs { float.win.Win } {
+    let k = a.k()
+    let song = (a.isle.live is .Song | .Named) && !a.isle.tight
+    let home = a.isle.face is .Home && a.has_song() && t > 0.01
+    if !song && !home { return }
+    let grown = float.paint.clamp01((a.isle.h.x - a.isle.small_h) / std.num.max(a.isle.big_h - a.isle.small_h, 1.0))
+    let p = if home && t > 0.01 { grown } else { 0.0 }
+    let came = float.paint.ease(0.1, 1.0, a.isle.turn.x)
+    let o = if home { if song { std.num.max(came, t) } else { float.paint.ease(0.1, 0.8, t) } } else { came * (1.0 - float.paint.ease(0.0, 0.5, t)) }
+    let c = if a.isle.live is .Named && p < 0.02 { float.paint.area(b.x + k, b.y + 6.0 * k, b.w - 2.0 * k, b.h) } else { b }
+    a.isle_cover(c, p, o * (if home { mix(1.0, a.isle.swap.x, t) } else { 1.0 }))
+    if song { a.isle_bars(c, came * (1.0 - float.paint.ease(0.0, 0.3, t))) }
+}
+
+fn App.draw_tucked(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
+    let k = a.k()
+    let live = a.isle.live
+    let o: f32 = 1.0
+    let mid = b.y + b.h * 0.5
+    let left = b.x
+    let right = b.x + b.w
+    match live {
+        .Rest => if a.look.isle_rest == 2 { a.isle_mid(.Strong, left + b.w * 0.5, mid + 5.0 * k, a.time, WHITE, o) }
+        .Song => {}
+        .Named => {
+            let _ = a.isle_text(.Strong, left + 40.0 * k, b.y + 20.0 * k, b.w - 84.0 * k, a.track.title, WHITE, o)
+            let _ = a.isle_text(.Small, left + 40.0 * k, b.y + 35.0 * k, b.w - 84.0 * k, a.track.artist, WHITE, 0.6 * o)
+        }
+        .Timer => {
+            let (share, words, going) = a.first_timer()
+            a.views[ISLE].frame.gauge(left + 17.0 * k, mid, 8.5 * k, 3.0 * k, share, ORANGE, ORANGE, 0.28, o)
+            a.isle_end(.Strong, right - 13.0 * k, mid + 5.0 * k, words, ORANGE, (if going { 1.0 } else { 0.55 }) * o)
+        }
+        .Level(n) => {
+            let share = float.paint.clamp01(a.levels[n].fill.x)
+            a.isle_mid(.Icon, left + 20.0 * k, mid + 6.0 * k, if n == 1 { "\u{E706}" } else { float.sound.icon(a.volume, a.quiet) }, WHITE, o)
+            let rail = float.paint.area(left + 40.0 * k, mid - 3.0 * k, b.w - 90.0 * k, 6.0 * k)
+            let full = if a.isle_glass() { a.isle_ink().accent } else { a.isle.fore }
+            a.views[ISLE].frame.fill(rail, 3.0 * k, a.isle.fore, 0.22 * o)
+            if share > 0.004 { a.views[ISLE].frame.fill(float.paint.area(rail.x, rail.y, std.num.max(rail.w * share, rail.h), rail.h), 3.0 * k, full, o) }
+            a.isle_end(.Strong, right - 14.0 * k, mid + 5.0 * k, "${(share * 100.0 + 0.5).to_u64()}", WHITE, 0.9 * o)
+        }
+        .Word => {
+            let one = a.bubble.clone()
+            let tint = if one.rgb == 0 { a.isle_ink().accent } else { one.rgb }
+            if one.share >= 0.0 {
+                a.isle_mid(.Icon, left + 20.0 * k, mid + 6.0 * k, one.icon, tint, o)
+                let _ = a.isle_text(.Strong, left + 38.0 * k, mid + 5.0 * k, b.w, one.title, WHITE, o)
+                a.isle_end(.Strong, right - 15.0 * k, mid + 5.0 * k, "${(one.share * 100.0 + 0.5).to_u64()}%", tint, o)
+                return
+            }
+            if !one.face.is_empty() { a.isle_face(one.face, left + 14.0 * k, mid - 14.0 * k, 28.0 * k, o) } else if !one.icon.is_empty() { a.isle_mid(.Icon, left + 28.0 * k, mid + 6.0 * k, one.icon, tint, o) }
+            let wide = if one.button.is_empty() { 0.0 } else { a.type_.width(.Strong, one.button) + 24.0 * k }
+            let room = b.w - 66.0 * k - (if wide > 0.0 { wide + 10.0 * k } else { 0.0 })
+            let _ = a.isle_text(.Strong, left + 52.0 * k, if one.body.is_empty() { mid + 5.0 * k } else { mid - 3.0 * k }, room, one.title, WHITE, o)
+            if !one.body.is_empty() { let _ = a.isle_text(.Small, left + 52.0 * k, mid + 14.0 * k, room, one.body, WHITE, 0.62 * o) }
+            if wide > 0.0 {
+                let c = float.paint.area(right - wide - 11.0 * k, mid - 15.0 * k, wide, 30.0 * k)
+                a.views[ISLE].frame.fill(c, 15.0 * k, a.isle.fore, o)
+                a.isle_mid(.Strong, c.x + wide * 0.5, mid + 5.0 * k, one.button, a.isle.back, o)
+                a.isle.hits.push(float.panel.Hit { place: float.paint.area(0.0, 0.0, b.w / k, b.h / k), act: one.act, round: 0.0 })
+            }
+        }
+        .Needs | .Thinking | .Answer | .Busy => {
+            let app = a.agent_word()
+            a.want_mark(app, "")
+            a.isle_face(float.panel.mark_of(app), left + 7.0 * k, mid - 10.5 * k, 21.0 * k, o)
+            if live is .Needs { a.isle_end(.Strong, right - 13.0 * k, mid + 5.0 * k, "Needs you", 0xF5B83D, o) } else if live is .Answer { a.isle_end(.Strong, right - 13.0 * k, mid + 5.0 * k, "Answered", 0x4CC38A, o) } else {
+                if live is .Busy { for one in a.world.seen() { if one.mood is .Working { let _ = a.isle_text(.Strong, left + 37.0 * k, mid + 5.0 * k, b.w - 84.0 * k, if one.name.is_empty() { one.app } else { one.name }, WHITE, o); break } } }
+                for n in 0..3 { a.views[ISLE].frame.dot(right - (32.0 - 8.0 * n.to_f32()) * k, mid, 2.6 * k, if live is .Busy { GREEN } else { a.isle.fore }, (0.25 + 0.75 * (a.now.to_f32() * 0.0045 - n.to_f32() * 0.7).sin().abs()) * o) }
+            }
+        }
+    }
+}
+
+fn App.has_song(a: App) -> bool { a.track.on && !a.track.title.is_empty() }
+
+fn App.first_timer(a: App) -> (f32, str, bool) needs { float.win.Win } {
+    if a.diary.timers.is_empty() { return (0.0, "", false) }
+    let t = a.diary.timers[0].clone()
+    let ms = real_ms()
+    let left = if t.ends == 0 { t.left } else if t.kind == 3 { ms - t.ends } else { t.ends - ms }
+    (if t.total == 0 { 1.0 } else { float.paint.clamp01(left.to_f32() / t.total.to_f32()) }, float.day.span_words((left + 999) / 1000), t.ends != 0)
+}
+
+fn App.isle_hit(mut a: App, x: f32, y: f32, w: f32, h: f32, act: float.panel.Act, round: f32) { a.isle.hits.push(float.panel.Hit { place: float.paint.area(x, y, w, h), act, round }) }
+
+fn App.draw_face(mut a: App, b: float.paint.Box2) {
+    let k = a.k()
+    a.views[ISLE].frame.stamp_in(a.isle.page.canvas, ((b.w - a.isle.page.w * k) * 0.5).to_i64(), (HEAD * k).to_i64(), 1.0, b)
+    for h in a.isle.page.hits { a.isle.hits.push(float.panel.Hit { place: float.paint.area(h.place.x, h.place.y + HEAD, h.place.w, h.place.h), act: h.act, round: h.round }) }
+}
+
+fn App.draw_touch(mut a: App, b: float.paint.Box2) {
+    let .Some(act) = a.isle.over else { return }
+    if a.isle.alive { return }
+    let k = a.k()
+    for h in a.isle.hits { if h.act == act && h.round > 0.0 { a.views[ISLE].frame.fill(float.paint.area(b.x + h.place.x * k, b.y + h.place.y * k, h.place.w * k, h.place.h * k), h.round * k, a.isle.fore, 0.09) } }
+}

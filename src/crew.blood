@@ -1,0 +1,122 @@
+/// The agents' card: requests with everything they want to do, who is working, and how much of each plan is left.
+namespace float.panel
+
+@derive(Copy, Eq)
+pub enum CrewAct { Allow(u64), Deny(u64), Leave(u64), Plug(u8), Status }
+
+const LINES: u64 = 9
+
+@derive(Copy, Eq)
+pub enum AskAct { Who(u8), Send, Copy, New, App }
+
+pub struct Talk { draft: str, sent: str, shown: Vec<str>, more: bool, at: f32, busy: bool, trouble: bool, who: u8, ways: Vec<u8>, app: bool }
+
+pub fn ask(q: Talk, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let wide: f32 = 420.0
+    let asked = !q.sent.is_empty()
+    let body: f32 = if !asked { 0.0 } else { 46.0 + std.num.max(q.shown.len(), 1).to_f32() * 20.0 + 48.0 }
+    let p = blank(wide, 52.0 + body + 58.0, k)
+    let _ = t.draw(mut p.canvas, .Title, 20.0 * k, 36.0 * k, 100.0 * k, "Ask", ink.text, 1.0)
+    let names = float.app.WAYS
+    let x = wide - 14.0
+    for n in 0..q.ways.len() {
+        let i = q.ways[q.ways.len() - 1 - n].to_u64()
+        let on = i.to_u8() == q.who
+        let w: f32 = if on { t.width(.Strong, names[i]) / k + 42.0 } else { 32.0 }
+        x -= w + 4.0
+        p.canvas.fill(float.paint.area(x * k, 14.0 * k, w * k, 32.0 * k), 10.0 * k, if on { ink.accent } else { ink.text }, if on { 0.28 } else { 0.08 })
+        face_or_shape(mut p.canvas, faces, mark_of(names[i]), (x + 6.0) * k, 20.0 * k, 20.0 * k, ink, mut t)
+        if i >= 2 { p.canvas.fill(float.paint.area((x + 17.0) * k, 31.0 * k, 13.0 * k, 11.0 * k), 3.0 * k, ink.text, 1.0); p.canvas.fill(float.paint.area((x + 19.5) * k, 37.6 * k, 5.0 * k, 1.6 * k), 0.8 * k, ink.high, 1.0) }
+        if on { let _ = t.draw(mut p.canvas, .Strong, (x + 32.0) * k, 35.0 * k, 120.0 * k, names[i], ink.text, 1.0) }
+        p.hits.push(Hit { place: float.paint.area(x, 14.0, w, 32.0), act: .Ask(.Who(i.to_u8())), round: 10.0 })
+    }
+    if asked {
+        let h = body - 8.0
+        plate(mut p, EDGE, 52.0, wide - 28.0, h, ink, k)
+        let _ = t.draw(mut p.canvas, .Strong, 24.0 * k, 76.0 * k, (wide - 48.0) * k, q.sent, ink.text, 1.0)
+        let y: f32 = 101.0
+        if q.shown.is_empty() || q.shown[0].is_empty() && q.shown.len() == 1 { let _ = t.draw(mut p.canvas, .Body, 24.0 * k, y * k, 300.0 * k, if q.busy { "Thinking" } else { "No answer" }, ink.text, 0.55) } else {
+            for line in q.shown { let _ = t.draw(mut p.canvas, .Body, 24.0 * k, y * k, (wide - 48.0) * k, line, if q.trouble { amber(ink) } else { ink.text }, 0.92); y += 20.0 }
+        }
+        if q.more {
+            let room = q.shown.len().to_f32() * 20.0
+            p.canvas.fill(float.paint.area((wide - 21.0) * k, (90.0 + (room - 34.0) * q.at) * k, 3.0 * k, 34.0 * k), 1.5 * k, ink.text, 0.35)
+        }
+        let by = 52.0 + h - 40.0
+        choice(mut p, "Copy", 24.0, by, 76.0, false, .Ask(.Copy), ink, mut t, k)
+        choice(mut p, "New", 106.0, by, 76.0, false, .Ask(.New), ink, mut t, k)
+        if q.app { choice(mut p, if q.who == 3 { "Open in the Codex app" } else { "Open in the Claude app" }, 188.0, by, 184.0, false, .Ask(.App), ink, mut t, k) }
+    }
+    let y = 52.0 + body
+    plate(mut p, EDGE, y, wide - 28.0, 44.0, ink, k)
+    let hint = if q.ways.is_empty() { "Choose an agent in Settings, under Agents" } else if q.who < 2 { "Ask, and it opens in ${names[q.who.to_u64()]}" } else if asked { "Ask on" } else { "Ask anything" }
+    let empty = q.draft.is_empty()
+    let room = (wide - 104.0) * k
+    let words = q.draft.clone()
+    while !empty && t.width(.Body, words) > room { let cut = 1u64; let first = ""; for c in words.chars() { std.text.push_char(mut first, c); cut = first.len(); break }; words = words[cut..words.len()].clone() }
+    let end = t.draw(mut p.canvas, .Body, 28.0 * k, (y + 27.0) * k, room, if empty { hint } else { words }, ink.text, if empty { 0.5 } else { 1.0 })
+    p.canvas.fill(float.paint.area(if empty { 26.0 * k } else { end + 1.0 * k }, (y + 13.0) * k, 1.5 * k, 18.0 * k), 0.7 * k, ink.accent, 1.0)
+    p.canvas.fill(float.paint.area((wide - 56.0) * k, (y + 6.0) * k, 36.0 * k, 32.0 * k), 10.0 * k, if empty && !q.busy { ink.text } else { ink.accent }, if empty && !q.busy { 0.1 } else { 1.0 })
+    middle(mut p, .Icon, wide - 38.0, y + 28.0, 30.0, if q.busy { "\u{E71A}" } else if q.who < 2 { "\u{E8A7}" } else { "\u{E724}" }, if empty && !q.busy { ink.text } else { ink.fill_text }, 1.0, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(wide - 56.0, y + 6.0, 36.0, 32.0), act: .Ask(.Send), round: 10.0 })
+    p
+}
+
+pub fn mark_of(name: str) -> str { "mark|${float.marks.maker(name, "").word}" }
+
+fn mood(m: float.world.Mood, ink: Ink) -> (str, u32, str) {
+    match m { .Working => ("\u{E895}", ink.accent, "Working"), .Waiting => ("\u{E7BA}", 0xF5B83D, "Needs you"), .Failed => ("\u{EA39}", 0xE5636B, "Stopped by an error"), .Idle => ("\u{E73E}", 0x4CC38A, "Done") }
+}
+
+pub fn crew(w: float.world.World, faces: Map<str, float.paint.Canvas>, connected: bool, now: u64, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let wide: f32 = 400.0
+    let agents = w.seen()
+    let shown = std.num.min(agents.len(), 5)
+    let asks: Vec<(Vec<str>, bool)> = []
+    let tall: f32 = 52.0
+    for i in 0..std.num.min(w.requests.len(), 2) {
+        let lines = wrap(float.world.visible(w.requests[i].detail), (wide - 56.0) * k, LINES + 1, mut t)
+        let all = lines.len() <= LINES
+        if !all { let _ = lines.pop() catch { _ => "" } }
+        tall += 98.0 + lines.len().to_f32() * 19.0 + (if all { 0.0 } else { 19.0 })
+        asks.push((lines, all))
+    }
+    tall += shown.to_f32() * 50.0 + (if agents.is_empty() { 60.0 } else { 0.0 })
+    let p = blank(wide, tall + 6.0, k)
+    let _ = t.draw(mut p.canvas, .Title, 20.0 * k, 36.0 * k, 200.0 * k, "Agents", ink.text, 1.0)
+    let _ = ending(mut p, .Small, wide - 20.0, 35.0, 200.0, if w.tokens == 0 { "" } else { "${float.world.compact(w.tokens)} tokens written" }, ink.text, 0.6, mut t, k)
+    let y: f32 = 52.0
+    for i in 0..asks.len() {
+        let r = w.requests[i]
+        let h = 90.0 + asks[i].0.len().to_f32() * 19.0 + (if asks[i].1 { 0.0 } else { 19.0 })
+        p.plate_in(EDGE, y, wide - 28.0, h, ink.accent, 0.2, ink, k)
+        face_or_shape(mut p.canvas, faces, mark_of(r.app), 26.0 * k, (y + 8.0) * k, 22.0 * k, ink, mut t)
+        let _ = t.draw(mut p.canvas, .Strong, 56.0 * k, (y + 24.0) * k, (wide - 88.0) * k, "${r.app} wants to use ${r.tool}", ink.text, 1.0)
+        let _ = ending(mut p, .Small, wide - 28.0, y + 24.0, 120.0, r.name, ink.text, 0.65, mut t, k)
+        let ly = y + 47.0
+        for line in asks[i].0 { let _ = t.draw(mut p.canvas, .Code, 28.0 * k, ly * k, (wide - 56.0) * k, line, ink.text, 0.9); ly += 19.0 }
+        if !asks[i].1 { let _ = t.draw(mut p.canvas, .Small, 28.0 * k, ly * k, (wide - 56.0) * k, "There is more than fits here, so read it in ${r.app}.", ink.text, 0.8) }
+        let by = y + h - 42.0
+        let half = (wide - 28.0 - 28.0 - 8.0) * 0.5
+        choice(mut p, "Deny", 28.0, by, half, false, .Crew(.Deny(r.reply)), ink, mut t, k)
+        if asks[i].1 { choice(mut p, "Allow", 36.0 + half, by, half, true, .Crew(.Allow(r.reply)), ink, mut t, k) } else { choice(mut p, "Read it there", 36.0 + half, by, half, true, .Crew(.Leave(r.reply)), ink, mut t, k) }
+        y += h + 8.0
+    }
+    for i in 0..shown {
+        let (icon, rgb, words) = mood(agents[i].mood, ink)
+        face_or_shape(mut p.canvas, faces, mark_of(agents[i].app), 20.0 * k, (y + 7.0) * k, 32.0 * k, ink, mut t)
+        p.canvas.dot(50.0 * k, (y + 37.0) * k, 9.0 * k, ink.low, 1.0)
+        p.canvas.dot(50.0 * k, (y + 37.0) * k, 7.5 * k, rgb, 1.0)
+        middle(mut p, .Tiny, 50.0, y + 40.2, 14.0, icon, 0x101216, 1.0, mut t, k)
+        let w = ending(mut p, .Small, wide - 20.0, y + 21.0, 120.0, "${agents[i].app}, ${float.kept.age(((now - agents[i].seen) / 60_000).to_i64())}", ink.text, 0.55, mut t, k)
+        let _ = t.draw(mut p.canvas, .Strong, 66.0 * k, (y + 21.0) * k, (wide - 96.0 - w) * k, if agents[i].name.is_empty() { agents[i].app } else { agents[i].name }, ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Small, 66.0 * k, (y + 37.0) * k, (wide - 88.0) * k, if agents[i].text.is_empty() { words } else { "$words: ${agents[i].text}" }, ink.text, 0.7)
+        y += 50.0
+    }
+    if agents.is_empty() {
+        let _ = t.draw(mut p.canvas, .Body, 20.0 * k, (y + 18.0) * k, (wide - 40.0) * k, if connected { "Nobody is working right now" } else { "No agent is connected yet" }, ink.text, 0.9)
+        let _ = t.draw(mut p.canvas, .Small, 20.0 * k, (y + 37.0) * k, (wide - 40.0) * k, if connected { "New sessions show up here by themselves" } else { "Connect Claude, Codex and others in Settings, under Agents" }, ink.text, 0.6)
+        y += 60.0
+    }
+    p
+}

@@ -1,0 +1,358 @@
+/// The day: timers, to-dos and events, and one line of plain words turned into whichever of them it means.
+namespace float.day
+
+pub const DAY: i64 = 1440
+
+@derive(std.Json)
+pub struct Task { words: str = "", done: bool = false }
+
+@derive(std.Json)
+pub struct Event { title: str = "", at: i64 = 0, long: i64 = 60, whole: bool = false, place: str = "", link: str = "", mine: bool = true }
+
+@derive(std.Json)
+pub struct Timer { name: str = "", ends: i64 = 0, total: i64 = 0, left: i64 = 0, kind: u8 = 0 }
+
+pub enum Thing { Nothing, Timer { seconds: i64, name: str }, Event(Event), Task(str) }
+
+pub fn date_number(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let yoe = y - era * 400
+    let doy = (153 * (m + (if m > 2 { -3 } else { 9 })) + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+pub fn date_of(number: i64) -> (i64, i64, i64) {
+    let z = number + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, d)
+}
+
+pub fn weekday_of(number: i64) -> i64 { ((number + 4) % 7 + 7) % 7 }
+
+pub fn stamp(t: float.win.LocalTime) -> i64 { date_number(t.year.to_i64(), t.month.to_i64(), t.day.to_i64()) * DAY + t.hour.to_i64() * 60 + t.minute.to_i64() }
+
+pub fn number(s: str) -> Option<i64> {
+    if s.is_empty() || s.len() > 9 { return .None }
+    for c in s.chars() { if c < '0' || c > '9' { return .None } }
+    .Some((std.num.parse_u64(s) catch { _ => return .None }).to_i64())
+}
+
+fn split_number(s: str) -> (Option<i64>, str) {
+    let n: u64 = 0
+    for c in s.chars() { if c >= '0' && c <= '9' { n += 1 } else { break } }
+    (number(s[0..n]), s[n..s.len()].clone())
+}
+
+fn unit_seconds(s: str) -> i64 {
+    match s {
+        "s" | "sec" | "secs" | "second" | "seconds" => 1
+        "m" | "min" | "mins" | "minute" | "minutes" => 60
+        "h" | "hr" | "hrs" | "hour" | "hours" => 3600
+        _ => 0
+    }
+}
+
+pub fn clock_of(word: str) -> Option<i64> {
+    let w = word.lower()
+    let shift: Option<i64> = if w.ends_with("pm") { .Some(12) } else if w.ends_with("am") { .Some(0) } else { .None }
+    if shift is .Some(_) { w = w[0..w.len() - 2].clone() }
+    let parts = w.split(":")
+    if parts.len() > 2 || (parts.len() == 1 && shift is .None) { return .None }
+    let h = number(parts[0]) ?? return .None
+    let m = if parts.len() == 2 { if parts[1].len() != 2 { return .None }; number(parts[1]) ?? return .None } else { 0 }
+    if shift is .Some(more) { if h < 1 || h > 12 { return .None }; h = h % 12 + more }
+    if h > 23 || m > 59 { return .None }
+    .Some(h * 60 + m)
+}
+
+fn named(word: str, names: [str]) -> Option<i64> {
+    let w = word.lower()
+    if w.len() < 3 { return .None }
+    for i in 0..names.len() { if w == names[i] || (w.len() >= 3 && w == names[i][0..3]) { return .Some(i.to_i64()) } }
+    .None
+}
+
+const WEEK: [str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+const MONTHS: [str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+
+fn date_word(word: str, today: i64) -> Option<i64> {
+    let w = word.lower()
+    if w == "today" { return .Some(today) }
+    if w == "tonight" { return .Some(today) }
+    if w == "tomorrow" || w == "tmrw" { return .Some(today + 1) }
+    if named(w, WEEK) is .Some(d) { return .Some(today + (d - weekday_of(today) + 6) % 7 + 1) }
+    let (year, _, _) = date_of(today)
+    for mark in ["-", "/", "."] {
+        let parts = w.split(mark)
+        if parts.len() == 3 && parts[0].len() == 4 { if number(parts[0]) is .Some(y) && number(parts[1]) is .Some(m) && number(parts[2]) is .Some(d) && m >= 1 && m <= 12 && d >= 1 && d <= 31 { return .Some(date_number(y, m, d)) } }
+        if mark != "-" && parts.len() == 2 { if number(parts[0]) is .Some(d) && number(parts[1]) is .Some(m) && m >= 1 && m <= 12 && d >= 1 && d <= 31 { return .Some(coming(year, m, d, today)) } }
+    }
+    .None
+}
+
+fn coming(year: i64, m: i64, d: i64, today: i64) -> i64 { let n = date_number(year, m, d); if n < today { date_number(year + 1, m, d) } else { n } }
+
+pub fn length(words: [str]) -> (i64, u64) {
+    let total: i64 = 0
+    let used: u64 = 0
+    while used < words.len() {
+        let (n, rest) = split_number(words[used].lower())
+        let .Some(n) = n else { break }
+        if !rest.is_empty() {
+            let u = unit_seconds(rest)
+            if u == 0 { break }
+            total += n * u
+            used += 1
+        } else if used + 1 < words.len() && unit_seconds(words[used + 1].lower()) > 0 {
+            total += n * unit_seconds(words[used + 1].lower())
+            used += 2
+        } else { break }
+    }
+    (total, used)
+}
+
+pub fn understand(line: str, now: i64) -> Thing {
+    let words: Vec<str> = []
+    for w in line.trim().split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.is_empty() { return .Nothing }
+    if words[0].lower() == "timer" && words.len() > 1 { let _ = words.remove(0) catch { _ => return .Nothing } }
+    let (seconds, used) = length(words)
+    if seconds > 0 && seconds <= 86400 { return .Timer { seconds, name: joined(words, used) } }
+    let today = now / DAY
+    let day: Option<i64> = .None
+    let start: Option<i64> = .None
+    let end: Option<i64> = .None
+    let kept: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let w = words[i].clone()
+        let next = if i + 1 < words.len() { words[i + 1].clone() } else { "" }
+        if start is .None {
+            let ends = w.split("-")
+            if ends.len() == 2 && clock_of(ends[1]) is .Some(b) && clock_of(ends[0]) is .Some(a) { start = .Some(a); end = .Some(b); i += 1; continue }
+            if clock_of(w) is .Some(a) { start = .Some(a); i += 1; continue }
+        }
+        if day is .None {
+            if named(w, MONTHS) is .Some(m) && number(next) is .Some(d) && d >= 1 && d <= 31 { let (y, _, _) = date_of(today); day = .Some(coming(y, m + 1, d, today)); i += 2; continue }
+            if number(w) is .Some(d) && d >= 1 && d <= 31 && named(next, MONTHS) is .Some(m) { let (y, _, _) = date_of(today); day = .Some(coming(y, m + 1, d, today)); i += 2; continue }
+            if w.lower() == "in" && i + 2 < words.len() && number(next) is .Some(n) {
+                let unit = words[i + 2].lower()
+                let step: i64 = if unit == "day" || unit == "days" { 1 } else if unit == "week" || unit == "weeks" { 7 } else { 0 }
+                if step > 0 { day = .Some(today + n * step); i += 3; continue }
+                let s = unit_seconds(unit)
+                if s >= 60 { let at = now + n * s / 60; day = .Some(at / DAY); start = .Some(at % DAY); i += 3; continue }
+            }
+            if date_word(w, today) is .Some(d) { day = .Some(d); i += 1; continue }
+        }
+        if (w.lower() == "at" || w.lower() == "on" || w.lower() == "next") && (clock_of(next) is .Some(_) || date_word(next, today) is .Some(_)) { i += 1; continue }
+        kept.push(w)
+        i += 1
+    }
+    let title = joined(kept, 0)
+    if title.is_empty() || (day is .None && start is .None) { return .Task(line.trim()) }
+    let at = day ?? (if (start ?? 0) >= now % DAY { today } else { today + 1 })
+    let from_ = start ?? 0
+    let long = if end is .Some(e) && e > from_ { e - from_ } else { 60 }
+    .Event(Event { title, at: at * DAY + from_, long, whole: start is .None })
+}
+
+fn joined(words: [str], from_: u64) -> str {
+    let out = ""
+    for i in from_..words.len() { if !out.is_empty() { out.push(" ") }; out.push(words[i]) }
+    out
+}
+
+fn two(v: i64) -> str { if v < 10 { "0$v" } else { "$v" } }
+
+pub fn clock_words(at: i64) -> str {
+    let m = at % DAY
+    "${two(m / 60)}:${two(m % 60)}"
+}
+
+pub fn span_words(seconds: i64) -> str {
+    let s = if seconds < 0 { 0 } else { seconds }
+    if s >= 3600 { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}
+
+pub fn link_in(text: str) -> str {
+    for word in text.replace("\\n", " ").replace("<", " ").replace(">", " ").replace("\"", " ").split(" ") {
+        if !word.starts_with("https://") { continue }
+        for host in ["zoom.us/", "teams.microsoft.com/", "teams.live.com/", "meet.google.com/", "webex.com/", "whereby.com/"] { if word.contains(host) { return word.clone() } }
+    }
+    ""
+}
+
+struct Rule { every: str = "", step: i64 = 1, count: i64 = 0, until: i64 = 0, days: Vec<i64> = [] }
+
+fn ics_time(value: str, away: i64) -> Option<(i64, bool)> {
+    if value.len() < 8 { return .None }
+    let y = number(value[0..4]) ?? return .None
+    let m = number(value[4..6]) ?? return .None
+    let d = number(value[6..8]) ?? return .None
+    let base = date_number(y, m, d) * DAY
+    if value.len() < 13 { return .Some((base, true)) }
+    let h = number(value[9..11]) ?? return .None
+    let n = number(value[11..13]) ?? return .None
+    .Some((base + h * 60 + n + (if value.ends_with("Z") { away } else { 0 }), false))
+}
+
+fn rule_of(value: str) -> Rule {
+    let r = Rule {}
+    for part in value.split(";") {
+        let two = part.split("=")
+        if two.len() != 2 { continue }
+        match two[0] {
+            "FREQ" => r.every = two[1].clone()
+            "INTERVAL" => r.step = std.num.max(number(two[1]) ?? 1, 1)
+            "COUNT" => r.count = number(two[1]) ?? 0
+            "UNTIL" => if ics_time(two[1], 0) is .Some((t, whole)) { r.until = if whole { t + DAY - 1 } else { t } }
+            "BYDAY" => for d in two[1].split(",") { if d.len() >= 2 && ["SU", "MO", "TU", "WE", "TH", "FR", "SA"].find_index({ n => n == d[d.len() - 2..d.len()] }) is .Some(i) { r.days.push(i.to_i64()) } }
+            _ => {}
+        }
+    }
+    r
+}
+
+fn times(at: i64, r: Rule, low: i64, high: i64) -> Vec<i64> {
+    if r.every.is_empty() { return if at >= low && at <= high { [at] } else { [] } }
+    let out: Vec<i64> = []
+    let first = at / DAY
+    let clock = at % DAY
+    let (y, m, d) = date_of(first)
+    let made: i64 = 0
+    for turn in 0i64..4000 {
+        let days: Vec<i64> = []
+        match r.every {
+            "DAILY" => days.push(first + turn * r.step)
+            "WEEKLY" => {
+                let sunday = first - weekday_of(first) + turn * r.step * 7
+                if r.days.is_empty() { days.push(first + turn * r.step * 7) } else { for n in 0i64..7 { let one = (n + 1) % 7; if r.days.contains(one) { days.push(sunday + (if one == 0 { 7 } else { one })) } } }
+            }
+            "MONTHLY" => {
+                let months = m - 1 + turn * r.step
+                let there = date_number(y + months / 12, months % 12 + 1, d)
+                let (_, _, same) = date_of(there)
+                if same == d { days.push(there) }
+            }
+            "YEARLY" => days.push(date_number(y + turn * r.step, m, d))
+            _ => return out
+        }
+        for day in days {
+            if day < first { continue }
+            let t = day * DAY + clock
+            made += 1
+            if (r.until > 0 && t > r.until) || (r.count > 0 && made > r.count) || t > high { return out }
+            if t >= low { out.push(t) }
+        }
+    }
+    out
+}
+
+pub fn read_ics(text: str, away: i64, low: i64, high: i64) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let e = Event {}
+    let r = Rule {}
+    let end: i64 = 0
+    let skip: Vec<i64> = []
+    let inside = false
+    for line in text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "").split("\n") {
+        if line == "BEGIN:VEVENT" { inside = true; e = Event { mine: false }; r = Rule {}; end = 0; skip.clear(); continue }
+        if line == "END:VEVENT" && inside {
+            inside = false
+            if end > e.at { e.long = end - e.at }
+            if e.link.is_empty() { e.link = link_in(e.place) }
+            for t in times(e.at, r, low, high) { if !skip.contains(t) { let one = e.clone(); one.at = t; out.push(one) } }
+            continue
+        }
+        if !inside { continue }
+        let at = line.find(":") catch { _ => continue }
+        let head = line[0..at].clone()
+        let value = line[at + 1..line.len()].clone()
+        let name = head.split(";")[0].clone()
+        match name {
+            "SUMMARY" => e.title = plain(value)
+            "LOCATION" => e.place = plain(value)
+            "DESCRIPTION" | "URL" | "X-GOOGLE-CONFERENCE" => if e.link.is_empty() { e.link = link_in(value) }
+            "DTSTART" => if ics_time(value, away) is .Some((t, whole)) { e.at = t; e.whole = whole; if whole { e.long = DAY } }
+            "DTEND" => if ics_time(value, away) is .Some((t, _)) { end = t }
+            "RRULE" => r = rule_of(value)
+            "EXDATE" => for v in value.split(",") { if ics_time(v, away) is .Some((t, _)) { skip.push(t) } }
+            _ => {}
+        }
+    }
+    out.sort_by_key({ e => e.at })
+    out
+}
+
+fn plain(v: str) -> str { v.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").replace("\\N", " ").replace("\\\\", "\\").trim() }
+
+test "calendar arithmetic goes both ways" {
+    assert date_number(1970, 1, 1) == 0
+    assert date_number(2026, 12, 30) == 20817
+    let (y, m, d) = date_of(20817)
+    assert y == 2026 && m == 12 && d == 30
+    assert weekday_of(20817) == 3
+    let (a, b, c) = date_of(date_number(2028, 2, 29))
+    assert a == 2028 && b == 2 && c == 29
+}
+
+fn event_from(line: str) -> Event { if understand(line, 20817 * DAY + 600) is .Event(e) { e.clone() } else { Event {} } }
+
+test "plain words become events" {
+    let a = event_from("lunch tomorrow 13:00")
+    assert a.title == "lunch"
+    assert a.at == 20818 * DAY + 780
+    let b = event_from("call the bank at 5:30pm")
+    assert b.title == "call the bank"
+    assert b.at == 20817 * DAY + 1050
+    let c = event_from("standup 9:00-9:15")
+    assert c.at == 20818 * DAY + 540
+    assert c.long == 15
+    let d = event_from("dentist fri 14:00")
+    assert d.at / DAY == 20819
+    let e = event_from("holiday 5 january")
+    assert e.whole
+    assert e.at / DAY == date_number(2027, 1, 5)
+    let f = event_from("review in 2 days 16:00")
+    assert f.at == 20819 * DAY + 960
+    let g = event_from("renew passport 14/3")
+    assert g.at / DAY == date_number(2027, 3, 14)
+}
+
+test "lengths become timers and the rest becomes a to-do" {
+    let t = match understand("10 min tea", 0) { .Timer { seconds, name } => seconds == 600 && name == "tea", _ => false }
+    assert t
+    let u = match understand("1h 30m", 0) { .Timer { seconds, name } => seconds == 5400 && name.is_empty(), _ => false }
+    assert u
+    let v = match understand("buy 2 lemons", 0) { .Task(w) => w == "buy 2 lemons", _ => false }
+    assert v
+    assert match understand("   ", 0) { .Nothing => true, _ => false }
+}
+
+test "calendar files are read, repeated and joined" {
+    let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Stand\r\n up\\, daily\r\nDTSTART:20261228T090000Z\r\nDTEND:20261228T091500Z\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4\r\nEXDATE:20261230T090000Z\r\nDESCRIPTION:Join https://meet.google.com/abc-defg\\n thanks\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Trip\r\nDTSTART;VALUE=DATE:20270101\r\nDTEND;VALUE=DATE:20270103\r\nEND:VEVENT\r\nEND:VCALENDAR"
+    let all = read_ics(text, 60, 20815 * DAY, 20830 * DAY)
+    assert all.len() == 4
+    assert all[0].title == "Standup, daily"
+    assert all[0].at == 20815 * DAY + 600
+    assert all[0].long == 15
+    assert all[0].link == "https://meet.google.com/abc-defg"
+    assert all[1].title == "Trip"
+    assert all[1].whole
+    assert all[1].long == 2 * DAY
+    assert all[3].at / DAY == 20824
+}
+
+test "a time without a day stays on the day it was written for" {
+    let e = match understand("Lunch 13:00", 20_000 * DAY) { .Event(e) => e, _ => Event {} }
+    assert e.at == 20_000 * DAY + 780 && e.title == "Lunch" && !e.whole
+    let late = match understand("Late show 23:30", 20_000 * DAY) { .Event(e) => e, _ => Event {} }
+    assert late.at == 20_000 * DAY + 1410
+}

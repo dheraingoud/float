@@ -1,0 +1,42 @@
+/// Float's mark, the same drawing as logo/float.svg: a ball behind two flat waves on a navy tile.
+namespace float.emblem
+
+fn colour_at(x: f32, y: f32) -> u32 {
+    let swing = 7.0 * (x * motion.TAU / 85.33).cos()
+    if y > 187.0 - swing { return 0x1F86A8 }
+    if y > 139.0 + swing { return 0x38B6C9 }
+    let far = (x - 128.0) * (x - 128.0) + (y - 116.0) * (y - 116.0)
+    if far > 3600.0 { return 0x17304F }
+    if (x - 94.2) * (x - 94.2) + (y - 82.2) * (y - 82.2) > 5184.0 { 0xF07F2B } else { 0xFF9F43 }
+}
+
+pub fn draw(size: u64) -> float.paint.Canvas {
+    let c = float.paint.Canvas {}
+    c.reset(size, size)
+    let step = 256.0 / size.to_f32()
+    let tile = float.paint.area(0.0, 0.0, 256.0, 256.0)
+    for row in 0..size {
+        for col in 0..size {
+            let (r, g, b, seen): (u32, u32, u32, u32) = (0, 0, 0, 0)
+            for n in 0u64..16 {
+                let x = (col.to_f32() + ((n % 4).to_f32() + 0.5) * 0.25) * step
+                let y = (row.to_f32() + ((n / 4).to_f32() + 0.5) * 0.25) * step
+                if float.paint.rounded(x, y, tile, 58.0) > 0.0 { continue }
+                let rgb = colour_at(x, y)
+                r += rgb >> 16
+                g += (rgb >> 8) & 255
+                b += rgb & 255
+                seen += 1
+            }
+            c.px[row * size + col] = ((seen * 255 / 16) << 24) | ((r / 16) << 16) | ((g / 16) << 8) | (b / 16)
+        }
+    }
+    c
+}
+
+test "the mark has clear corners, a ball in the middle and water below" {
+    let c = draw(32)
+    assert c.px[0] == 0
+    assert c.px[13 * 32 + 12] == 0xFFFF_9F43
+    assert c.px[29 * 32 + 16] == 0xFF1F_86A8
+}

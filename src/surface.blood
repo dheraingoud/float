@@ -1,0 +1,60 @@
+/// The layered window: owns the Windows bitmap and shows a canvas anywhere on the screen.
+namespace float.surface
+
+pub struct Surface { hwnd: u64, scale: f32, dc: u64 = 0, bitmap: u64 = 0, bits: u64 = 0, w: u64 = 0, h: u64 = 0 }
+
+pub fn Surface.open() -> Surface needs { float.win.Win } {
+    let class = float.win.wide("#32770")
+    let title = float.win.wide("Float")
+    let ex = float.win.TOPMOST_TOOL_LAYERED | float.win.NO_ACTIVATE
+    let hwnd = float.win.Win.create_window(ex, class, title, float.win.POPUP, 0, 0, 10, 10, 0, 0, 0, 0)
+    float.win.Win.drop_accept(hwnd, 1)
+    Surface { hwnd, scale: float.win.Win.dpi(hwnd).to_f32() / 96.0 }
+}
+
+fn Surface.drop_bitmap(mut s: Surface) needs { float.win.Win } {
+    if s.dc != 0 {
+        let _ = float.win.Win.delete_dc(s.dc)
+        let _ = float.win.Win.delete(s.bitmap)
+    }
+    s.dc = 0
+}
+
+pub fn Surface.forget(mut s: Surface) needs { float.win.Win } { s.drop_bitmap() }
+
+pub fn Surface.present(mut s: Surface, c: float.paint.Canvas, left: i32, top: i32) needs { float.win.Win } { s.fill(c); s.show(c, left, top) }
+
+pub fn Surface.fill(mut s: Surface, c: float.paint.Canvas) needs { float.win.Win } {
+    if s.dc == 0 || s.w != c.w || s.h != c.h {
+        s.drop_bitmap()
+        s.dc = float.win.Win.create_dc(0)
+        s.bitmap = float.win.Win.create_bitmap(s.dc, .{ width: c.w.to_i32(), height: -c.h.to_i32() }, 0, mut s.bits, 0, 0)
+        let _ = float.win.Win.select(s.dc, s.bitmap)
+        s.w = c.w
+        s.h = c.h
+    }
+    float.win.Win.copy_pixels(s.bits, c.px, c.px.len() * 4)
+}
+
+pub fn Surface.present_rows(mut s: Surface, c: float.paint.Canvas, left: i32, top: i32, first: u64, past: u64) needs { float.win.Win } {
+    if s.dc == 0 || s.w != c.w || s.h != c.h { s.present(c, left, top); return }
+    if past > first && past <= c.h { float.win.Win.copy_pixels(s.bits + first * c.w * 4, c.px[first * c.w..past * c.w], (past - first) * c.w * 4) }
+    s.show(c, left, top)
+}
+
+fn Surface.show(s: Surface, c: float.paint.Canvas, left: i32, top: i32) needs { float.win.Win } { s.show_as(c, left, top, 255) }
+
+pub fn Surface.show_as(s: Surface, c: float.paint.Canvas, left: i32, top: i32, alpha: u8) needs { float.win.Win } {
+    let size = float.win.Point { x: c.w.to_i32(), y: c.h.to_i32() }
+    let _ = float.win.Win.update_layered(s.hwnd, 0, .{ x: left, y: top }, size, s.dc, .{}, 0, .{ alpha }, 2)
+}
+
+pub fn Surface.empty(s: Surface, w: i32, h: i32) needs { float.win.Win } {
+    let dc = float.win.Win.create_dc(0)
+    let bits: u64 = 0
+    let bitmap = float.win.Win.create_bitmap(dc, .{ width: w, height: -h }, 0, mut bits, 0, 0)
+    let _ = float.win.Win.select(dc, bitmap)
+    let _ = float.win.Win.update_layered(s.hwnd, 0, .{}, .{ x: w, y: h }, dc, .{}, 0, .{}, 2)
+    let _ = float.win.Win.delete_dc(dc)
+    let _ = float.win.Win.delete(bitmap)
+}

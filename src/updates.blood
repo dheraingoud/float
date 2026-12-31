@@ -1,0 +1,88 @@
+/// New versions: asked for once a day from the project's page on GitHub, and fetched only when you say so.
+/// Every file is checked against the sums published with it before it is used.
+namespace float.updates
+
+pub const VERSION: str = "0.1.0"
+pub const PAGE: str = "https://api.github.com/repos/dheraingoud/float/releases/latest"
+
+pub struct Release { version: str, program: str, sums: str }
+
+fn parts(version: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let v = if version.starts_with("v") { version[1..version.len()].clone() } else { version.clone() }
+    for p in v.split(".") { out.push(std.num.parse_u64(p) catch { _ => 0 }) }
+    out
+}
+
+pub fn newer(there: str, here: str) -> bool {
+    let a = parts(there)
+    let b = parts(here)
+    for i in 0..3 {
+        let x = if i < a.len() { a[i] } else { 0 }
+        let y = if i < b.len() { b[i] } else { 0 }
+        if x != y { return x > y }
+    }
+    false
+}
+
+pub fn read(text: str) -> Option<Release> {
+    let v = std.json.Value.parse(text) catch { _ => return .None }
+    let tag = v.get_view("tag_name") ?? return .None
+    let r = Release { version: (tag.as_str_view() ?? return .None).to_owned(), program: "", sums: "" }
+    let .Some(.List { items }) = v.get_view("assets") else { return .None }
+    for i in 0..items.len() {
+        let name = (items[i].get_view("name") ?? continue).as_str_view() ?? continue
+        let link = ((items[i].get_view("browser_download_url") ?? continue).as_str_view() ?? continue).to_owned()
+        if !link.starts_with("https://github.com/") { continue }
+        if name == "float.exe" { r.program = link } else if name == "SHA256SUMS.txt" { r.sums = link }
+    }
+    if r.program.is_empty() || r.sums.is_empty() { .None } else { .Some(r) }
+}
+
+pub fn look() -> Option<Release> needs { float.win.Win } {
+    let r = read(float.net.get(PAGE) ?? return .None) ?? return .None
+    if newer(r.version, VERSION) { .Some(r) } else { .None }
+}
+
+pub fn sum(bytes: [u8]) -> str {
+    let out = ""
+    let digits = "0123456789abcdef"
+    for b in std.crypto.sha256(bytes) { let (h, l) = ((b >> 4).to_u64(), (b & 15).to_u64()); out.push(digits[h..h + 1]); out.push(digits[l..l + 1]) }
+    out
+}
+
+pub fn agrees(sums: str, name: str, bytes: [u8]) -> bool {
+    for line in sums.split("\n") {
+        let words = line.trim().split(" ")
+        if words.len() >= 2 && words[words.len() - 1].replace("*", "") == name { return words[0].lower() == sum(bytes) }
+    }
+    false
+}
+
+pub fn fetch(r: Release, folder: str) -> str needs { std.sys.Fs, float.win.Win } {
+    let to = "$folder\\update"
+    let sums = float.net.get(r.sums) ?? return ""
+    let bytes = float.net.bytes(r.program) ?? return ""
+    if !agrees(sums, "float.exe", bytes) { return "" }
+    std.sys.Fs.make_dir_all(to) catch { _ => return "" }
+    std.sys.Fs.write("$to\\float.exe", bytes) catch { _ => return "" }
+    "$to\\float.exe"
+}
+
+test "versions are compared by number, not by letters" {
+    assert newer("v0.10.0", "0.9.9")
+    assert newer("1.0", "0.9.9")
+    assert !newer("v0.1.0", VERSION)
+    assert !newer("nonsense", VERSION)
+}
+
+test "a release needs all its files, and a changed file is refused" {
+    let whole = r#"{"tag_name":"v0.2.0","assets":[{"name":"float.exe","browser_download_url":"https://github.com/a/float.exe"},{"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/a/SHA256SUMS.txt"}]}"#
+    assert (read(whole) ?? return).version == "v0.2.0"
+    assert read(whole.replace("https://github.com/a/float.exe", "https://evil.example/float.exe")) is .None
+    assert read("{}") is .None
+    let sums = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  float.exe\n"
+    assert agrees(sums, "float.exe", std.bytes.of_str("abc"))
+    assert !agrees(sums, "float.exe", std.bytes.of_str("abd"))
+    assert !agrees(sums, "keys.dll", std.bytes.of_str("abc"))
+}

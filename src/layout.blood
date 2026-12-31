@@ -1,0 +1,193 @@
+/// Which pieces are on which pane of which edge, where panes sit, and what a dragged piece would do.
+namespace float.layout
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Piece { Start, Apps, Controls, Clock, Music, Processor, Memory, Disk, Network, Greeting, Weather, Graphics, Desktops, Desktop, Language, Agents, Bin, Devices, ScreenTime, GitHub, Wallpaper, Limits, Tray, Ask }
+
+pub const ALL: [Piece; 24] = [.Start, .Apps, .Music, .Controls, .Clock, .Processor, .Memory, .Disk, .Network, .Greeting, .Weather, .Graphics, .Desktops, .Language, .Desktop, .Agents, .Bin, .Devices, .ScreenTime, .GitHub, .Wallpaper, .Limits, .Tray, .Ask]
+pub const PAD: f32 = 6.0
+
+@derive(std.Json)
+pub struct Layout { bottom: Vec<Vec<Piece>> = [], top: Vec<Vec<Piece>> = [] }
+
+@derive(Copy)
+pub struct Rule { wide: f32, gap: f32, margin: f32, align: u8 }
+
+@derive(Copy, Eq, Show)
+pub enum Drop { Off, Into { top: bool, pane: u64, at: u64 }, New { top: bool, pane: u64 } }
+
+pub fn Piece.name(p: Piece) -> str { match p { .Start => "Start", .Apps => "Apps", .Controls => "Controls", .Clock => "Clock", .Music => "Music", .Processor => "Processor", .Memory => "Memory", .Disk => "Disk", .Network => "Network", .Greeting => "Greeting", .Weather => "Weather", .Graphics => "Graphics card", .Desktops => "Virtual desktops", .Desktop => "Show desktop", .Language => "Keyboard language", .Agents => "Agents", .Bin => "Recycle bin", .Devices => "Device batteries", .ScreenTime => "Screen time", .GitHub => "GitHub", .Wallpaper => "Wallpapers", .Limits => "AI limits", .Tray => "Hidden icons", .Ask => "Ask" } }
+
+pub fn Piece.index(p: Piece) -> u64 { match p { .Start => 0, .Apps => 1, .Controls => 2, .Clock => 3, .Music => 4, .Processor => 5, .Memory => 6, .Disk => 7, .Network => 8, .Greeting => 9, .Weather => 10, .Graphics => 11, .Desktops => 12, .Desktop => 13, .Language => 14, .Agents => 15, .Bin => 16, .Devices => 17, .ScreenTime => 18, .GitHub => 19, .Wallpaper => 20, .Limits => 21, .Tray => 22, .Ask => 23 } }
+
+pub fn Layout.side(l: Layout, top: bool) -> Vec<Vec<Piece>> { if top { l.top.clone() } else { l.bottom.clone() } }
+
+pub fn Layout.holds(l: Layout, p: Piece) -> bool {
+    for pane in l.bottom { if pane.contains(p) { return true } }
+    for pane in l.top { if pane.contains(p) { return true } }
+    false
+}
+
+fn cleaned(side: [Vec<Piece>], gone: Option<Piece>) -> Vec<Vec<Piece>> {
+    let out: Vec<Vec<Piece>> = []
+    for pane in side {
+        let kept: Vec<Piece> = []
+        for p in pane { if gone != .Some(p) { kept.push(p) } }
+        if !kept.is_empty() { out.push(move kept) }
+    }
+    out
+}
+
+pub fn Layout.without(l: Layout, p: Piece) -> Layout { Layout { bottom: cleaned(l.bottom, .Some(p)), top: cleaned(l.top, .Some(p)) } }
+
+fn placed(side: [Vec<Piece>], p: Piece, d: Drop) -> Vec<Vec<Piece>> {
+    let out: Vec<Vec<Piece>> = []
+    for i in 0..side.len() + 1 {
+        if d is .New { pane, .. } && pane == i { out.push([p]) }
+        if i == side.len() { break }
+        let pieces: Vec<Piece> = []
+        for j in 0..side[i].len() + 1 {
+            if d is .Into { pane, at, .. } && pane == i && at == j { pieces.push(p) }
+            if j < side[i].len() { pieces.push(side[i][j]) }
+        }
+        out.push(move pieces)
+    }
+    out
+}
+
+pub fn Layout.with(l: Layout, p: Piece, d: Drop) -> Layout {
+    let up = match d { .Off => return l.clone(), .Into { top, .. } => top, .New { top, .. } => top }
+    if up { Layout { bottom: l.bottom.clone(), top: placed(l.top, p, d) } } else { Layout { bottom: placed(l.bottom, p, d), top: l.top.clone() } }
+}
+
+pub fn Layout.cut(l: Layout, top: bool, pane: u64, at: u64) -> Layout {
+    let out: Vec<Vec<Piece>> = []
+    let side = l.side(top)
+    for i in 0..side.len() {
+        if i != pane { out.push(side[i].clone()); continue }
+        let first: Vec<Piece> = []
+        let second: Vec<Piece> = []
+        for j in 0..side[i].len() { if j < at { first.push(side[i][j]) } else { second.push(side[i][j]) } }
+        if !first.is_empty() { out.push(move first) }
+        if !second.is_empty() { out.push(move second) }
+    }
+    if top { Layout { bottom: l.bottom.clone(), top: move out } } else { Layout { bottom: move out, top: l.top.clone() } }
+}
+
+pub fn Layout.join(l: Layout, top: bool, pane: u64) -> Layout {
+    let out: Vec<Vec<Piece>> = []
+    let side = l.side(top)
+    for i in 0..side.len() {
+        if i == pane + 1 && !out.is_empty() { for p in side[i] { out[pane].push(p) } } else { out.push(side[i].clone()) }
+    }
+    if top { Layout { bottom: l.bottom.clone(), top: move out } } else { Layout { bottom: move out, top: l.top.clone() } }
+}
+
+pub fn preset(n: u64) -> Layout {
+    match n {
+        1 => Layout { bottom: [[.Start, .Apps, .Music, .Controls, .Clock]] }
+        2 => Layout { bottom: [[.Greeting], [.Start], [.Apps], [.Music], [.Processor], [.Controls], [.Clock]] }
+        3 => Layout { bottom: [[.Start, .Apps]], top: [[.Processor, .Memory], [.Music], [.Controls, .Clock]] }
+        _ => Layout { bottom: [[.Start, .Apps], [.Music], [.Controls, .Clock]] }
+    }
+}
+
+pub fn seats(widths: [f32], r: Rule) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let n = widths.len()
+    if n == 0 { return out }
+    let total = r.gap * (n - 1).to_f32()
+    for w in widths { total += w }
+    let x = (r.wide - total) * 0.5
+    if r.align == 1 && n > 1 {
+        out.push(r.margin)
+        let last = r.wide - r.margin - widths[n - 1]
+        let inner = total - widths[0] - widths[n - 1] - r.gap * 2.0
+        let first = r.margin + widths[0] + r.gap
+        let at = (r.wide - inner) * 0.5
+        if at + inner + r.gap > last { at = last - r.gap - inner }
+        if at < first { at = first }
+        for i in 1..n - 1 { out.push(at); at += widths[i] + r.gap }
+        out.push(last)
+        return out
+    }
+    if r.align == 2 { x = r.margin }
+    if r.align == 3 || x + total > r.wide - r.margin { x = r.wide - r.margin - total }
+    if x < r.margin { x = r.margin }
+    for w in widths { out.push(x); x += w + r.gap }
+    out
+}
+
+pub fn aim(xs: [f32], widths: [f32], pieces: [Vec<f32>], x: f32, top: bool, slack: f32) -> Drop {
+    for i in 0..xs.len() {
+        if x < xs[i] + slack { return .New { top, pane: i } }
+        if x >= xs[i] + widths[i] - slack { continue }
+        let inner: f32 = 0.0
+        for w in pieces[i] { inner += w }
+        let at = xs[i] + (widths[i] - inner) * 0.5
+        for j in 0..pieces[i].len() {
+            if x < at + pieces[i][j] * 0.5 { return .Into { top, pane: i, at: j } }
+            at += pieces[i][j]
+        }
+        return .Into { top, pane: i, at: pieces[i].len() }
+    }
+    .New { top, pane: xs.len() }
+}
+
+test "a piece can move between panes and an empty pane disappears" {
+    let l = Layout { bottom: [[.Start], [.Apps], [.Music], [.Controls], [.Clock]] }
+    let moved = l.without(.Clock).with(.Clock, .Into { top: false, pane: 0, at: 1 })
+    assert moved.bottom.len() == 4
+    assert moved.bottom[0][1] == .Clock
+    assert moved.holds(.Clock)
+    assert !l.without(.Clock).holds(.Clock)
+}
+
+test "a piece dropped on the other edge starts a pane there" {
+    let l = preset(0).without(.Clock).with(.Clock, .New { top: true, pane: 0 })
+    assert l.top.len() == 1
+    assert l.top[0][0] == .Clock
+    assert l.bottom.len() == 3
+}
+
+test "cutting and joining undo each other" {
+    let l = preset(0)
+    let two = l.cut(false, 0, 1)
+    assert two.bottom.len() == 4
+    let one = two.join(false, 0)
+    assert one.bottom.len() == 3
+    assert one.bottom[0][1] == .Apps
+}
+
+test "panes sit in the middle, or out at the edges" {
+    let mid = seats([100.0, 200.0], .{ wide: 1000.0, gap: 10.0, margin: 10.0, align: 0 })
+    assert mid[0] == 345.0
+    assert mid[1] == 455.0
+    let out = seats([100.0, 200.0, 100.0], .{ wide: 1000.0, gap: 10.0, margin: 10.0, align: 1 })
+    assert out[0] == 10.0
+    assert out[1] == 400.0
+    assert out[2] == 890.0
+}
+
+test "aiming at a gap makes a pane and aiming at a pane picks the nearest place" {
+    let xs: [f32; 2] = [100.0, 320.0]
+    let ws: [f32; 2] = [200.0, 100.0]
+    let ps: Vec<Vec<f32>> = [[90.0, 90.0], [80.0]]
+    assert aim(xs, ws, ps, 50.0, false, 7.0) == .New { top: false, pane: 0 }
+    assert aim(xs, ws, ps, 310.0, false, 7.0) == .New { top: false, pane: 1 }
+    assert aim(xs, ws, ps, 120.0, false, 7.0) == .Into { top: false, pane: 0, at: 0 }
+    assert aim(xs, ws, ps, 200.0, false, 7.0) == .Into { top: false, pane: 0, at: 1 }
+    assert aim(xs, ws, ps, 900.0, true, 7.0) == .New { top: true, pane: 2 }
+}
+
+test "panes can stand at either end" {
+    let r = Rule { wide: 1000.0, gap: 10.0, margin: 10.0, align: 2 }
+    assert seats([100.0, 200.0], r)[0] == 10.0
+    r.align = 3
+    assert seats([100.0, 200.0], r)[1] == 790.0
+}
+
+pub fn Layout.least(l: Layout, top: bool) -> Option<Piece> {
+    for p in [Piece.Greeting, .Wallpaper, .GitHub, .ScreenTime, .Bin, .Language, .Devices, .Desktops, .Disk, .Network, .Graphics, .Memory, .Weather, .Processor, .Music, .Agents, .Desktop] { for pane in l.side(top) { if pane.contains(p) { return .Some(p) } } }
+    .None
+}

@@ -1,0 +1,205 @@
+/// The extra pieces in the running app: recycle bin, device batteries, screen time, GitHub, wallpapers and song words.
+namespace float.app
+
+fn App.watch_extras(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.shown.holds(.Bin) && a.beats % 5 == 0 {
+        let raw: [u64; 3] = [24, 0, 0]
+        if float.win.Win.bin_look(0, mut raw) == 0 && raw[2] != a.binned { a.binned = raw[2]; a.stale = true }
+    }
+    if a.shown.holds(.Devices) && (a.devices_at == 0 || a.now > a.devices_at + 600_000) { a.devices_at = a.now + 1; a.errands.push(.Devices) }
+    if a.look.screen_time && !a.trial {
+        let last: [u32; 2] = [8, 0]
+        let _ = float.win.Win.last_input(mut last)
+        if float.win.Win.ticks_32().wrapping_sub(last[1]).wrapping_add(60_000) < 180_000 && a.now - a.counted_at >= 1000 {
+            let past = std.num.min((a.now - a.counted_at) / 1000, 5).to_i64()
+            a.counted_at = a.now
+            if a.dock.windows.find_index({ w => w.hwnd == a.dock.active }) is .Some(i) { let path = a.dock.windows[i].path.clone(); a.diary.screen.add(minutes_now() / 1440, path, past) }
+            if a.beats % 300 == 0 { a.changed = true }
+            if a.beats % 60 == 0 { a.stale = true }
+        }
+    }
+    if a.shown.holds(.GitHub) && !a.texts.github.is_empty() && (a.squares_at == 0 || a.now > a.squares_at + 3_600_000) { a.squares_at = a.now + 1; a.errands.push(.Squares(a.texts.github.clone())) }
+}
+
+fn App.open_extra(mut a: App, p: float.layout.Piece) {
+    if p is .Wallpaper && !a.texts.pictures.is_empty() { a.errands.push(.Walls(a.texts.pictures.clone())) }
+    if p is .ScreenTime {
+        for u in a.diary.screen.top(a.desk_.told / 1440, 5) { if !a.faces.contains(u.path) { a.faces.insert(u.path.clone(), .{}); a.dock.orders.push(float.icons.Order { key: "face|${u.path}", sources: [u.path.clone()], size: 48 }) } }
+    }
+}
+
+fn App.take_walls(mut a: App, all: [str]) {
+    a.walls = all.to_vec()
+    for i in 0..std.num.min(a.walls.len(), 9) { if !a.faces.contains(a.walls[i]) { a.faces.insert(a.walls[i].clone(), .{}); a.errands.push(.Glance { file: a.walls[i].clone(), side: 240, big: false }) } }
+}
+
+fn App.hang(mut a: App, i: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.walls.is_empty() { return }
+    let n = if i < a.walls.len() { i } else { (real_ms().to_u64() / 7) % a.walls.len() }
+    let _ = float.win.Win.wall_set(0x14, 0, float.win.wide(a.walls[n]), 3)
+    if i >= a.walls.len() { let first = a.walls[n].clone(); let _ = a.walls.remove(n) catch { _ => return }; a.walls.insert(0, first) catch { _ => return } }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.extra_width(a: App, p: float.layout.Piece) -> f32 {
+    match p {
+        .Bin => if a.binned == 0 { 42.0 } else { 62.0 }
+        .Devices => 20.0 + std.num.max(powered(a.devices).len(), 1).to_f32() * 30.0
+        .ScreenTime => 110.0
+        .GitHub => 126.0
+        .Wallpaper => 42.0
+        _ => 0.0
+    }
+}
+
+fn powered(all: [float.radios.Device]) -> Vec<float.radios.Device> {
+    let out: Vec<float.radios.Device> = []
+    for d in all { if d.battery is .Some(_) && out.len() < 4 { out.push(d.clone()) } }
+    out
+}
+
+fn device_icon(name: str) -> str {
+    let n = name.lower()
+    if n.contains("mouse") { "\u{E962}" } else if n.contains("keyboard") { "\u{E765}" } else if n.contains("controller") || n.contains("pad") { "\u{E7FC}" } else if n.contains("phone") && !n.contains("head") { "\u{E8EA}" } else { "\u{E7F6}" }
+}
+
+fn App.draw_extra(mut a: App, v: u64, p: float.layout.Piece, left: f32, wide: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    match p {
+        .Bin => {
+            let words = if a.binned == 0 { "" } else { "${a.binned}" }
+            let w = a.type_.width(.Strong, words) + (if a.binned == 0 { 16.0 } else { 23.0 }) * k
+            let x = left + (wide - w) * 0.5
+            let _ = a.type_.draw(mut a.views[v].frame, .Icon, x, mid + 6.5 * k, 30.0 * k, "\u{E74D}", ink.text, 0.95 * o)
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 23.0 * k, mid + 5.0 * k, 40.0 * k, words, ink.text, o)
+        }
+        .Wallpaper => { let _ = a.type_.draw(mut a.views[v].frame, .Icon, left + wide * 0.5 - 8.0 * k, mid + 6.5 * k, 30.0 * k, "\u{E91B}", ink.text, 0.95 * o) }
+        .Devices => {
+            let all = powered(a.devices)
+            if all.is_empty() { let _ = a.type_.draw(mut a.views[v].frame, .Icon, left + wide * 0.5 - 8.0 * k, mid + 6.5 * k, 30.0 * k, "\u{E702}", ink.text, 0.6 * o) }
+            for i in 0..all.len() {
+                let x = left + (25.0 + i.to_f32() * 30.0) * k
+                let b = (all[i].battery ?? 0).to_f32() / 100.0
+                a.views[v].frame.ring(x, mid, 11.5 * k, 2.6 * k, b, if b < 0.2 { 0xE5484D } else { ink.accent }, ink.text, o)
+                let icon = device_icon(all[i].name)
+                let _ = a.type_.draw(mut a.views[v].frame, .Tiny, x - a.type_.width(.Tiny, icon) * 0.5, mid + 3.8 * k, 20.0 * k, icon, ink.text, o)
+            }
+        }
+        .ScreenTime => a.draw_fact(v, "\u{E916}", float.habits.words(a.diary.screen.total(a.desk_.told / 1440)), left, wide, mid, o)
+        .GitHub => {
+            let n = a.squares.len()
+            let words = if n == 0 { "–" } else { "${a.squares[n - 1].count}" }
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, left + 14.0 * k, mid + 5.0 * k, 30.0 * k, words, ink.text, o)
+            for i in 0..7 {
+                let level = if n + i >= 7 && n > 0 { a.squares[n + i - 7].level } else { 0 }
+                a.views[v].frame.fill(float.paint.area(left + (38.0 + i.to_f32() * 11.0) * k, mid - 4.5 * k, 9.0 * k, 9.0 * k), 3.0 * k, if level == 0 { ink.text } else { ink.accent }, [0.16f32, 0.4, 0.6, 0.8, 1.0][std.num.min(level, 4).to_u64()] * o)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn App.want_words(mut a: App) {
+    if !a.look.lyrics || a.track.title.is_empty() || a.track.length == 0 { a.lyrics.clear(); return }
+    let key = "${a.track.artist}|${a.track.title}"
+    if key == a.lyrics_of { return }
+    a.lyrics_of = key
+    a.lyrics.clear()
+    a.errands.push(.Lyrics { title: a.track.title.clone(), artist: a.track.artist.clone(), seconds: a.track.length / 10_000_000 })
+}
+
+fn App.line_now(a: App) -> str needs { float.win.Win } {
+    let at = a.song_now() / 10_000
+    let out = ""
+    for (when_, words) in a.lyrics { if when_ <= at { out = words.clone() } else { break } }
+    out
+}
+
+fn App.song_voice(a: App) -> Option<(u64, f32)> {
+    let app = a.track.app.lower()
+    for i in 0..a.voices.len() {
+        let name = float.signs.app_name(a.voices[i].path.replace("\\", "#")).lower()
+        if !name.is_empty() && !app.is_empty() && (app.contains(name) || name.contains(app)) { return .Some((i, if a.voices[i].quiet { 0.0 } else { a.voices[i].level })) }
+    }
+    .None
+}
+
+fn App.plays_in(a: App, i: u64) -> bool {
+    if !a.track.on || a.track.app.is_empty() { return false }
+    let app = a.track.app.lower()
+    let pin = a.dock.items[i].pin.clone()
+    if !pin.app.is_empty() && pin.app.lower() == app { return true }
+    let name = float.desk.file_name(pin.path).lower().replace(".exe", "")
+    !name.is_empty() && app.replace(".exe", "") == name
+}
+
+fn App.music_click(mut a: App, x: f32) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.stands() { if a.open == .Piece(.Music) { a.shut() } else { a.show(.Piece(.Music)) }; return }
+    let k = a.k()
+    let s = a.slots[float.layout.Piece.index(.Music)]
+    let at = x - s.x - 71.0 * k
+    if at < 0.0 { if a.open == .Piece(.Music) { a.shut() } else { a.show(.Piece(.Music)) }; return }
+    let n = (at / ((s.w.x - 75.0 * k) / 3.0)).to_u64()
+    a.act(if n == 0 { .Back } else if n == 1 { .Play } else { .Next })
+}
+
+fn App.move_window(mut a: App) needs { float.win.Win } {
+    let at = float.win.Point {}
+    let _ = float.win.Win.cursor(mut at)
+    let r = float.win.Rect {}
+    let _ = float.win.Win.window_rect(a.moving, mut r)
+    let _ = float.win.Win.place(a.moving, 0, at.x - (r.right - r.left) / 2, at.y - 14, 0, 0, 0x15)
+}
+
+fn App.throw_away(mut a: App, files: [str]) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let from_: Vec<u8> = []
+    for f in files { for u in float.win.wide(f) { from_.push((u & 255).to_u8()); from_.push((u >> 8).to_u8()) } }
+    from_.push(0)
+    from_.push(0)
+    let room = float.win.Win.memory_new(0x40, from_.len())
+    float.win.Win.write_bytes(room, from_, from_.len())
+    let how: [u64; 7] = [a.main_window(), 3, room, 0, 0x4454, 0, 0]
+    let ok = float.win.Win.file_work(mut how) == 0
+    let _ = float.win.Win.memory_free(room)
+    a.say(if !ok { "Windows could not move it" } else if files.len() == 1 { "${float.desk.file_name(files[0])} is in the recycle bin" } else { "${files.len()} files are in the recycle bin" })
+}
+
+fn App.watch_look(mut a: App) needs { float.win.Win } {
+    let over: u64 = if a.open is .App(_) && a.look.peek && a.over is .Page && a.over_hit is .Some(h) && h < a.live.page.hits.len() && a.live.page.hits[h].act is .Bring(hwnd) { hwnd } else if a.look.peek && a.open == .Nothing && a.over == .Piece(.Desktop) && a.near && !a.edit { float.win.Win.find(float.win.wide("Progman"), 0) } else { 0 }
+    if over == 0 { a.look_at = 0; if a.looking != 0 { a.stop_look() }; return }
+    if over == a.looking { a.look_at = 0; return }
+    if a.look_at == 0 { a.look_at = a.now + (if a.looking != 0 { 60 } else { 650 }); return }
+    if a.now < a.look_at { return }
+    a.look_at = 0
+    a.stop_look()
+    a.looking = over
+    a.stale = true
+}
+
+fn App.stop_look(mut a: App) needs { float.win.Win } {
+    if a.look_thumb != 0 { let _ = float.win.Win.thumb_free(a.look_thumb); a.look_thumb = 0 }
+    if a.looking != 0 { a.looking = 0; a.stale = true }
+}
+
+fn App.draw_look(mut a: App) needs { float.win.Win } {
+    if a.look_thumb != 0 { return }
+    a.views[2].x = 0.0
+    a.views[2].y = 0.0
+    a.views[2].frame.cover(a.wide.to_u64(), a.floor.to_u64(), 0x5A00_0000)
+    a.views[2].present()
+    if float.win.Win.thumb_new(a.views[2].surface.hwnd, a.looking, mut a.look_thumb) != 0 { a.looking = 0; return }
+    let size = float.win.Point {}
+    let _ = float.win.Win.thumb_size(a.look_thumb, mut size)
+    let r = float.win.Rect {}
+    let _ = float.win.Win.window_rect(a.looking, mut r)
+    r.left -= a.screen.left
+    r.right -= a.screen.left
+    r.top -= a.screen.top
+    r.bottom -= a.screen.top
+    if float.win.Win.is_small(a.looking) != 0 { let (w, h) = float.panel.fit(size.x.to_f32(), size.y.to_f32(), a.wide * 0.8, a.floor * 0.8); r = .{ left: ((a.wide - w) * 0.5).to_i32(), top: ((a.floor - h) * 0.4).to_i32(), right: ((a.wide + w) * 0.5).to_i32(), bottom: ((a.floor - h) * 0.4 + h).to_i32() } }
+    float.glass.set(a.look_thumb, r, .None, 1.0)
+    if !a.views[2].shown { a.views[2].shown = true; let _ = float.win.Win.show(a.views[2].surface.hwnd, 4) }
+    for v in 0..2 { if a.views[v].shown { let _ = float.win.Win.place(a.views[v].surface.hwnd, -1, 0, 0, 0, 0, 0x13) } }
+}

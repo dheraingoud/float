@@ -1,0 +1,59 @@
+/// The brightness of a laptop's own screen. Screens without this control simply report nothing.
+namespace float.bright
+
+fn device() -> u64 needs { float.win.Win } { float.win.Win.open_device(float.win.wide("\\\\.\\LCD"), 0x8000_0000, 3, 0, 3, 0, 0) }
+
+pub fn level() -> Option<f32> needs { float.win.Win } {
+    let d = device()
+    if d == 0 || d == 0xFFFF_FFFF_FFFF_FFFF { return .None }
+    let out: [u8; 3] = [0; 3]
+    let got: u32 = 0
+    let ok = float.win.Win.device_ask(d, 0x230498, 0, 0, mut out, 3, mut got, 0)
+    let _ = float.win.Win.close_handle(d)
+    if ok == 0 || got < 3 { return .None }
+    .Some((if out[0] == 1 { out[1] } else { out[2] }).to_f32() / 100.0)
+}
+
+fn places() -> Vec<float.win.Rect> needs { float.win.Win } {
+    let all = float.screens.others()
+    if level() is .None { all.insert(0, .{ left: 0, top: 0, right: float.win.Win.metric(0), bottom: float.win.Win.metric(1) }) catch { _ => {} } }
+    all
+}
+
+pub fn others() -> Vec<f32> needs { float.win.Win } {
+    let out: Vec<f32> = []
+    for r in places() { if ask(r, .None) is .Some(v) { out.push(v) } }
+    out
+}
+
+pub fn set_other(n: u64, v: f32) needs { float.win.Win } {
+    let at: u64 = 0
+    for r in places() {
+        if ask(r, .None) is .None { continue }
+        if at == n { let _ = ask(r, .Some(v)); return }
+        at += 1
+    }
+}
+
+fn ask(r: float.win.Rect, to: Option<f32>) -> Option<f32> needs { float.win.Win } {
+    let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+    let monitor = float.win.Win.monitor((x.to_i64() & 0xFFFF_FFFF) | (y.to_i64() << 32), 2)
+    let raw: Vec<u8> = Vec.filled(264, 0)
+    if monitor == 0 || float.win.Win.panels(monitor, 1, mut raw) == 0 { return .None }
+    let panel: u64 = 0
+    for i in 0..8 { panel |= raw[i].to_u64() << (i * 8).to_u32() }
+    let (low, now, high): (u32, u32, u32) = (0, 0, 0)
+    let ok = float.win.Win.panel_get(panel, mut low, mut now, mut high) != 0 && high > low
+    if ok && to is .Some(v) { let _ = float.win.Win.panel_set(panel, low + ((high - low).to_f32() * float.paint.clamp01(v) + 0.5).to_u32()) }
+    let _ = float.win.Win.panel_close(panel)
+    if ok { .Some((now - low).to_f32() / (high - low).to_f32()) } else { .None }
+}
+
+pub fn set(v: f32) needs { float.win.Win } {
+    let d = device()
+    if d == 0 || d == 0xFFFF_FFFF_FFFF_FFFF { return }
+    let percent = (float.paint.clamp01(v) * 100.0 + 0.5).to_u8()
+    let got: u32 = 0
+    let _ = float.win.Win.device_tell(d, 0x23049C, [3, percent, percent], 3, 0, 0, mut got, 0)
+    let _ = float.win.Win.close_handle(d)
+}

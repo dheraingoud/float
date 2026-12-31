@@ -1,0 +1,293 @@
+/// What an opened pane shows: live window previews, a short menu, the calendar or the controls.
+namespace float.panel
+
+@derive(Copy)
+pub struct Ink { high: u32, low: u32, text: u32, rim: u32, rim_power: f32, light: f32, fill: u32, fill_text: u32, accent: u32 }
+
+pub const GRAPHITE: Ink = Ink { high: 0x1C1F25, low: 0x13151A, text: 0xF3F4F7, rim: 0xFFFFFF, rim_power: 0.12, light: 1.0, fill: 0xF3F4F7, fill_text: 0x14161A, accent: 0xF3F4F7 }
+pub const PAPER: Ink = Ink { high: 0xF8F9FA, low: 0xF0F2F5, text: 0x1A1D22, rim: 0x000000, rim_power: 0.11, light: 0.9, fill: 0x1A1D22, fill_text: 0xFFFFFF, accent: 0x1A1D22 }
+
+const SOFT: f32 = 0.62
+
+fn bright(rgb: u32) -> f32 { ((rgb >> 16) & 255).to_f32() * 0.299 + ((rgb >> 8) & 255).to_f32() * 0.587 + (rgb & 255).to_f32() * 0.114 }
+
+pub fn coloured(base: Ink, accent: u32, paper: bool) -> Ink {
+    let ink = base
+    let accent = float.paint.vivid(accent, 1.8)
+    let a = accent
+    for _ in 0..12 { if !paper && bright(a) < 150.0 { a = float.paint.blend(a, 0xFFFFFF, 0.12) } else if paper && bright(a) > 138.0 { a = float.paint.vivid(float.paint.blend(a, 0x000000, 0.1), 1.12) } }
+    ink.accent = a
+    ink.fill = a
+    ink.fill_text = if bright(a) > 145.0 { 0x101216 } else { 0xFFFFFF }
+    ink.high = float.paint.blend(base.high, accent, if paper { 0.07 } else { 0.13 })
+    ink.low = float.paint.blend(base.low, accent, if paper { 0.05 } else { 0.07 })
+    ink
+}
+
+test "the accent stays readable on dark and on light" {
+    assert bright(coloured(GRAPHITE, 0x102080, false).accent) >= 149.0
+    assert bright(coloured(PAPER, 0xFFE070, true).accent) <= 139.0
+}
+
+@derive(Copy, Eq)
+pub enum Deep { None, Sound, Wifi, Blue, Power, Off }
+
+@derive(Copy, Eq)
+pub enum StartAct { Back, Pin, Bar, Admin, Where, Uninstall, Apart, Rename, Folder(u64), Place(u8), Letter(u8), Powers, Open }
+
+@derive(Copy, Eq)
+pub enum Act { Bring(u64), Close(u64), Open, Pin, Unpin, CloseAll, Stay, Windows, Quit, Volume, Bright, Mute, Blend, Tile(u64), Deep(Deep), Row(u64), Voice(u64), Hush(u64), Eject(u64), Choose(u64), Quiet(u64), Begin(StartAct), Crew(CrewAct), Jump(u64), Conceal, Run(u8), Tool(u64), Own(u8), Task(u64), Lamp(u64), Guest(u64), Host(u64), Ask(AskAct), Icon, Reveal(u64), Wall(u64), End(u64), Gauge(GaugeAct), Day(DayAct), Clip(ClipAct), Edit, Done, Preset(u64), Section(u8), Set(float.prefs.Field, f32), Range(float.prefs.Field), Take(float.layout.Piece), Found(u64), Power(u8), Write(float.prefs.Field), Play, Next, Back, Seek, Isle(u8) }
+
+@derive(Copy)
+pub struct Hit { place: float.paint.Box2, act: Act, round: f32 = 8.0, inner: bool = false }
+
+@derive(Copy)
+pub struct Glass { thumb: u64, place: float.paint.Box2 }
+
+pub struct Page { canvas: float.paint.Canvas = .{}, w: f32 = 0.0, h: f32 = 0.0, hits: Vec<Hit> = [], glasses: Vec<Glass> = [], inner: float.paint.Canvas = .{}, window: float.paint.Box2 = float.paint.Box2 { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, tall: f32 = 0.0, shift: f32 = 0.0 }
+
+@derive(Copy)
+pub struct Preview { hwnd: u64, thumb: u64, w: f32, h: f32 }
+
+pub fn Page.place(p: Page, i: u64) -> float.paint.Box2 {
+    let b = p.hits[i].place
+    if p.hits[i].inner { b.y += p.window.y - p.shift }
+    b
+}
+
+pub fn Page.slack(p: Page) -> f32 { std.num.max(p.tall - p.window.h, 0.0) }
+
+pub fn Page.nest(mut p: Page, move q: Page, window: float.paint.Box2) {
+    for h in q.hits { p.hits.push(Hit { place: float.paint.area(h.place.x + window.x, h.place.y, h.place.w, h.place.h), act: h.act, round: h.round, inner: true }) }
+    p.window = window
+    p.tall = q.h
+    std.mem.swap(mut p.inner, mut q.canvas)
+}
+
+pub fn Page.crop(mut p: Page, h: f32, k: f32) {
+    p.h = h
+    p.canvas.h = std.num.min((h * k).ceil().to_u64(), p.canvas.h)
+    p.canvas.px.truncate(p.canvas.h * p.canvas.w)
+}
+
+pub fn Page.at(p: Page, x: f32, y: f32) -> Option<u64> {
+    let found: Option<u64> = .None
+    let within = y >= p.window.y && y < p.window.y + p.window.h
+    for i in 0..p.hits.len() {
+        let b = p.place(i)
+        if p.hits[i].inner && !within { continue }
+        if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h { found = .Some(i) }
+    }
+    found
+}
+
+test "what is scrolled away cannot be pressed" {
+    let p = Page { w: 100.0, h: 100.0 }
+    let q = Page { w: 100.0, h: 300.0 }
+    q.hits.push(Hit { place: float.paint.area(0.0, 0.0, 100.0, 20.0), act: .Open })
+    q.hits.push(Hit { place: float.paint.area(0.0, 100.0, 100.0, 20.0), act: .Quit })
+    p.nest(move q, float.paint.area(0.0, 40.0, 100.0, 50.0))
+    assert p.slack() == 250.0
+    assert p.at(5.0, 45.0) == .Some(0)
+    p.shift = 90.0
+    assert p.at(5.0, 45.0) is .None
+    assert p.at(5.0, 55.0) == .Some(1)
+    assert p.at(5.0, 95.0) is .None
+}
+
+pub fn blank(w: f32, h: f32, k: f32) -> Page {
+    let p = Page { w, h }
+    p.canvas.reset((w * k).ceil().to_u64(), (h * k).ceil().to_u64())
+    p
+}
+
+pub fn Page.mirror(mut p: Page) {
+    p.canvas.mirror()
+    for i in 0..p.hits.len() { p.hits[i].place.x = p.w - p.hits[i].place.x - p.hits[i].place.w }
+    p.inner.mirror()
+    p.window.x = p.w - p.window.x - p.window.w
+    for i in 0..p.glasses.len() { p.glasses[i].place.x = p.w - p.glasses[i].place.x - p.glasses[i].place.w }
+}
+
+pub fn fit(w: f32, h: f32, most_w: f32, most_h: f32) -> (f32, f32) {
+    if w < 1.0 || h < 1.0 { return (most_w, most_h) }
+    let a = most_w / w
+    let b = most_h / h
+    let s = if a < b { a } else { b }
+    let s = if s > 1.0 { 1.0 } else { s }
+    ((w * s).floor(), (h * s).floor())
+}
+
+pub fn previews(shown: [Preview], face: float.paint.Canvas, windows: [float.desk.Window], active: u64, room: f32, song: Option<bool>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let n = shown.len().to_f32()
+    let widest = (room - 24.0 - 12.0 * (n - 1.0)) / n
+    let most: f32 = if widest < 224.0 { widest } else { 224.0 }
+    let sizes: Vec<(f32, f32)> = []
+    let total: f32 = 0.0
+    let tall: f32 = 0.0
+    for s in shown {
+        let (w, h) = fit(s.w / k, s.h / k, most, 132.0)
+        let w = if w < 120.0 { 120.0 } else { w }
+        sizes.push((w, h))
+        total += w
+        if h > tall { tall = h }
+    }
+    let p = blank(total + 12.0 * (n - 1.0) + 24.0, tall + 46.0 + (if song is .Some(_) { 40.0 } else { 0.0 }), k)
+    let x: f32 = 12.0
+    for i in 0..shown.len() {
+        let (w, h) = sizes[i]
+        let mine = shown[i].hwnd
+        let title = if windows.find_index({ one => one.hwnd == mine }) is .Some(j) { windows[j].title.clone() } else { "" }
+        p.hits.push(Hit { place: float.paint.area(x - 6.0, 4.0, w + 12.0, tall + 44.0), act: .Bring(mine), round: 12.0 })
+        p.hits.push(Hit { place: float.paint.area(x + w - 20.0, 9.0, 22.0, 22.0), act: .Close(mine), round: 7.0 })
+        let on = mine == active
+        if face.w > 0 { face_in(mut p.canvas, face, x * k, 11.0 * k, 18.0 * k) }
+        let _ = t.draw(mut p.canvas, if on { .Strong } else { .Body }, (x + 26.0) * k, 25.0 * k, (w - 54.0) * k, title, ink.text, if on { 1.0 } else { SOFT })
+        let _ = t.draw(mut p.canvas, .Tiny, (x + w - 14.0) * k, 24.5 * k, 20.0 * k, "\u{E8BB}", ink.text, SOFT)
+        let (gw, gh) = fit(shown[i].w / k, shown[i].h / k, most, 132.0)
+        p.glasses.push(Glass { thumb: shown[i].thumb, place: float.paint.area(x + ((w - gw) * 0.5).floor(), 38.0 + tall - gh, gw, gh) })
+        x += w + 12.0
+    }
+    let .Some(playing) = song else { return p }
+    let keys: [(str, Act); 3] = [("\u{E892}", .Back), (if playing { "\u{E769}" } else { "\u{E768}" }, .Play), ("\u{E893}", .Next)]
+    for i in 0..3 {
+        let left = p.w * 0.5 - 60.0 + i.to_f32() * 40.0
+        p.hits.push(Hit { place: float.paint.area(left, tall + 46.0, 40.0, 34.0), act: keys[i].1, round: 10.0 })
+        middle(mut p, .Icon, left + 20.0, tall + 68.5, 30.0, keys[i].0, ink.text, 0.95, mut t, k)
+    }
+    p
+}
+
+pub fn tiles(n: u64, across: u64) -> (u64, u64) {
+    let c = std.num.min(n, across)
+    (c, if c == 0 { 0 } else { (n + c - 1) / c })
+}
+
+pub fn switcher(shown: [Preview], faces: [float.paint.Canvas], titles: [str], pick: u64, across: u64, words: str, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let (c, r) = tiles(shown.len(), across)
+    let p = blank(c.to_f32() * 236.0 + 20.0, r.to_f32() * 186.0 + 20.0 + (if words.is_empty() { 0.0 } else { 34.0 }), k)
+    let head: f32 = if words.is_empty() { 10.0 } else { 44.0 }
+    if !words.is_empty() {
+        let _ = t.draw(mut p.canvas, .Icon, 22.0 * k, 32.0 * k, 24.0 * k, "\u{E721}", ink.text, SOFT)
+        let _ = t.draw(mut p.canvas, .Strong, 48.0 * k, 31.5 * k, 180.0 * k, words, ink.text, 1.0)
+    }
+    for i in 0..shown.len() {
+        let x = 10.0 + (i % c).to_f32() * 236.0
+        let y = head + (i / c).to_f32() * 186.0
+        let on = i == pick
+        if on {
+            p.canvas.fill(float.paint.area(x * k, y * k, 236.0 * k, 186.0 * k), 12.0 * k, ink.text, 0.13)
+            p.canvas.fill(float.paint.area((x + 88.0) * k, (y + 181.0) * k, 60.0 * k, 3.0 * k), 1.5 * k, ink.accent, 1.0)
+        }
+        p.hits.push(Hit { place: float.paint.area(x, y, 236.0, 186.0), act: .Bring(shown[i].hwnd), round: 12.0 })
+        if faces[i].w > 0 { face_in(mut p.canvas, faces[i], (x + 12.0) * k, (y + 10.0) * k, 18.0 * k) }
+        let _ = t.draw(mut p.canvas, if on { .Strong } else { .Body }, (x + 38.0) * k, (y + 24.5) * k, 186.0 * k, titles[i], ink.text, if on { 1.0 } else { SOFT })
+        let (w, h) = fit(shown[i].w / k, shown[i].h / k, 212.0, 134.0)
+        p.glasses.push(Glass { thumb: shown[i].thumb, place: float.paint.area(x + 118.0 - w * 0.5, y + 38.0 + (138.0 - h) * 0.5, w, h) })
+    }
+    p
+}
+
+test "windows wrap into rows" {
+    assert tiles(3, 5) == (3, 1)
+    assert tiles(7, 5) == (5, 2)
+    assert tiles(0, 5) == (0, 0)
+}
+
+pub fn menu(title: str, face: float.paint.Canvas, rows: [(str, str, Act)], ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let tall: f32 = 46.0
+    for (icon, _, _) in rows { tall += if icon.is_empty() { 11.0 } else { 34.0 } }
+    let p = blank(232.0, tall, k)
+    if face.w > 0 { face_in(mut p.canvas, face, 13.0 * k, 11.0 * k, 20.0 * k) }
+    let _ = t.draw(mut p.canvas, if face.w > 0 { .Strong } else { .Small }, (if face.w > 0 { 40.0 } else { 14.0 }) * k, 25.5 * k, 172.0 * k, title, ink.text, if face.w > 0 { 1.0 } else { SOFT })
+    let y: f32 = 38.0
+    for (icon, words, act) in rows {
+        if icon.is_empty() { p.canvas.fill(float.paint.area(14.0 * k, ((y + 5.0) * k).floor(), 204.0 * k, 1.0), 0.0, ink.text, 0.09); y += 11.0; continue }
+        let rgb = if act is .Run(2) { if ink.light < 1.0 { 0xC4303C } else { 0xFF7A80 } } else { ink.text }
+        p.hits.push(Hit { place: float.paint.area(5.0, y, 222.0, 32.0), act, round: 9.0 })
+        let _ = t.draw(mut p.canvas, .Icon, 14.0 * k, (y + 22.5) * k, 20.0 * k, icon, rgb, 0.9)
+        let _ = t.draw(mut p.canvas, .Body, 41.0 * k, (y + 21.0) * k, 182.0 * k, words, rgb, 1.0)
+        y += 34.0
+    }
+    p
+}
+
+fn track(mut c: float.paint.Canvas, b: float.paint.Box2, v: f32, ink: Ink, k: f32) {
+    let y = (b.y + b.h * 0.5 - 2.0) * k
+    c.fill(float.paint.area(b.x * k, y, b.w * k, 4.0 * k), 2.0 * k, ink.text, 0.2)
+    if v > 0.004 { c.fill(float.paint.area(b.x * k, y, b.w * k * v, 4.0 * k), 2.0 * k, ink.accent, 1.0) }
+    c.dot((b.x + b.w * v) * k, y + 2.0 * k, 6.0 * k, ink.accent, 1.0)
+}
+
+pub fn choice(mut p: Page, words: str, x: f32, y: f32, w: f32, on: bool, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    p.canvas.fill(float.paint.area(x * k, y * k, w * k, 32.0 * k), 8.0 * k, if on { ink.fill } else { ink.text }, if on { 1.0 } else { 0.09 })
+    let tw = t.width(.Body, words)
+    let _ = t.draw(mut p.canvas, .Body, (x + w * 0.5) * k - tw * 0.5, (y + 21.0) * k, w * k, words, if on { ink.fill_text } else { ink.text }, 1.0)
+    p.hits.push(Hit { place: float.paint.area(x, y, w, 32.0), act })
+}
+
+fn lever(mut p: Page, x: f32, y: f32, on: bool, act: Act, ink: Ink, k: f32) {
+    p.canvas.fill(float.paint.area(x * k, y * k, 42.0 * k, 22.0 * k), 7.0 * k, if on { ink.accent } else { ink.text }, if on { 1.0 } else { 0.16 })
+    let at = if on { x + 22.0 } else { x + 3.0 }
+    p.canvas.fill(float.paint.area(at * k, (y + 3.0) * k, 17.0 * k, 16.0 * k), 5.0 * k, if on { ink.fill_text } else { ink.text }, if on { 1.0 } else { 0.75 })
+    p.hits.push(Hit { place: float.paint.area(x - 6.0, y - 5.0, 54.0, 32.0), act, round: 9.0 })
+}
+
+fn face_in(mut c: float.paint.Canvas, face: float.paint.Canvas, x: f32, y: f32, size: f32) {
+    let all = float.paint.area(0.0, 0.0, c.w.to_f32(), c.h.to_f32())
+    c.view(face, float.paint.area(0.0, 0.0, face.w.to_f32(), face.h.to_f32()), float.paint.area(x, y, size, size), 1.0, 0.0, all)
+}
+
+pub fn face_or_shape(mut c: float.paint.Canvas, faces: Map<str, float.paint.Canvas>, id: str, x: f32, y: f32, size: f32, ink: Ink, mut t: float.text.Type) needs { float.win.Win } {
+    let face = faces.lookup(id) ?? float.paint.Canvas {}
+    if face.w > 0 { face_in(mut c, face, x, y, size); return }
+    c.fill(float.paint.area(x, y, size, size), size * 0.26, ink.text, 0.13)
+    let style: float.text.Style = if size < t.width(.Icon, "\u{ECAA}") * 1.3 { .Tiny } else { .Icon }
+    let w = t.width(style, "\u{ECAA}")
+    let _ = t.draw(mut c, style, x + (size - w) * 0.5, y + size * 0.5 + w * 0.48, size, "\u{ECAA}", ink.text, 0.75)
+}
+
+pub fn windows_mark(mut c: float.paint.Canvas, x: f32, y: f32, size: f32) { windows_mark_faded(mut c, x, y, size, 1.0) }
+
+pub fn windows_mark_faded(mut c: float.paint.Canvas, x: f32, y: f32, size: f32, o: f32) {
+    let s = size * 0.46
+    for i in 0u64..4 { c.fill(float.paint.area(x + (i % 2).to_f32() * (size - s), y + (i / 2).to_f32() * (size - s), s, s), size * 0.05, [0x5CC8FFu32, 0x35A9F5, 0x2E9EF0, 0x0A78D6][i], o) }
+}
+
+pub fn chosen_face(mut p: Page, faces: Map<str, float.paint.Canvas>, id: str, words: str, x: f32, y: f32, w: f32, on: bool, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    p.canvas.fill(float.paint.area(x * k, y * k, w * k, 32.0 * k), 8.0 * k, if on { ink.accent } else { ink.text }, if on { 0.3 } else { 0.09 })
+    face_or_shape(mut p.canvas, faces, id, (x + 8.0) * k, (y + 6.0) * k, 20.0 * k, ink, mut t)
+    let _ = t.draw(mut p.canvas, if on { .Strong } else { .Body }, (x + 36.0) * k, (y + 21.0) * k, (w - 62.0) * k, words, ink.text, 1.0)
+    if on { let _ = t.draw(mut p.canvas, .Tiny, (x + w - 20.0) * k, (y + 20.0) * k, 14.0 * k, "\u{E73E}", ink.text, 1.0) }
+    p.hits.push(Hit { place: float.paint.area(x, y, w, 32.0), act })
+}
+
+pub fn days_in(year: u16, month: u16) -> u64 {
+    match month {
+        2 => if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 29 } else { 28 }
+        4 | 6 | 9 | 11 => 30
+        _ => 31
+    }
+}
+
+pub fn blanks(weekday: u16, day: u16, week: u8) -> u64 { ((weekday.to_u64() + (match week { 1 => 7, 2 => 8, _ => 6 })) % 7 + 42 - (day.to_u64() - 1)) % 7 }
+
+test "the month starts on the right day and has the right length" {
+    assert blanks(3, 30, 0) == 1
+    assert blanks(1, 1, 0) == 0
+    assert blanks(0, 1, 0) == 6
+    assert blanks(0, 1, 1) == 0
+    assert blanks(6, 1, 2) == 0
+    assert days_in(2028, 2) == 29
+    assert days_in(2100, 2) == 28
+    assert days_in(2026, 12) == 31
+}
+
+test "a preview keeps its shape and never grows past the window itself" {
+    let (w, h) = fit(1600.0, 900.0, 224.0, 132.0)
+    assert w == 224.0
+    assert h == 126.0
+    let (a, b) = fit(100.0, 50.0, 224.0, 132.0)
+    assert a == 100.0
+    assert b == 50.0
+}

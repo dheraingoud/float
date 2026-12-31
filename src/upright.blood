@@ -1,0 +1,153 @@
+/// Bars that stand on the left and right edges. Everything is placed by how far along the bar and how far in it is,
+/// and only turned into screen places at the end; pieces on a standing bar draw themselves narrow.
+namespace float.app
+
+fn App.stands(a: App) -> bool { a.look.sides != 0 }
+
+fn App.far(a: App) -> f32 { if a.stands() { a.floor } else { a.wide } }
+
+fn App.deep_(a: App) -> f32 { if a.stands() { a.wide } else { a.floor } }
+
+fn App.starts(a: App, top: bool) -> bool { if a.look.sides == 1 { !top } else { top } }
+
+fn App.turned(a: App, b: float.paint.Box2) -> float.paint.Box2 { if a.stands() { float.paint.area(b.y, b.x, b.h, b.w) } else { b } }
+
+fn App.along(a: App, x: f32, y: f32) -> (f32, f32) { if a.stands() { (y, x) } else { (x, y) } }
+
+fn App.inset(a: App, v: u64) -> f32 { if a.stands() { a.views[v].x } else { a.views[v].y } }
+
+fn App.piece_tall(a: App, p: float.layout.Piece) -> f32 {
+    let k = a.k()
+    match p {
+        .Start => 44.0 * k
+        .Apps => a.dock.count() * a.pitch + 8.0 * k
+        .Controls => (12.0 + 30.0 * (if a.level == 255 { 2.0 } else { 3.0 }) + (if a.desk_.ears.is_empty() { 0.0 } else { 30.0 }) + (if a.desk_.eyes.is_empty() { 0.0 } else { 30.0 })) * k
+        .Clock => (if a.date.is_empty() { 44.0 } else { 62.0 }) * k
+        .Limits => (if a.on_bar().is_empty() { 39.0 } else { 6.0 + 48.0 * a.on_bar().len().to_f32() }) * k
+        .Devices => (8.0 + 30.0 * std.num.max(powered(a.devices).len(), 1).to_f32()) * k
+        .Desktops => (18.0 + 13.0 * a.desks.to_f32() + 11.0) * k
+        .Network => 74.0 * k
+        .Tray => a.tray_size() * k + 6.0 * k
+        .Ask | .Desktop | .Language | .Wallpaper | .Music | .Greeting | .Agents => 42.0 * k
+        .Bin => if a.binned == 0 { 42.0 * k } else { 54.0 * k }
+        _ => 56.0 * k
+    }
+}
+
+fn App.centred(mut a: App, v: u64, style: float.text.Style, x: f32, y: f32, words: str, rgb: u32, o: f32) needs { float.win.Win } {
+    let w = a.type_.width(style, words)
+    let _ = a.type_.draw(mut a.views[v].frame, style, x - w * 0.5, y, a.high.x * a.k(), words, rgb, o)
+}
+
+fn App.cell_ring(mut a: App, v: u64, x: f32, y: f32, share: f32, icon: str, words: str, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    a.views[v].frame.ring(x, y - 8.0 * k, 11.0 * k, 2.6 * k, share, if share > 0.9 { 0xE5636B } else if share > 0.8 { 0xF5B83D } else { ink.accent }, ink.text, o)
+    a.centred(v, .Tiny, x, y - 4.2 * k, icon, ink.text, 0.85 * o)
+    a.centred(v, .Small, x, y + 19.0 * k, words, ink.text, 0.9 * o)
+}
+
+fn App.cell_fact(mut a: App, v: u64, x: f32, y: f32, icon: str, words: str, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    a.centred(v, .Icon, x, y - 1.0 * k, icon, ink.text, 0.95 * o)
+    a.centred(v, .Small, x, y + 18.0 * k, words, ink.text, 0.9 * o)
+}
+
+fn App.draw_standing(mut a: App, v: u64, p: float.layout.Piece, row: f32, fade: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let s = a.slots[p.index()]
+    let o = float.paint.clamp01(s.o.x) * fade
+    let from_ = s.x + s.dx.x
+    let x = row + a.high.x * k * 0.5 + s.dy.x
+    let y = from_ + s.w.x * 0.5
+    let g = a.glow[p.index()].x
+    if g > 0.01 && !(p is .Apps) { a.views[v].frame.fill(float.paint.area(x - 17.0 * k, from_ + 2.0 * k, 34.0 * k, s.w.x - 4.0 * k), 8.0 * k, ink.text, 0.08 * g * o) }
+    match p {
+        .Apps => a.draw_apps(v, from_ + 4.0 * k, x, o)
+        .Start => float.panel.windows_mark_faded(mut a.views[v].frame, x - 9.45 * k, y - 9.45 * k, 18.9 * k, o)
+        .Clock => {
+            let parts = a.time.split(" ")[0].split(":")
+            let base = if a.date.is_empty() { y + 1.0 * k } else { y - 9.0 * k }
+            a.centred(v, .Strong, x, base - 2.0 * k, parts[0], ink.text, o)
+            a.centred(v, .Strong, x, base + 14.0 * k, if parts.len() > 1 { parts[1] } else { "" }, ink.text, o)
+            if !a.date.is_empty() { a.centred(v, .Small, x, base + 32.0 * k, float.status.day_as("ddd d", a.look.tongue), ink.text, 0.65 * o) }
+        }
+        .Controls => {
+            let icons: Vec<str> = []
+            if !a.desk_.eyes.is_empty() { icons.push("\u{E714}") }
+            if !a.desk_.ears.is_empty() { icons.push("\u{E720}") }
+            let warm = icons.len()
+            icons.push(float.status.net_icon(a.online))
+            icons.push(float.sound.icon(a.volume, a.quiet))
+            if a.level != 255 { icons.push(float.status.battery_icon(a.level, a.charging)) }
+            for n in 0..icons.len() { a.centred(v, .Icon, x, from_ + (27.0 + 30.0 * n.to_f32()) * k, icons[n], if n < warm { ink.accent } else { ink.text }, 0.95 * o) }
+        }
+        .Music => for n in 0..5 {
+            let h = (4.0 + 18.0 * a.bars[n * 2]) * k
+            a.views[v].frame.fill(float.paint.area(x + (n.to_f32() * 6.0 - 14.0) * k, y + 10.0 * k - h, 3.6 * k, h), 1.8 * k, ink.accent, o)
+        }
+        .Memory => { let share = a.load.used / std.num.max(a.load.total, 0.1); a.cell_ring(v, x, y, share, "\u{E950}", "${(share * 100.0 + 0.5).to_u64()}%", o) }
+        .Processor => a.cell_ring(v, x, y, a.load.cpu, "\u{E950}", "${(a.load.cpu * 100.0 + 0.5).to_u64()}%", o)
+        .Graphics => a.cell_ring(v, x, y, a.load.card, "\u{E7F4}", "${(a.load.card * 100.0 + 0.5).to_u64()}%", o)
+        .Disk => a.cell_ring(v, x, y, 1.0 - a.load.disk_free / std.num.max(a.load.disk_total, 0.1), "\u{EDA2}", "${a.load.disk_free.to_u64()} GB", o)
+        .Network => for (i, icon, speed, rgb) in [(0u64, "\u{E74B}", a.load.down, ink.accent), (1, "\u{E74A}", a.load.up, 0x4ADE80u32)] {
+            let at = from_ + (17.0 + 34.0 * i.to_f32()) * k
+            let words = float.load.flow(speed, a.look.bits).split(" ")
+            a.centred(v, .Tiny, x - 12.0 * k, at + 3.0 * k, icon, rgb, o)
+            a.centred(v, .Small, x + 5.0 * k, at + 4.0 * k, words[0], ink.text, o)
+            a.centred(v, .Small, x, at + 18.0 * k, if words.len() > 1 { words[1] } else { "" }, ink.text, 0.6 * o)
+        }
+        .Limits => {
+            let all = a.on_bar()
+            if all.is_empty() { a.views[v].frame.ring(x, y, 11.0 * k, 2.4 * k, 0.0, ink.accent, ink.text, o) }
+            for n in 0..all.len() { a.draw_mark(v, all[n], x, from_ + (15.0 + 48.0 * n.to_f32()) * k, 17.0 * k, o); a.draw_rings(v, all[n], x, from_ + (38.0 + 48.0 * n.to_f32()) * k, o) }
+        }
+        .Devices => {
+            let all = powered(a.devices)
+            if all.is_empty() { a.centred(v, .Icon, x, y + 6.0 * k, "\u{E702}", ink.text, 0.6 * o) }
+            for i in 0..all.len() {
+                let at = from_ + (19.0 + 30.0 * i.to_f32()) * k
+                let b = (all[i].battery ?? 0).to_f32() / 100.0
+                a.views[v].frame.ring(x, at, 11.5 * k, 2.6 * k, b, if b < 0.2 { 0xE5484D } else { ink.accent }, ink.text, o)
+                a.centred(v, .Tiny, x, at + 3.8 * k, device_icon(all[i].name), ink.text, o)
+            }
+        }
+        .Desktops => {
+            let at = from_ + 9.0 * k
+            for i in 0..a.desks {
+                let on = i == a.desk
+                let h = if on { 18.0 * k } else { 7.0 * k }
+                a.views[v].frame.fill(float.paint.area(x - 2.5 * k, at, 5.0 * k, h), 2.0 * k, if on { ink.accent } else { ink.text }, if on { o } else { 0.4 * o })
+                at += h + 6.0 * k
+            }
+        }
+        .Weather => {
+            if !a.sky.known { a.centred(v, .Icon, x, y + 6.0 * k, if a.texts.town.is_empty() { "\u{E707}" } else { "\u{E753}" }, ink.text, 0.75 * o); return }
+            float.weather.draw(mut a.views[v].frame, a.sky.sky, a.sky.day, x - 11.0 * k, y - 21.0 * k, 22.0 * k, float.panel.cloud(ink), o)
+            a.centred(v, .Strong, x, y + 19.0 * k, "${a.sky.degrees}°", ink.text, o)
+        }
+        .Agents => {
+            let all = a.world.seen()
+            let face = if all.is_empty() { float.paint.Canvas {} } else { a.faces.lookup(float.panel.mark_of(all[0].app)) ?? float.paint.Canvas {} }
+            if face.w == 0 { a.centred(v, .Icon, x, y + 6.0 * k, "\u{E99A}", ink.text, 0.9 * o); return }
+            let b = float.paint.area(x - 11.0 * k, y - 11.0 * k, 22.0 * k, 22.0 * k)
+            a.views[v].frame.view(face, float.paint.area(0.0, 0.0, face.w.to_f32(), face.h.to_f32()), b, o, 0.0, b)
+            for one in all { if one.mood is .Waiting { a.views[v].frame.dot(x + 9.0 * k, y + 9.0 * k, 4.5 * k, 0xF5B83D, o); break } }
+        }
+        .ScreenTime => { let m = a.diary.screen.total(a.desk_.told / 1440) / 60; a.cell_fact(v, x, y, "\u{E916}", "${m / 60}:${if m % 60 < 10 { "0" } else { "" }}${m % 60}", o) }
+        .GitHub => a.cell_fact(v, x, y, "\u{E943}", if a.squares.is_empty() { "–" } else { "${a.squares[a.squares.len() - 1].count}" }, o)
+        .Bin => if a.binned == 0 { a.centred(v, .Icon, x, y + 6.5 * k, "\u{E74D}", ink.text, 0.95 * o) } else { a.cell_fact(v, x, y, "\u{E74D}", "${a.binned}", o) }
+        .Greeting => a.centred(v, .Icon, x, y + 6.5 * k, "\u{E76E}", ink.text, 0.95 * o)
+        .Wallpaper => a.centred(v, .Icon, x, y + 6.5 * k, "\u{E91B}", ink.text, 0.95 * o)
+        .Tray => a.draw_tray(v, from_ + 3.0 * k, x, o)
+        .Ask => a.centred(v, .Icon, x, y + 6.5 * k, if a.ask.busy { "\u{E712}" } else { "\u{E8BD}" }, ink.accent, o)
+        .Language | .Desktop => a.draw_small(v, p, x - s.w.x * 0.5, s.w.x, y, o)
+    }
+}
+
+test "a standing bar trades across for along" {
+    let b = float.paint.area(1.0, 2.0, 30.0, 40.0)
+    assert float.paint.area(b.y, b.x, b.h, b.w).w == 40.0
+}

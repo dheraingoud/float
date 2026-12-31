@@ -1,0 +1,231 @@
+/// The small pieces: weather, graphics card, virtual desktops, show desktop, keyboard language, and typing into settings.
+namespace float.app
+
+const DESKS: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops"
+const MINE: u64 = 0xFFFF_FFFF_8000_0001
+const SKY_MS: u64 = 1_200_000
+
+fn App.watch_small(mut a: App) needs { float.win.Win, float.shell.Ole } {
+    if a.writing == .Some(.Town) && a.typed_at != 0 && a.now > a.typed_at + 900 && a.draft.trim().len() > 1 && a.draft.trim() != a.texts.town {
+        a.texts.town = a.draft.trim()
+        a.changed = true
+        a.look_up()
+    }
+    if (a.shown.holds(.Weather) || a.edit) && !a.texts.town.is_empty() && a.now >= a.sky_next {
+        a.sky_next = a.now + SKY_MS
+        a.errands.push(.Weather { town: a.texts.town.clone(), hot: a.look.hot, air: a.look.air })
+    }
+    if a.beats % 10 == 0 { a.watch_guests() }
+    if a.beats % 2 == 0 { a.load.graphics(a.shown.holds(.Graphics) && !a.hidden && a.up.x > 0.05); if a.shown.holds(.Graphics) && a.beats % 6 == 0 { a.load.warm() }; if a.shown.holds(.Graphics) && a.up.x > 0.05 { a.stale = true } }
+    if a.shown.holds(.Desktops) { a.read_desks() }
+    if a.shown.holds(.Language) {
+        let id: u32 = 0
+        let layout = float.win.Win.layout_of(float.win.Win.owner_process(float.win.Win.foreground(), mut id))
+        let out: [u16; 12] = [0; 12]
+        let n = float.win.Win.locale((layout & 0xFFFF).to_u32(), 0x59, mut out, 12)
+        let words = float.win.text(out, n - 1).upper()
+        if n > 1 && words != a.tongue { a.tongue = words; a.stale = true }
+    }
+}
+
+fn App.look_up(mut a: App) {
+    a.sky = .{}
+    a.look_again()
+}
+
+fn App.look_again(mut a: App) {
+    a.sky_next = 0
+    a.sky_miss = 0
+    a.sky_bad = .None
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.take_sky(mut a: App, town: str, got: float.weather.Answer) {
+    if town != a.texts.town { return }
+    match got {
+        .Sky(s) => { a.sky = s.clone(); a.sky_miss = 0; a.sky_bad = .None }
+        .Not(why) => {
+            a.sky_bad = why
+            a.sky_next = a.now + (if why is .NoTown { SKY_MS } else { float.weather.patience(a.sky_miss) })
+            if a.sky_miss < 9 { a.sky_miss += 1 }
+        }
+    }
+    if a.edit { a.page_stale = true }
+}
+
+fn App.sky_words(a: App) -> str {
+    if a.texts.town.is_empty() { return "Shows the weather there on the bar" }
+    match a.sky_bad {
+        .NoTown => "No town is called that"
+        .NoAnswer => "No answer from the weather service, trying again"
+        .None => if a.sky.known { "${a.sky.town}, ${a.sky.degrees}°, ${float.weather.words(a.sky.sky).lower()}" } else { "Asking for the weather" }
+    }
+}
+
+fn App.read_desks(mut a: App) needs { float.win.Win } {
+    let all: Vec<u8> = Vec.filled(1024, 0)
+    let size: u32 = 1024
+    if float.win.Win.registry_raw(MINE, float.win.wide(DESKS), float.win.wide("VirtualDesktopIDs"), 8, 0, mut all, mut size) != 0 { return }
+    let now: Vec<u8> = Vec.filled(16, 0)
+    let room: u32 = 16
+    let _ = float.win.Win.registry_raw(MINE, float.win.wide(DESKS), float.win.wide("CurrentVirtualDesktop"), 8, 0, mut now, mut room)
+    let n = std.num.min(size.to_u64() / 16, 12)
+    let at: u64 = 0
+    for i in 0..n {
+        let same = true
+        for j in 0..16 { if all[i * 16 + j] != now[j] { same = false } }
+        if same { at = i }
+    }
+    if n != a.desks || at != a.desk { a.desks = std.num.max(n, 1); a.desk = at; a.stale = true }
+}
+
+fn App.next_desk(mut a: App, on: bool) needs { float.win.Win } {
+    float.win.Win.key(0x11, 0, 0, 0)
+    tap(0x5B, if on { 0x27 } else { 0x25 })
+    float.win.Win.key(0x11, 0, 2, 0)
+}
+
+fn App.press_small(mut a: App, p: float.layout.Piece) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.shut()
+    match p {
+        .Desktop => tap(0x5B, 0x44)
+        .Language => tap(0x5B, 0x20)
+        .Desktops => {
+            let k = a.k()
+            let at = (a.mouse.x - a.slots[p.index()].x - 9.0 * k) / (13.0 * k)
+            let to = if at < 0.0 { 0 } else { std.num.min(at.to_u64(), a.desks - 1) }
+            if to == a.desk { tap(0x5B, 0x09) }
+            for _ in to..a.desk { a.next_desk(false) }
+            for _ in a.desk..to { a.next_desk(true) }
+        }
+        _ => {}
+    }
+}
+
+fn App.draw_small(mut a: App, v: u64, p: float.layout.Piece, left: f32, wide: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    match p {
+        .Weather => {
+            let words = if a.sky.known { "${a.sky.degrees}°" } else if a.texts.town.is_empty() { "Town" } else { "–" }
+            let w = a.type_.width(.Strong, words)
+            let x = left + (wide - w - 28.0 * k) * 0.5
+            if a.sky.known { float.weather.draw(mut a.views[v].frame, a.sky.sky, a.sky.day, x, mid - 11.0 * k, 22.0 * k, float.panel.cloud(ink), o) } else { a.centred(v, .Icon, x + 11.0 * k, mid + 6.0 * k, if a.texts.town.is_empty() { "\u{E707}" } else { "\u{E753}" }, ink.text, 0.75 * o) }
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 28.0 * k, mid + 5.0 * k, 60.0 * k, words, ink.text, o)
+        }
+        .Graphics => a.draw_ring(v, a.load.card, if a.load.heat > 0.0 { "${(a.load.card * 100.0 + 0.5).to_u64()}%  ${a.load.heat.to_u64()}°" } else { "${(a.load.card * 100.0 + 0.5).to_u64()}%" }, left, wide, mid, o)
+        .Language => {
+            let words = a.tongue.clone()
+            let w = a.type_.width(.Strong, words)
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, left + (wide - w) * 0.5, mid + 5.0 * k, wide, words, ink.text, o)
+        }
+        .Desktop => {
+            a.views[v].frame.rim(float.paint.area((left + wide * 0.5 - 8.0 * k).floor(), (mid - 6.0 * k).floor(), 16.0 * k, 12.0 * k), 2.5 * k, ink.text, 0.9 * o)
+            a.views[v].frame.fill(float.paint.area(left + wide * 0.5 - 8.0 * k, mid + 3.0 * k, 16.0 * k, 3.0 * k), 1.4 * k, ink.accent, o)
+        }
+        .Desktops => {
+            let x = left + 9.0 * k
+            for i in 0..a.desks {
+                let on = i == a.desk
+                let w = if on { 18.0 * k } else { 7.0 * k }
+                a.views[v].frame.fill(float.paint.area(x, mid - 2.5 * k, w, 5.0 * k), 2.0 * k, if on { ink.accent } else { ink.text }, if on { o } else { 0.4 * o })
+                x += w + 6.0 * k
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn App.finished(mut a: App, move done: float.chores.Done) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match move done {
+        .Radios(s) => a.radio = s
+        .Fresh(r) => if r is .Some(one) { a.release = one.clone(); a.tell(.{ icon: "\u{E777}", title: "Float ${one.version} is ready", body: "You have ${float.updates.VERSION}", button: "Update", act: .Own(5) }, 20_000) }
+        .Fetched(file) => if file.is_empty() { a.say("The new version could not be fetched whole, so nothing changed") } else { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(file), float.win.wide("install"), 0, 0); a.quit = true }
+        .Tasks(all) => { a.tasks = all.clone(); a.page_stale = true }
+        .Lamps(all) => { a.lamps = all.clone(); a.page_stale = true }
+        .Mark { word, canvas } => a.faces.insert("mark|$word", canvas.clone())
+        .Clip(got) => if got is .Some(item) { a.keep(item) }
+        .Glance { file, big, canvas } => if big { if a.desk_.big_of == file { a.desk_.big = canvas.clone() } } else { a.faces.insert(file.clone(), squared(canvas)) }
+        .Words(w) => if w.is_empty() { a.say("No text in this picture") } else { float.clipboard.put(a.main_window(), w); a.keep(float.kept.Item { text: w.clone(), at: minutes_now() }); a.say("The text is copied") }
+        .Calendar(all) => a.desk_.feeds = all.clone()
+        .Index { files, games } => { a.start.files = files.clone(); a.start.games = games.clone() }
+        .Agents { found, plugged, status, trouble } => { a.listens = status; a.agents = found.clone(); a.plugged = plugged.clone(); a.trouble = trouble.clone(); if a.edit { a.page_stale = true } }
+        .Limits(all) => a.take_limits(all)
+        .Squares(all) => a.squares = all.clone()
+        .Walls(all) => a.take_walls(all)
+        .Lyrics(all) => a.lyrics = all.clone()
+        .Latest(all) => { a.start.latest = all.clone(); a.ask_start() }
+        .News(all) => a.take_news(all)
+        .Listing { folder, names } => a.take_listing(folder, names)
+        .Nothing => {}
+        .Networks(n) => a.networks = move n
+        .Devices(d) => a.devices = move d
+        .Weather { town, got } => a.take_sky(town, got)
+    }
+    if a.open is .Piece(_) | .Kept | .Notice { a.page_stale = true }
+    a.stale = true
+}
+
+fn App.write(mut a: App, f: float.prefs.Field) needs { float.win.Win } {
+    if a.writing == .Some(f) { return }
+    a.stop_writing()
+    a.writing = .Some(f)
+    a.draft = if f is .Find { a.sought.clone() } else { a.texts.get(f) }
+    a.typed_at = 0
+    if !a.ours(float.win.Win.foreground()) { a.before = float.win.Win.foreground() }
+    a.take_focus()
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.typed_text(mut a: App, unit: u16) needs { float.win.Win } {
+    if a.writing is .None || unit == 13 || unit == 27 { return }
+    a.draft = edited(a.draft, unit, if unit == 22 { float.clipboard.get(a.main_window()) } else { "" })
+    if a.writing == .Some(.Folder) && a.start.menu is .Some(c) {
+        let n = std.num.parse_u64(c.id) catch { _ => return }
+        if n < a.start.slots.len() && !a.draft.trim().is_empty() { a.start.slots[n].name = a.draft.trim(); a.start.menu = .Some(float.start.Cell { kind: .Folder, name: a.draft.clone(), id: c.id.clone() }); a.changed = true }
+    }
+    a.typed_at = a.now
+    if a.writing == .Some(.Find) { a.sought = a.draft.clone(); a.slip = REST }
+    a.page_stale = true
+    a.stale = true
+}
+
+pub fn edited(text: str, unit: u16, pasted: str) -> str {
+    let out = text.clone()
+    if unit == 8 {
+        let last: u64 = 0
+        for i in 0..out.len() { if out.is_char_boundary(i) { last = i } }
+        return out[0..last].clone()
+    }
+    if unit == 127 { return "" }
+    if unit == 22 { out.push(pasted) } else if unit >= 32 && !(unit >= 0xD800 && unit < 0xE000) { out.push(std.utf16.utf16_to_utf8_lossy([unit])) }
+    out
+}
+
+fn App.stop_writing(mut a: App) needs { float.win.Win } {
+    let .Some(f) = a.writing else { return }
+    a.writing = .None
+    let words = a.draft.trim()
+    a.draft = ""
+    if !(f is .Find | .Add | .Plan | .Clock | .Folder) && words != a.texts.get(f) {
+        a.texts.put(f, words)
+        a.changed = true
+        if f is .GitHub { a.squares.clear(); a.squares_at = 0 }
+        if f is .Drive { a.load.drive = words.clone() }
+        if f is .Limits { a.limits_at = 0 }
+        if f is .Calendar { a.desk_.feeds.clear(); a.desk_.feeds_at = 0 }
+        if f is .Town { a.look_up() }
+    }
+    if !a.edit { a.give_back() }
+    a.page_stale = true
+    a.stale = true
+}
+
+test "typing edits text a letter at a time" {
+    assert edited("ab", 'c', "") == "abc"
+    assert edited("aé", 8, "") == "a"
+    assert edited("abc def", 127, "") == ""
+    assert edited("a", 22, "bc") == "abc"
+}

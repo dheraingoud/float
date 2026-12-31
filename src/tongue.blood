@@ -1,0 +1,533 @@
+/// Float in other languages. One line for each phrase: English, German, Spanish, French, Portuguese, Hindi, Japanese, Chinese, Arabic, Hebrew.
+/// A # stands for any number. Lines in ~/.float/words.txt, written as English|yours, are added on top.
+namespace float.tongue
+
+pub const NAMES: [str; 11] = ["As Windows", "English", "Deutsch", "Español", "Français", "Português", "हिन्दी", "日本語", "中文", "العربية", "עברית"]
+
+pub fn from_right(n: u8) -> bool { n == 9 || n == 10 }
+
+pub fn of_windows(id: u32) -> u8 { match id & 1023 { 7 => 2, 10 => 3, 12 => 4, 22 => 5, 57 => 6, 17 => 7, 4 => 8, 1 => 9, 13 => 10, _ => 1 } }
+
+pub fn words(n: u8, own: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    if n >= 2 && n <= 10 { for line in TABLE.split("\n") { let cells = line.split("|"); if cells.len() == 10 { out.insert(cells[0].clone(), cells[n.to_u64() - 1].clone()) } } }
+    for line in own.split("\n") { let cells = line.trim().split("|"); if cells.len() == 2 && !cells[1].is_empty() { out.insert(cells[0].clone(), cells[1].clone()) } }
+    out
+}
+
+fn is_digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+pub fn turn(all: Map<str, str>, text: str) -> Option<str> {
+    if all.lookup(text) is .Some(w) { return .Some(w) }
+    if text.len() > 90 { return .None }
+    let numbers: Vec<str> = []
+    let shape = ""
+    let digits = ""
+    for c in text.chars() {
+        if is_digit(c) { std.text.push_char(mut digits, c); continue }
+        if !digits.is_empty() { numbers.push(digits.clone()); digits = ""; shape.push("#") }
+        std.text.push_char(mut shape, c)
+    }
+    if !digits.is_empty() { numbers.push(digits.clone()); shape.push("#") }
+    if numbers.is_empty() { return .None }
+    let found = all.lookup(shape) ?? return .None
+    let out = ""
+    let n: u64 = 0
+    for c in found.chars() { if c == '#' && n < numbers.len() { out.push(numbers[n]); n += 1 } else { std.text.push_char(mut out, c) } }
+    .Some(out)
+}
+
+test "phrases are turned, with their numbers kept" {
+    let de = words(2, "")
+    assert turn(de, "Settings") == .Some("Einstellungen")
+    assert turn(de, "resets in 2h 14m") == .Some("neu in 2 h 14 min")
+    assert turn(de, "My own window") is .None
+    assert turn(words(1, ""), "Settings") is .None
+    assert turn(words(1, "Settings|Instellingen"), "Settings") == .Some("Instellingen")
+    assert of_windows(0x0407) == 2 && of_windows(0x4009) == 1 && of_windows(0x0439) == 6
+}
+
+test "every phrase has all languages and keeps its numbers" {
+    for line in TABLE.split("\n") {
+        let cells = line.split("|")
+        assert cells.len() == 10
+        for c in cells { assert !c.is_empty() && c.split("#").len() == cells[0].split("#").len() }
+    }
+}
+
+const TABLE: str = r#"On|Ein|Sí|Activé|Ligado|चालू|オン|开|تشغيل|פועל
+Off|Aus|No|Désactivé|Desligado|बंद|オフ|关|إيقاف|כבוי
+Sound|Ton|Sonido|Son|Som|ध्वनि|サウンド|声音|الصوت|צליל
+Apps|Apps|Apps|Applis|Apps|ऐप्स|アプリ|应用|التطبيقات|יישומים
+Nothing playing|Es läuft nichts|No suena nada|Rien en lecture|Nada tocando|कुछ नहीं चल रहा|再生していません|没有播放|لا شيء قيد التشغيل|לא מתנגן כלום
+Where are you?|Wo bist du?|¿Dónde estás?|Où êtes-vous ?|Onde você está?|आप कहाँ हैं?|場所はどこですか|你在哪里？|أين أنت؟|איפה אתם?
+Add your town in Settings, under Weather|Trage deinen Ort in den Einstellungen unter Wetter ein|Añade tu ciudad en Ajustes, en Tiempo|Ajoutez votre ville dans Réglages, sous Météo|Adicione sua cidade em Ajustes, em Tempo|सेटिंग्स में मौसम के नीचे अपना शहर जोड़ें|設定の「天気」で町を追加|在设置的“天气”中添加城市|أضف مدينتك في الإعدادات ضمن الطقس|הוסיפו את העיר בהגדרות, תחת מזג אוויר
+Feels|Gefühlt|Sensación|Ressenti|Sensação|महसूस|体感|体感|المحسوسة|מרגיש
+Wind|Wind|Viento|Vent|Vento|हवा|風|风|الرياح|רוח
+Humidity|Feuchte|Humedad|Humidité|Umidade|नमी|湿度|湿度|الرطوبة|לחות
+Air|Luft|Aire|Air|Ar|हवा|空気|空气|الهواء|אוויר
+Now|Jetzt|Ahora|Maintenant|Agora|अभी|今|现在|الآن|עכשיו
+Today|Heute|Hoy|Aujourd’hui|Hoje|आज|今日|今天|اليوم|היום
+Month|Monat|Mes|Mois|Mês|महीना|月|月|شهر|חודש
+Copied|Kopiert|Copiado|Copié|Copiado|कॉपी किया|コピー|已复制|المنسوخات|הועתק
+News|Neues|Avisos|Nouvelles|Avisos|सूचनाएँ|通知|通知|الإشعارات|התראות
+To do|Aufgaben|Tareas|À faire|Tarefas|काम|やること|待办|المهام|משימות
+Focus|Fokus|Concentración|Concentration|Foco|फ़ोकस|集中|专注|تركيز|ריכוז
+Break|Pause|Pausa|Pause|Pausa|विराम|休憩|休息|استراحة|הפסקה
+Stopwatch|Stoppuhr|Cronómetro|Chronomètre|Cronômetro|स्टॉपवॉच|ストップウォッチ|秒表|ساعة إيقاف|שעון עצר
+All day|Ganztägig|Todo el día|Toute la journée|O dia todo|पूरा दिन|終日|全天|طوال اليوم|כל היום
+Nothing for today|Heute steht nichts an|Nada para hoy|Rien pour aujourd’hui|Nada para hoje|आज कुछ नहीं|今日の予定はありません|今天没有安排|لا شيء لليوم|אין דבר להיום
+Nothing on this day|An diesem Tag nichts|Nada este día|Rien ce jour-là|Nada neste dia|इस दिन कुछ नहीं|この日は予定なし|这天没有安排|لا شيء في هذا اليوم|אין דבר ביום זה
+Lunch tomorrow 13:00, 10 min tea, or a to-do|Lunch tomorrow 13:00, 10 min tea oder eine Aufgabe|Lunch tomorrow 13:00, 10 min tea o una tarea|Lunch tomorrow 13:00, 10 min tea ou une tâche|Lunch tomorrow 13:00, 10 min tea ou uma tarefa|Lunch tomorrow 13:00, 10 min tea या कोई काम|Lunch tomorrow 13:00、10 min tea、またはやること|Lunch tomorrow 13:00、10 min tea 或待办|Lunch tomorrow 13:00، ‏10 min tea، أو مهمة|Lunch tomorrow 13:00, ‏10 min tea, או משימה
+What you copy waits here|Was du kopierst, wartet hier|Lo que copies espera aquí|Ce que vous copiez attend ici|O que você copia espera aqui|जो कॉपी करेंगे वह यहाँ रहेगा|コピーしたものがここに残ります|复制的内容会留在这里|ما تنسخه ينتظر هنا|מה שתעתיקו מחכה כאן
+See everything|Alles ansehen|Ver todo|Tout voir|Ver tudo|सब देखें|すべて見る|查看全部|عرض الكل|הצגת הכול
+Nothing new|Nichts Neues|Nada nuevo|Rien de nouveau|Nada novo|कुछ नया नहीं|新着なし|没有新内容|لا جديد|אין חדש
+Clear all|Alle löschen|Borrar todo|Tout effacer|Limpar tudo|सब हटाएँ|すべて消去|全部清除|مسح الكل|ניקוי הכול
+Search what you copied|In Kopiertem suchen|Buscar en lo copiado|Chercher dans les copies|Buscar no que copiou|कॉपी किए में खोजें|コピーしたものを検索|搜索复制内容|ابحث فيما نسخته|חיפוש במה שהועתק
+All|Alle|Todo|Tout|Tudo|सब|すべて|全部|الكل|הכול
+Pictures|Bilder|Imágenes|Images|Imagens|चित्र|画像|图片|الصور|תמונות
+Texts|Texte|Textos|Textes|Textos|टेक्स्ट|テキスト|文本|النصوص|טקסטים
+Files|Dateien|Archivos|Fichiers|Arquivos|फ़ाइलें|ファイル|文件|الملفات|קבצים
+Paste|Einfügen|Pegar|Coller|Colar|पेस्ट करें|貼り付け|粘贴|لصق|הדבקה
+Working|Arbeitet|Trabajando|Au travail|Trabalhando|काम कर रहा है|作業中|工作中|يعمل|עובד
+Needs you|Braucht dich|Te necesita|A besoin de vous|Precisa de você|आपकी ज़रूरत है|確認が必要|需要你|يحتاج إليك|צריך אתכם
+Stopped by an error|Durch Fehler gestoppt|Detenido por un error|Arrêté par une erreur|Parou com um erro|त्रुटि से रुका|エラーで停止|因错误停止|توقف بسبب خطأ|נעצר בשגיאה
+Done|Fertig|Listo|Terminé|Pronto|हो गया|完了|完成|تم|סיום
+Agents|Agenten|Agentes|Agents|Agentes|एजेंट|エージェント|智能体|الوكلاء|סוכנים
+Deny|Ablehnen|Denegar|Refuser|Negar|मना करें|拒否|拒绝|رفض|דחייה
+Allow|Erlauben|Permitir|Autoriser|Permitir|अनुमति दें|許可|允许|سماح|אישור
+Read it there|Dort lesen|Leerlo allí|Lire là-bas|Ler lá|वहाँ पढ़ें|そちらで読む|到那里查看|اقرأه هناك|לקרוא שם
+Nobody is working right now|Gerade arbeitet niemand|Nadie trabaja ahora|Personne ne travaille|Ninguém trabalhando agora|अभी कोई काम नहीं कर रहा|今は誰も作業していません|现在没有智能体在工作|لا أحد يعمل الآن|אף אחד לא עובד כרגע
+No agent is connected yet|Noch kein Agent verbunden|Aún no hay agentes conectados|Aucun agent connecté|Nenhum agente conectado|अभी कोई एजेंट जुड़ा नहीं|エージェント未接続|尚未连接智能体|لا يوجد وكيل متصل بعد|אין עדיין סוכן מחובר
+AI limits|KI-Limits|Límites de IA|Limites IA|Limites de IA|AI सीमाएँ|AIの上限|AI 限额|حدود الذكاء الاصطناعي|מגבלות AI
+what is left|was übrig ist|lo que queda|ce qui reste|o que resta|जो बचा है|残り|剩余|المتبقي|מה שנשאר
+and # more|und # weitere|y # más|et # de plus|e mais #|और # और|ほか#件|还有 # 个|و # أخرى|ועוד #
+No plan has reported yet|Noch kein Tarif gemeldet|Ningún plan ha informado aún|Aucun forfait signalé|Nenhum plano informou ainda|अभी किसी प्लान की जानकारी नहीं|まだプランの情報がありません|尚无套餐信息|لم ترد أي خطة بعد|אין עדיין נתוני תוכנית
+Session|Sitzung|Sesión|Session|Sessão|सत्र|セッション|会话|الجلسة|סשן
+Week|Woche|Semana|Semaine|Semana|सप्ताह|週|周|الأسبوع|שבוע
+Balance|Guthaben|Saldo|Solde|Saldo|शेष|残高|余额|الرصيد|יתרה
+resets in #m|neu in # Min.|se renueva en # min|se renouvelle dans # min|renova em # min|# मिनट में रीसेट|#分後にリセット|# 分钟后重置|يتجدد خلال # د|מתאפס בעוד # דק׳
+resets in #h #m|neu in # h # min|se renueva en # h # min|se renouvelle dans # h # min|renova em # h # min|# घं # मि में रीसेट|#時間#分後にリセット|# 小时 # 分后重置|يتجدد خلال # س # د|מתאפס בעוד # ש׳ # דק׳
+resets in #d #h|neu in # T # h|se renueva en # d # h|se renouvelle dans # j # h|renova em # d # h|# दिन # घं में रीसेट|#日#時間後にリセット|# 天 # 小时后重置|يتجدد خلال # ي # س|מתאפס בעוד # י׳ # ש׳
+as of #h #m ago|Stand vor # h # min|hace # h # min|il y a # h # min|há # h # min|# घं # मि पहले|#時間#分前の値|# 小时 # 分前|قبل # س # د|לפני # ש׳ # דק׳
+as of #m ago|Stand vor # Min.|hace # min|il y a # min|há # min|# मिनट पहले|#分前の値|# 分钟前|قبل # د|לפני # דק׳
+as of #d #h ago|Stand vor # T # h|hace # d # h|il y a # j # h|há # d # h|# दिन # घं पहले|#日#時間前の値|# 天 # 小时前|قبل # ي # س|לפני # י׳ # ש׳
+Week: at this pace runs out in #d #h|Woche: reicht so noch # T # h|Semana: a este ritmo se acaba en # d # h|Semaine : à ce rythme, fini dans # j # h|Semana: neste ritmo acaba em # d # h|सप्ताह: इस गति से # दिन # घं में ख़त्म|週: このペースだと#日#時間で終了|本周：照此速度 # 天 # 小时后用完|الأسبوع: ينفد خلال # ي # س بهذا المعدل|שבוע: בקצב הזה ייגמר בעוד # י׳ # ש׳
+Week: at this pace runs out in #h #m|Woche: reicht so noch # h # min|Semana: a este ritmo se acaba en # h # min|Semaine : à ce rythme, fini dans # h # min|Semana: neste ritmo acaba em # h # min|सप्ताह: इस गति से # घं # मि में ख़त्म|週: このペースだと#時間#分で終了|本周：照此速度 # 小时 # 分后用完|الأسبوع: ينفد خلال # س # د بهذا المعدل|שבוע: בקצב הזה ייגמר בעוד # ש׳ # דק׳
+Session: at this pace runs out in #h #m|Sitzung: reicht so noch # h # min|Sesión: a este ritmo se acaba en # h # min|Session : à ce rythme, finie dans # h # min|Sessão: neste ritmo acaba em # h # min|सत्र: इस गति से # घं # मि में ख़त्म|セッション: このペースだと#時間#分で終了|会话：照此速度 # 小时 # 分后用完|الجلسة: تنفد خلال # س # د بهذا المعدل|סשן: בקצב הזה ייגמר בעוד # ש׳ # דק׳
+Measuring|Wird gemessen|Midiendo|Mesure en cours|Medindo|माप रहे हैं|計測中|正在测量|جارٍ القياس|מודד
+End task|Beenden|Finalizar|Arrêter|Encerrar|बंद करें|終了|结束任务|إنهاء المهمة|סיום משימה
+Network|Netzwerk|Red|Réseau|Rede|नेटवर्क|ネットワーク|网络|الشبكة|רשת
+Last # days|Letzte # Tage|Últimos # días|# derniers jours|Últimos # dias|पिछले # दिन|過去#日|最近 # 天|آخر # أيام|# הימים האחרונים
+Sun|So|Dom|Dim|Dom|रवि|日|日|أحد|א׳
+Mon|Mo|Lun|Lun|Seg|सोम|月|一|إثنين|ב׳
+Tue|Di|Mar|Mar|Ter|मंगल|火|二|ثلاثاء|ג׳
+Wed|Mi|Mié|Mer|Qua|बुध|水|三|أربعاء|ד׳
+Thu|Do|Jue|Jeu|Qui|गुरु|木|四|خميس|ה׳
+Fri|Fr|Vie|Ven|Sex|शुक्र|金|五|جمعة|ו׳
+Sat|Sa|Sáb|Sam|Sáb|शनि|土|六|سبت|ש׳
+Download|Download|Descarga|Réception|Download|डाउनलोड|ダウンロード|下载|تنزيل|הורדה
+Upload|Upload|Subida|Envoi|Upload|अपलोड|アップロード|上传|رفع|העלאה
+Today # MB|Heute # MB|Hoy # MB|Aujourd’hui # Mo|Hoje # MB|आज # MB|今日 # MB|今天 # MB|اليوم # م.ب|היום # MB
+Today #.# GB|Heute #,# GB|Hoy #,# GB|Aujourd’hui #,# Go|Hoje #,# GB|आज #.# GB|今日 #.# GB|今天 #.# GB|اليوم #.# غ.ب|היום #.# GB
+Disks|Laufwerke|Discos|Disques|Discos|डिस्क|ディスク|磁盘|الأقراص|כוננים
+Disk|Laufwerk|Disco|Disque|Disco|डिस्क|ディスク|磁盘|القرص|כונן
+#% busy|#% aktiv|#% ocupado|#% occupé|#% ocupado|#% व्यस्त|使用率 #%|#% 忙碌|مشغول #%|#% עמוס
+free|frei|libres|libres|livres|खाली|空き|可用|متاح|פנוי
+Reading|Lesen|Lectura|Lecture|Leitura|पढ़ना|読み取り|读取|قراءة|קריאה
+Writing|Schreiben|Escritura|Écriture|Gravação|लिखना|書き込み|写入|كتابة|כתיבה
+All disks|Alle Laufwerke|Todos los discos|Tous les disques|Todos os discos|सभी डिस्क|すべてのディスク|所有磁盘|كل الأقراص|כל הכוננים
+Graphics card|Grafikkarte|Tarjeta gráfica|Carte graphique|Placa de vídeo|ग्राफ़िक्स कार्ड|グラフィックス|显卡|بطاقة الرسومات|כרטיס מסך
+in use|in Benutzung|en uso|utilisés|em uso|उपयोग में|使用中|使用中|مستخدم|בשימוש
+On this screen today|Heute am Bildschirm|Hoy en esta pantalla|Aujourd’hui à l’écran|Nesta tela hoje|आज इस स्क्रीन पर|今日の画面時間|今日屏幕时间|على هذه الشاشة اليوم|במסך הזה היום
+Wallpapers|Hintergründe|Fondos|Fonds d’écran|Papéis de parede|वॉलपेपर|壁紙|壁纸|الخلفيات|טפטים
+Surprise me|Überrasche mich|Sorpréndeme|Surprenez-moi|Surpreenda-me|कोई भी|おまかせ|随机一张|فاجئني|הפתיעו אותי
+Wi-Fi|WLAN|Wi-Fi|Wi-Fi|Wi-Fi|वाई-फ़ाई|Wi-Fi|Wi-Fi|واي فاي|Wi-Fi
+Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|ब्लूटूथ|Bluetooth|蓝牙|بلوتوث|בלוטות׳
+Power|Energie|Energía|Énergie|Energia|पावर|電源|电源|الطاقة|חשמל
+Dark mode|Dunkel|Modo oscuro|Sombre|Modo escuro|डार्क मोड|ダーク|深色模式|الوضع الداكن|מצב כהה
+Microphone|Mikrofon|Micrófono|Micro|Microfone|माइक|マイク|麦克风|الميكروفون|מיקרופון
+Screenshot|Bildschirmfoto|Captura|Capture|Captura|स्क्रीनशॉट|画面撮影|截图|لقطة شاشة|צילום מסך
+Colour|Farbe|Color|Couleur|Cor|रंग|色|取色|اللون|צבע
+Night light|Nachtlicht|Luz nocturna|Éclairage nuit|Luz noturna|नाइट लाइट|夜間モード|夜灯|إضاءة ليلية|תאורת לילה
+Quiet mode|Ruhe|Silencio|Silence|Silêncio|शांत मोड|おやすみ|勿扰|وضع الهدوء|מצב שקט
+Cast|Übertragen|Transmitir|Diffuser|Transmitir|कास्ट|キャスト|投屏|بث|שידור
+Project|Projizieren|Proyectar|Projeter|Projetar|प्रोजेक्ट|表示|投影|عرض|הקרנה
+Airplane|Flugmodus|Avión|Avion|Avião|एयरप्लेन|機内|飞行|الطيران|טיסה
+Saves power|Spart Energie|Ahorra energía|Économe|Economiza|बिजली बचाए|省電力|省电|يوفر الطاقة|חוסך בחשמל
+Balanced|Ausgewogen|Equilibrado|Équilibré|Equilibrado|संतुलित|バランス|平衡|متوازن|מאוזן
+Fastest|Schnellste|Más rápido|Rapide|Mais rápido|सबसे तेज़|最速|最快|الأسرع|המהיר ביותר
+#%, charging|#%, lädt|#%, cargando|#%, en charge|#%, carregando|#%, चार्जिंग|#%、充電中|#%，充电中|#%، قيد الشحن|#%, בטעינה
+Connected|Verbunden|Conectado|Connecté|Conectado|जुड़ा हुआ|接続済み|已连接|متصل|מחובר
+Not connected|Nicht verbunden|Sin conexión|Non connecté|Desconectado|जुड़ा नहीं|未接続|未连接|غير متصل|לא מחובר
+Known|Bekannt|Conocida|Connu|Conhecida|जाना हुआ|保存済み|已知|معروفة|מוכרת
+Needs a password|Passwort nötig|Pide contraseña|Mot de passe requis|Pede senha|पासवर्ड चाहिए|パスワードが必要|需要密码|تحتاج كلمة مرور|דורשת סיסמה
+Open|Öffnen|Abrir|Ouvrir|Abrir|खोलें|開く|打开|فتح|פתיחה
+More in Windows settings|Mehr in den Windows-Einstellungen|Más en Configuración de Windows|Plus dans les paramètres Windows|Mais nas Configurações do Windows|विंडोज़ सेटिंग्स में और|Windowsの設定で詳細|在 Windows 设置中查看更多|المزيد في إعدادات ويندوز|עוד בהגדרות Windows
+Add or connect a device|Gerät hinzufügen oder verbinden|Añadir o conectar un dispositivo|Ajouter ou connecter un appareil|Adicionar ou conectar um dispositivo|डिवाइस जोड़ें|デバイスを追加または接続|添加或连接设备|إضافة جهاز أو توصيله|הוספה או חיבור של מכשיר
+Arrange|Anordnen|Ordenar|Disposer|Organizar|सजाएँ|配置|排列|الترتيب|סידור
+Glass|Glas|Cristal|Verre|Vidro|काँच|ガラス|玻璃|الزجاج|זכוכית
+Look|Aussehen|Aspecto|Aspect|Aparência|रूप|見た目|外观|المظهر|מראה
+Hiding|Ausblenden|Ocultar|Masquage|Ocultar|छिपाना|隠す|隐藏|الإخفاء|הסתרה
+Pieces|Teile|Piezas|Éléments|Peças|हिस्से|部品|组件|القطع|חלקים
+Motion|Bewegung|Movimiento|Mouvement|Movimento|गति|動き|动画|الحركة|תנועה
+Keys|Tasten|Teclas|Touches|Teclas|कुंजियाँ|キー|按键|المفاتيح|מקשים
+Weather|Wetter|Tiempo|Météo|Tempo|मौसम|天気|天气|الطقس|מזג אוויר
+Controls|Regler|Controles|Contrôles|Controles|नियंत्रण|操作|控制|التحكم|בקרה
+Day|Tag|Día|Jour|Dia|दिन|一日|日程|اليوم|היום
+Start|Start|Inicio|Démarrer|Iniciar|स्टार्ट|スタート|开始|ابدأ|התחל
+Clock|Uhr|Reloj|Horloge|Relógio|घड़ी|時計|时钟|الساعة|שעון
+Settings|Einstellungen|Ajustes|Réglages|Ajustes|सेटिंग्स|設定|设置|الإعدادات|הגדרות
+Accent|Akzent|Acento|Accent|Destaque|मुख्य रंग|アクセント|强调色|لون التمييز|צבע הדגשה
+Surface|Oberfläche|Superficie|Surface|Superfície|सतह|表面|表面|السطح|משטח
+Graphite|Graphit|Grafito|Graphite|Grafite|ग्रेफ़ाइट|グラファイト|石墨|غرافيت|גרפיט
+Wallpaper|Hintergrundbild|Fondo|Fond d’écran|Papel de parede|वॉलपेपर|壁紙|壁纸|الخلفية|טפט
+Paper|Papier|Papel|Papier|Papel|काग़ज़|紙|纸|ورق|נייר
+As Windows|Wie Windows|Como Windows|Comme Windows|Como o Windows|विंडोज़ जैसा|Windowsに合わせる|跟随 Windows|مثل ويندوز|כמו Windows
+Mist|Nebel|Niebla|Brume|Névoa|धुंध|霧|薄雾|ضباب|ערפל
+Tint over the wallpaper|Tönung über dem Hintergrund|Tinte sobre el fondo|Teinte sur le fond|Tom sobre o papel de parede|वॉलपेपर पर रंगत|壁紙の色づけ|壁纸着色|تلوين فوق الخلفية|גוון מעל הטפט
+Shadow|Schatten|Sombra|Ombre|Sombra|परछाई|影|阴影|الظل|צל
+Border|Rand|Borde|Bordure|Borda|किनारा|枠|边框|الحد|מסגרת
+None|Keiner|Ninguno|Aucun|Nenhum|कोई नहीं|なし|无|بدون|ללא
+Soft|Zart|Suave|Douce|Suave|हल्का|弱|柔和|ناعم|עדינה
+Strong|Kräftig|Fuerte|Forte|Forte|गहरा|強|强|قوي|חזקה
+Never|Nie|Nunca|Jamais|Nunca|कभी नहीं|なし|从不|أبدًا|אף פעם
+Always|Immer|Siempre|Toujours|Sempre|हमेशा|常に|始终|دائمًا|תמיד
+Corners|Ecken|Esquinas|Coins|Cantos|कोने|角の丸み|圆角|الزوايا|פינות
+Space between panes|Abstand zwischen Teilen|Espacio entre paneles|Espace entre les volets|Espaço entre painéis|पैनलों के बीच जगह|間隔|面板间距|المسافة بين الألواح|רווח בין לוחות
+Height|Höhe|Altura|Hauteur|Altura|ऊँचाई|高さ|高度|الارتفاع|גובה
+Distance from the edge|Abstand vom Rand|Distancia del borde|Distance du bord|Distância da borda|किनारे से दूरी|端からの距離|距边缘|البعد عن الحافة|מרחק מהקצה
+Placement|Position|Posición|Position|Posição|जगह|位置|位置|الموضع|מיקום
+Middle|Mitte|Centro|Centre|Centro|बीच|中央|居中|الوسط|אמצע
+Spread out|Verteilt|Repartido|Réparti|Espalhado|फैला हुआ|広げる|分散|موزعة|פרוס
+Left|Links|Izquierda|Gauche|Esquerda|बाएँ|左|左|يسار|שמאל
+Right|Rechts|Derecha|Droite|Direita|दाएँ|右|右|يمين|ימין
+Size of everything, in percent|Größe von allem, in Prozent|Tamaño de todo, en porcentaje|Taille de tout, en pourcentage|Tamanho de tudo, em porcentagem|सबका आकार, प्रतिशत में|全体の大きさ（%）|整体大小（%）|حجم كل شيء بالمئة|גודל הכול, באחוזים
+Font|Schrift|Fuente|Police|Fonte|फ़ॉन्ट|フォント|字体|الخط|גופן
+Strong contrast|Starker Kontrast|Contraste alto|Contraste élevé|Alto contraste|तेज़ कंट्रास्ट|ハイコントラスト|高对比度|تباين قوي|ניגודיות חזקה
+Always there|Immer da|Siempre visible|Toujours là|Sempre visível|हमेशा दिखे|常に表示|始终显示|ظاهر دائمًا|תמיד מוצג
+Hidden|Versteckt|Oculta|Masquée|Oculta|छिपा|隠す|隐藏|مخفي|מוסתר
+Hidden when covered|Versteckt, wenn verdeckt|Oculta si se tapa|Masquée si couverte|Oculta quando coberta|ढकने पर छिपे|重なったら隠す|被遮住时隐藏|مخفي عند تغطيته|מוסתר כשמכוסה
+Speed|Tempo|Velocidad|Vitesse|Velocidade|रफ़्तार|速さ|速度|السرعة|מהירות
+Calm|Ruhig|Tranquila|Calme|Calma|धीमी|ゆっくり|平缓|هادئة|רגועה
+Normal|Normal|Normal|Normale|Normal|सामान्य|標準|正常|عادية|רגילה
+Quick|Schnell|Rápida|Rapide|Rápida|तेज़|速い|快速|سريعة|מהירה
+Animations|Animationen|Animaciones|Animations|Animações|ऐनिमेशन|アニメーション|动画|الحركات|הנפשות
+Icon size|Symbolgröße|Tamaño de iconos|Taille des icônes|Tamanho dos ícones|आइकन का आकार|アイコンの大きさ|图标大小|حجم الأيقونات|גודל סמלים
+Volume|Lautstärke|Volumen|Volume|Volume|आवाज़|音量|音量|مستوى الصوت|עוצמה
+Town|Ort|Ciudad|Ville|Cidade|शहर|町|城市|المدينة|עיר
+Seconds|Sekunden|Segundos|Secondes|Segundos|सेकंड|秒|秒|الثواني|שניות
+Hours|Stunden|Horas|Heures|Horas|घंटे|時間表記|小时制|الساعات|שעות
+Date|Datum|Fecha|Date|Data|तारीख़|日付|日期|التاريخ|תאריך
+Size|Größe|Tamaño|Taille|Tamanho|आकार|大きさ|大小|الحجم|גודל
+Web search|Websuche|Búsqueda web|Recherche web|Pesquisa na web|वेब खोज|ウェブ検索|网页搜索|بحث الويب|חיפוש ברשת
+Start with Windows|Mit Windows starten|Iniciar con Windows|Démarrer avec Windows|Iniciar com o Windows|विंडोज़ के साथ शुरू हो|Windowsと同時に起動|随 Windows 启动|البدء مع ويندوز|הפעלה עם Windows
+Language of Float|Sprache von Float|Idioma de Float|Langue de Float|Idioma do Float|Float की भाषा|Floatの言語|Float 的语言|لغة Float|השפה של Float
+Save a copy of the settings|Kopie der Einstellungen sichern|Guardar una copia de los ajustes|Enregistrer une copie des réglages|Salvar uma cópia dos ajustes|सेटिंग्स की कॉपी रखें|設定のコピーを保存|保存设置副本|حفظ نسخة من الإعدادات|שמירת עותק של ההגדרות
+Bring a saved copy back|Gesicherte Kopie zurückholen|Recuperar una copia guardada|Reprendre une copie enregistrée|Recuperar uma cópia salva|रखी कॉपी वापस लाएँ|保存したコピーを戻す|恢复已保存的副本|استعادة نسخة محفوظة|שחזור עותק שמור
+Install Float|Float installieren|Instalar Float|Installer Float|Instalar o Float|Float इंस्टॉल करें|Floatをインストール|安装 Float|تثبيت Float|התקנת Float
+Remove Float|Float entfernen|Quitar Float|Supprimer Float|Remover o Float|Float हटाएँ|Floatを削除|移除 Float|إزالة Float|הסרת Float
+Save|Sichern|Guardar|Enregistrer|Salvar|रखें|保存|保存|حفظ|שמירה
+Bring back|Zurückholen|Recuperar|Reprendre|Recuperar|वापस लाएँ|戻す|恢复|استعادة|שחזור
+Install|Installieren|Instalar|Installer|Instalar|इंस्टॉल|インストール|安装|تثبيت|התקנה
+Remove|Entfernen|Quitar|Supprimer|Remover|हटाएँ|削除|移除|إزالة|הסרה
+Pinned|Angeheftet|Fijadas|Épinglées|Fixados|पिन किए|ピン留め|已固定|المثبتة|מוצמדים
+Used lately|Zuletzt benutzt|Usadas hace poco|Récentes|Usados há pouco|हाल में इस्तेमाल|最近使ったもの|最近使用|المستخدمة مؤخرًا|בשימוש לאחרונה
+Opened lately|Zuletzt geöffnet|Abiertos hace poco|Ouverts récemment|Abertos há pouco|हाल में खोले|最近開いたもの|最近打开|المفتوحة مؤخرًا|נפתחו לאחרונה
+All apps|Alle Apps|Todas las apps|Toutes les applis|Todos os apps|सभी ऐप्स|すべてのアプリ|所有应用|كل التطبيقات|כל היישומים
+Search anything, or type a sum or a date|Suche alles, oder tippe eine Rechnung oder ein Datum|Busca lo que sea, o escribe una suma o una fecha|Cherchez tout, ou tapez un calcul ou une date|Busque qualquer coisa, uma conta ou uma data|कुछ भी खोजें, या हिसाब या तारीख़ लिखें|検索、計算、日付を入力|搜索任何内容，或输入算式、日期|ابحث عن أي شيء أو اكتب عملية حسابية أو تاريخًا|חפשו כל דבר, או הקלידו חישוב או תאריך
+Search the web|Im Web suchen|Buscar en la web|Chercher sur le web|Pesquisar na web|वेब पर खोजें|ウェブを検索|搜索网页|البحث في الويب|חיפוש ברשת
+App|App|App|Appli|App|ऐप|アプリ|应用|تطبيق|יישום
+Tool|Werkzeug|Herramienta|Outil|Ferramenta|टूल|ツール|工具|أداة|כלי
+Command|Befehl|Orden|Commande|Comando|आदेश|コマンド|命令|أمر|פקודה
+Lock|Sperren|Bloquear|Verrouiller|Bloquear|लॉक|ロック|锁定|قفل|נעילה
+Sleep|Energie sparen|Suspender|Veille|Suspender|स्लीप|スリープ|睡眠|سكون|שינה
+Restart|Neu starten|Reiniciar|Redémarrer|Reiniciar|फिर शुरू|再起動|重启|إعادة التشغيل|הפעלה מחדש
+Shut down|Herunterfahren|Apagar|Éteindre|Desligar|बंद करें|シャットダウン|关机|إيقاف التشغيل|כיבוי
+Pin to Start|An Start anheften|Fijar a Inicio|Épingler à Démarrer|Fixar em Iniciar|स्टार्ट पर पिन करें|スタートにピン留め|固定到开始|تثبيت في ابدأ|הצמדה להתחל
+Pin to the bar|An die Leiste anheften|Fijar a la barra|Épingler à la barre|Fixar na barra|बार पर पिन करें|バーにピン留め|固定到栏|تثبيت على الشريط|הצמדה לסרגל
+Run as administrator|Als Administrator ausführen|Ejecutar como administrador|Exécuter en administrateur|Executar como administrador|ऐडमिन के रूप में चलाएँ|管理者として実行|以管理员身份运行|تشغيل كمسؤول|הפעלה כמנהל
+Uninstall|Deinstallieren|Desinstalar|Désinstaller|Desinstalar|अनइंस्टॉल|アンインストール|卸载|إلغاء التثبيت|הסרת התקנה
+Memory|Arbeitsspeicher|Memoria|Mémoire|Memória|मेमोरी|メモリ|内存|الذاكرة|זיכרון
+Takes the most memory|Braucht am meisten Speicher|Lo que más memoria usa|Les plus gourmandes en mémoire|O que mais usa memória|सबसे ज़्यादा मेमोरी लेने वाले|メモリを多く使うもの|内存占用最多|الأكثر استخدامًا للذاكرة|צורכים הכי הרבה זיכרון
+Processor|Prozessor|Procesador|Processeur|Processador|प्रोसेसर|プロセッサ|处理器|المعالج|מעבד
+Works the hardest|Arbeitet am meisten|Lo que más trabaja|Les plus actives|O que mais trabalha|सबसे ज़्यादा काम करने वाले|負荷の高いもの|最繁忙|الأكثر عملًا|עובדים הכי קשה
+Compressed memory|Komprimierter Speicher|Memoria comprimida|Mémoire compressée|Memória comprimida|संपीड़ित मेमोरी|圧縮メモリ|压缩内存|ذاكرة مضغوطة|זיכרון דחוס
+Windows services|Windows-Dienste|Servicios de Windows|Services Windows|Serviços do Windows|विंडोज़ सेवाएँ|Windowsサービス|Windows 服务|خدمات ويندوز|שירותי Windows
+Windows Security|Windows-Sicherheit|Seguridad de Windows|Sécurité Windows|Segurança do Windows|विंडोज़ सुरक्षा|Windowsセキュリティ|Windows 安全中心|أمان ويندوز|אבטחת Windows
+Windows display|Windows-Anzeige|Pantalla de Windows|Affichage Windows|Tela do Windows|विंडोज़ डिस्प्ले|Windowsの表示|Windows 显示|عرض ويندوز|תצוגת Windows
+Tools|Werkzeuge|Herramientas|Outils|Ferramentas|टूल|ツール|工具|الأدوات|כלים
+Installed apps|Installierte Apps|Apps instaladas|Applis installées|Apps instalados|इंस्टॉल किए ऐप्स|インストール済みアプリ|已安装的应用|التطبيقات المثبتة|יישומים מותקנים
+Device Manager|Geräte-Manager|Administrador de dispositivos|Gestionnaire de périphériques|Gerenciador de Dispositivos|डिवाइस मैनेजर|デバイス マネージャー|设备管理器|إدارة الأجهزة|מנהל ההתקנים
+Disk Management|Datenträgerverwaltung|Administración de discos|Gestion des disques|Gerenciamento de Disco|डिस्क प्रबंधन|ディスクの管理|磁盘管理|إدارة الأقراص|ניהול דיסקים
+Task Manager|Task-Manager|Administrador de tareas|Gestionnaire des tâches|Gerenciador de Tarefas|टास्क मैनेजर|タスク マネージャー|任务管理器|إدارة المهام|מנהל המשימות
+Event Viewer|Ereignisanzeige|Visor de eventos|Observateur d’événements|Visualizador de Eventos|इवेंट व्यूअर|イベント ビューアー|事件查看器|عارض الأحداث|מציג האירועים
+Windows settings|Windows-Einstellungen|Configuración de Windows|Paramètres Windows|Configurações do Windows|विंडोज़ सेटिंग्स|Windowsの設定|Windows 设置|إعدادات ويندوز|הגדרות Windows
+Run|Ausführen|Ejecutar|Exécuter|Executar|चलाएँ|ファイル名を指定して実行|运行|تشغيل|הפעלה
+Show desktop|Desktop zeigen|Mostrar escritorio|Afficher le bureau|Mostrar área de trabalho|डेस्कटॉप दिखाएँ|デスクトップを表示|显示桌面|إظهار سطح المكتب|הצגת שולחן העבודה
+Open a new window|Neues Fenster öffnen|Abrir ventana nueva|Ouvrir une fenêtre|Abrir nova janela|नई विंडो खोलें|新しいウィンドウを開く|打开新窗口|فتح نافذة جديدة|פתיחת חלון חדש
+Pin to Float|An Float anheften|Fijar en Float|Épingler à Float|Fixar no Float|Float पर पिन करें|Floatにピン留め|固定到 Float|تثبيت في Float|הצמדה ל-Float
+Unpin|Lösen|Soltar|Détacher|Soltar|पिन हटाएँ|ピンを外す|取消固定|إلغاء التثبيت|ביטול הצמדה
+Close window|Fenster schließen|Cerrar ventana|Fermer la fenêtre|Fechar janela|विंडो बंद करें|ウィンドウを閉じる|关闭窗口|إغلاق النافذة|סגירת חלון
+Close all # windows|Alle # Fenster schließen|Cerrar las # ventanas|Fermer les # fenêtres|Fechar as # janelas|सभी # विंडो बंद करें|#個のウィンドウを閉じる|关闭全部 # 个窗口|إغلاق كل النوافذ (#)|סגירת כל # החלונות
+Hide this app|Diese App ausblenden|Ocultar esta app|Masquer cette appli|Ocultar este app|यह ऐप छिपाएँ|このアプリを隠す|隐藏此应用|إخفاء هذا التطبيق|הסתרת היישום
+Hide when not in use|Ausblenden, wenn unbenutzt|Ocultar si no se usa|Masquer si inutilisé|Ocultar quando não usar|काम न होने पर छिपाएँ|使わないとき隠す|不用时隐藏|إخفاء عند عدم الاستخدام|הסתרה כשלא בשימוש
+Keep Float visible|Float sichtbar lassen|Mantener Float visible|Garder Float visible|Manter o Float visível|Float दिखता रहे|Floatを常に表示|保持 Float 可见|إبقاء Float ظاهرًا|Float תמיד מוצג
+Show the Windows taskbar|Windows-Taskleiste zeigen|Mostrar la barra de Windows|Afficher la barre Windows|Mostrar a barra do Windows|विंडोज़ टास्कबार दिखाएँ|Windowsのタスクバーを表示|显示 Windows 任务栏|إظهار شريط مهام ويندوز|הצגת שורת המשימות של Windows
+Hide the Windows taskbar|Windows-Taskleiste ausblenden|Ocultar la barra de Windows|Masquer la barre Windows|Ocultar a barra do Windows|विंडोज़ टास्कबार छिपाएँ|Windowsのタスクバーを隠す|隐藏 Windows 任务栏|إخفاء شريط مهام ويندوز|הסתרת שורת המשימות של Windows
+Quit Float|Float beenden|Salir de Float|Quitter Float|Sair do Float|Float बंद करें|Floatを終了|退出 Float|إنهاء Float|יציאה מ-Float
+Good night|Gute Nacht|Buenas noches|Bonne nuit|Boa noite|शुभ रात्रि|こんばんは|晚安|ليلة سعيدة|לילה טוב
+Good morning|Guten Morgen|Buenos días|Bonjour|Bom dia|सुप्रभात|おはようございます|早上好|صباح الخير|בוקר טוב
+Good afternoon|Guten Tag|Buenas tardes|Bon après-midi|Boa tarde|नमस्ते|こんにちは|下午好|طاب يومك|צהריים טובים
+Good evening|Guten Abend|Buenas tardes|Bonsoir|Boa noite|शुभ संध्या|こんばんは|晚上好|مساء الخير|ערב טוב
+Charging|Lädt|Cargando|En charge|Carregando|चार्ज हो रहा है|充電中|正在充电|قيد الشحن|בטעינה
+On battery|Auf Akku|Con batería|Sur batterie|Na bateria|बैटरी पर|バッテリー使用中|使用电池|على البطارية|על סוללה
+Battery is low|Akku ist schwach|Batería baja|Batterie faible|Bateria fraca|बैटरी कम है|バッテリー残量低下|电量不足|البطارية منخفضة|הסוללה חלשה
+#% left|#% übrig|queda #%|reste #%|restam #%|#% बचा|残り#%|剩余 #%|متبقٍ #%|נותרו #%
+Download finished|Download fertig|Descarga terminada|Téléchargement terminé|Download concluído|डाउनलोड पूरा|ダウンロード完了|下载完成|اكتمل التنزيل|ההורדה הסתיימה
+Is done|Ist fertig|Ha terminado|A terminé|Terminou|पूरा हुआ|完了しました|已完成|انتهى|סיים
+Copy|Kopieren|Copiar|Copier|Copiar|कॉपी करें|コピー|复制|نسخ|העתקה
+Show|Zeigen|Mostrar|Afficher|Mostrar|दिखाएँ|表示|显示|إظهار|הצגה
+Clear|Klar|Despejado|Dégagé|Limpo|साफ़|晴れ|晴|صافٍ|בהיר
+Some clouds|Leicht bewölkt|Algo nuboso|Peu nuageux|Poucas nuvens|कुछ बादल|晴れ時々曇り|少云|غيوم قليلة|מעט עננים
+Cloudy|Bewölkt|Nublado|Nuageux|Nublado|बादल|曇り|多云|غائم|מעונן
+Fog|Nebel|Niebla|Brouillard|Neblina|कोहरा|霧|雾|ضباب|ערפל
+Drizzle|Niesel|Llovizna|Bruine|Garoa|फुहार|霧雨|毛毛雨|رذاذ|טפטוף
+Rain|Regen|Lluvia|Pluie|Chuva|बारिश|雨|雨|مطر|גשם
+Snow|Schnee|Nieve|Neige|Neve|बर्फ़|雪|雪|ثلج|שלג
+Showers|Schauer|Chubascos|Averses|Pancadas|बौछारें|にわか雨|阵雨|زخات|ממטרים
+Thunderstorm|Gewitter|Tormenta|Orage|Tempestade|आँधी-तूफ़ान|雷雨|雷阵雨|عاصفة رعدية|סופת רעמים
+Eject|Auswerfen|Expulsar|Éjecter|Ejetar|निकालें|取り出す|弹出|إخراج|הוצאה
+Asking for the weather|Wetter wird geholt|Consultando el tiempo|Météo en cours|Buscando o tempo|मौसम पूछ रहे हैं|天気を取得中|正在获取天气|جارٍ جلب الطقس|מביא את מזג האוויר
+This needs the internet|Dafür braucht es Internet|Necesita internet|Internet est nécessaire|Precisa de internet|इसके लिए इंटरनेट चाहिए|インターネットが必要です|需要联网|يحتاج إلى الإنترنت|דרוש אינטרנט
+Focus #|Fokus #|Foco #|Focus #|Foco #|फ़ोकस #|集中 #|专注 #|تركيز #|ריכוז #
+# min|# Min.|# min|# min|# min|# मिनट|#分|# 分钟|# د|# דק׳
+Timer|Timer|Temporizador|Minuteur|Timer|टाइमर|タイマー|计时器|مؤقت|טיימר
+Su|So|Do|Di|Do|र|日|日|ح|א
+Mo|Mo|Lu|Lu|Se|सो|月|一|ن|ב
+Tu|Di|Ma|Ma|Te|मं|火|二|ث|ג
+We|Mi|Mi|Me|Qu|बु|水|三|ر|ד
+Th|Do|Ju|Je|Qi|गु|木|四|خ|ה
+Fr|Fr|Vi|Ve|Sx|शु|金|五|ج|ו
+Sa|Sa|Sá|Sa|Sá|श|土|六|س|ש
+Join|Beitreten|Unirse|Rejoindre|Entrar|जुड़ें|参加|加入|انضمام|הצטרפות
+Nothing matches|Nichts passt|Nada coincide|Aucun résultat|Nada encontrado|कुछ नहीं मिला|一致なし|没有匹配项|لا نتائج|אין התאמות
+Login code|Anmeldecode|Código de acceso|Code de connexion|Código de acesso|लॉगिन कोड|ログインコード|登录码|رمز الدخول|קוד כניסה
+Ask|Fragen|Preguntar|Demander|Perguntar|पूछें|質問|提问|اسأل|שאלה
+Thinking|Denkt nach|Pensando|Réflexion|Pensando|सोच रहा है|考え中|正在思考|يفكر|חושב
+No answer|Keine Antwort|Sin respuesta|Pas de réponse|Sem resposta|कोई जवाब नहीं|回答なし|没有回答|لا إجابة|אין תשובה
+New|Neu|Nueva|Nouveau|Nova|नया|新規|新建|جديد|חדש
+Open in the Claude app|In der Claude-App öffnen|Abrir en la app Claude|Ouvrir dans l’appli Claude|Abrir no app Claude|Claude ऐप में खोलें|Claudeアプリで開く|在 Claude 应用中打开|فتح في تطبيق Claude|פתיחה ביישום Claude
+Install Claude Code or Codex to ask|Zum Fragen Claude Code oder Codex installieren|Instala Claude Code o Codex para preguntar|Installez Claude Code ou Codex pour demander|Instale o Claude Code ou o Codex para perguntar|पूछने के लिए Claude Code या Codex लगाएँ|質問にはClaude CodeかCodexが必要です|安装 Claude Code 或 Codex 后即可提问|ثبّت Claude Code أو Codex لتسأل|התקינו Claude Code או Codex כדי לשאול
+Ask on|Weiter fragen|Seguir preguntando|Continuer|Continuar|आगे पूछें|続けて質問|继续提问|تابع السؤال|המשיכו לשאול
+Ask anything|Frag etwas|Pregunta lo que sea|Demandez ce que vous voulez|Pergunte qualquer coisa|कुछ भी पूछें|何でも質問|随便问|اسأل أي شيء|שאלו כל דבר
+New sessions show up here by themselves|Neue Sitzungen erscheinen hier von selbst|Las sesiones nuevas aparecen aquí solas|Les nouvelles sessions apparaissent ici|Novas sessões aparecem aqui sozinhas|नए सत्र यहाँ अपने आप दिखेंगे|新しいセッションは自動で表示されます|新会话会自动出现在这里|تظهر الجلسات الجديدة هنا تلقائيًا|סשנים חדשים מופיעים כאן מעצמם
+Connect Claude, Codex and others in Settings, under Agents|Verbinde Claude, Codex und andere in den Einstellungen unter Agenten|Conecta Claude, Codex y otros en Ajustes, en Agentes|Connectez Claude, Codex et d’autres dans Réglages, sous Agents|Conecte Claude, Codex e outros em Ajustes, em Agentes|सेटिंग्स में एजेंट के नीचे Claude, Codex आदि जोड़ें|設定の「エージェント」でClaudeやCodexを接続|在设置的“智能体”中连接 Claude、Codex 等|صِل Claude وCodex وغيرهما في الإعدادات ضمن الوكلاء|חברו את Claude, Codex ואחרים בהגדרות, תחת סוכנים
+Connect an agent, or add a file or address in Settings|Verbinde einen Agenten oder gib in den Einstellungen eine Datei oder Adresse an|Conecta un agente, o añade un archivo o dirección en Ajustes|Connectez un agent, ou ajoutez un fichier ou une adresse dans Réglages|Conecte um agente, ou adicione um arquivo ou endereço em Ajustes|एजेंट जोड़ें, या सेटिंग्स में फ़ाइल या पता दें|設定でエージェントを接続、またはファイルかアドレスを追加|在设置中连接智能体，或添加文件或地址|صِل وكيلًا أو أضف ملفًا أو عنوانًا في الإعدادات|חברו סוכן, או הוסיפו קובץ או כתובת בהגדרות
+Measures|Misst|Mide|Mesure|Mede|मापता है|計測対象|测量|يقيس|מודד
+The busiest adapter|den aktivsten Adapter|el adaptador más activo|l’adaptateur le plus actif|o adaptador mais ativo|सबसे व्यस्त अडैप्टर|最も使用中のアダプター|最繁忙的适配器|المحوّل الأكثر نشاطًا|המתאם הפעיל ביותר
+In the background|Im Hintergrund|En segundo plano|En arrière-plan|Em segundo plano|पृष्ठभूमि में|バックグラウンド|后台|في الخلفية|ברקע
+Who are you on GitHub?|Wer bist du auf GitHub?|¿Quién eres en GitHub?|Qui êtes-vous sur GitHub ?|Quem é você no GitHub?|GitHub पर आप कौन हैं?|GitHubの名前は？|你的 GitHub 名称？|من أنت على GitHub؟|מי אתם ב-GitHub?
+Add your name in Settings, under Pieces|Trage deinen Namen in den Einstellungen unter Teile ein|Añade tu nombre en Ajustes, en Piezas|Ajoutez votre nom dans Réglages, sous Éléments|Adicione seu nome em Ajustes, em Peças|सेटिंग्स में हिस्से के नीचे अपना नाम दें|設定の「部品」で名前を追加|在设置的“组件”中添加名称|أضف اسمك في الإعدادات ضمن القطع|הוסיפו את שמכם בהגדרות, תחת חלקים
+Choose a folder in Settings, under Pieces|Wähle in den Einstellungen unter Teile einen Ordner|Elige una carpeta en Ajustes, en Piezas|Choisissez un dossier dans Réglages, sous Éléments|Escolha uma pasta em Ajustes, em Peças|सेटिंग्स में हिस्से के नीचे फ़ोल्डर चुनें|設定の「部品」でフォルダーを選択|在设置的“组件”中选择文件夹|اختر مجلدًا في الإعدادات ضمن القطع|בחרו תיקייה בהגדרות, תחת חלקים
+Colours of the song while it plays|Farben des Lieds, solange es läuft|Colores de la canción mientras suena|Couleurs du morceau en lecture|Cores da música enquanto toca|गाना चलते समय उसके रंग|再生中は曲の色にする|播放时使用歌曲的颜色|ألوان الأغنية أثناء تشغيلها|צבעי השיר בזמן שהוא מתנגן
+The bar is|Die Leiste ist|La barra está|La barre est|A barra fica|बार|バーの表示|栏的显示|الشريط|הסרגל
+A bar on every screen|Eine Leiste auf jedem Bildschirm|Una barra en cada pantalla|Une barre sur chaque écran|Uma barra em cada tela|हर स्क्रीन पर एक बार|すべての画面にバー|每个屏幕都有栏|شريط على كل شاشة|סרגל בכל מסך
+Each bar shows only the windows of its screen|Jede Leiste zeigt nur Fenster ihres Bildschirms|Cada barra muestra solo las ventanas de su pantalla|Chaque barre ne montre que les fenêtres de son écran|Cada barra mostra só as janelas da sua tela|हर बार केवल अपनी स्क्रीन की विंडो दिखाए|各バーはその画面のウィンドウだけ表示|每个栏只显示本屏幕的窗口|كل شريط يعرض نوافذ شاشته فقط|כל סרגל מציג רק את חלונות המסך שלו
+Edges|Kanten|Bordes|Bords|Bordas|किनारे|端|边缘|الحواف|קצוות
+Bottom and top|Unten und oben|Abajo y arriba|Bas et haut|Embaixo e em cima|नीचे और ऊपर|下と上|底部和顶部|أسفل وأعلى|למטה ולמעלה
+Left and right|Links und rechts|Izquierda y derecha|Gauche et droite|Esquerda e direita|बाएँ और दाएँ|左と右|左侧和右侧|يسار ويمين|שמאל וימין
+Right and left|Rechts und links|Derecha e izquierda|Droite et gauche|Direita e esquerda|दाएँ और बाएँ|右と左|右侧和左侧|يمين ويسار|ימין ושמאל
+Keep windows clear of the bar|Fenster lassen der Leiste Platz|Las ventanas dejan sitio a la barra|Les fenêtres laissent la place à la barre|Janelas deixam espaço para a barra|विंडो बार के लिए जगह छोड़ें|ウィンドウをバーに重ねない|窗口避开栏|إبعاد النوافذ عن الشريط|חלונות לא מכסים את הסרגל
+Come out when an app wants you|Hervorkommen, wenn eine App dich braucht|Salir cuando una app te necesita|Sortir quand une appli vous appelle|Aparecer quando um app precisar de você|ऐप बुलाए तो बाहर आए|アプリが呼んだら表示|应用需要你时出现|الظهور عندما يطلبك تطبيق|להופיע כשיישום קורא
+Names next to icons|Namen neben Symbolen|Nombres junto a los iconos|Noms à côté des icônes|Nomes ao lado dos ícones|आइकन के पास नाम|アイコンの横に名前|图标旁显示名称|الأسماء بجانب الأيقونات|שמות ליד הסמלים
+One icon for every window|Ein Symbol je Fenster|Un icono por ventana|Une icône par fenêtre|Um ícone por janela|हर विंडो का अलग आइकन|ウィンドウごとにアイコン|每个窗口一个图标|أيقونة لكل نافذة|סמל לכל חלון
+Browser profiles as separate apps|Browserprofile als eigene Apps|Perfiles del navegador como apps separadas|Profils du navigateur en applis séparées|Perfis do navegador como apps separados|ब्राउज़र प्रोफ़ाइल अलग ऐप|ブラウザーのプロファイルを別アプリに|浏览器配置文件作为独立应用|ملفات المتصفح كتطبيقات منفصلة|פרופילי דפדפן כיישומים נפרדים
+Round icons|Runde Symbole|Iconos redondos|Icônes rondes|Ícones redondos|गोल आइकन|丸いアイコン|圆形图标|أيقونات مستديرة|סמלים עגולים
+Unread counts and progress on icons|Ungelesenes und Fortschritt auf Symbolen|No leídos y progreso en los iconos|Non lus et progression sur les icônes|Não lidos e progresso nos ícones|आइकन पर अपठित और प्रगति|アイコンに未読数と進行状況|图标上显示未读数和进度|عدد غير المقروء والتقدم على الأيقونات|מונה והתקדמות על הסמלים
+Window previews when you point|Fenstervorschau beim Zeigen|Vista previa al señalar|Aperçu au survol|Prévia ao apontar|इशारा करने पर विंडो झलक|ポイントでプレビュー|指向时预览窗口|معاينة النوافذ عند التأشير|תצוגה מקדימה בהצבעה
+Peek at a window or the desktop by pointing|Durch Zeigen auf Fenster oder Desktop blicken|Ver una ventana o el escritorio al señalar|Jeter un œil à une fenêtre ou au bureau au survol|Espiar uma janela ou a área de trabalho ao apontar|इशारे से विंडो या डेस्कटॉप झाँकें|ポイントでウィンドウやデスクトップをのぞく|指向时速览窗口或桌面|إلقاء نظرة على نافذة أو سطح المكتب بالتأشير|הצצה לחלון או לשולחן העבודה בהצבעה
+Clicking an app with several windows|Klick auf eine App mit mehreren Fenstern|Clic en una app con varias ventanas|Clic sur une appli à plusieurs fenêtres|Clicar em um app com várias janelas|कई विंडो वाले ऐप पर क्लिक|複数ウィンドウのアプリをクリック|点击有多个窗口的应用|النقر على تطبيق له عدة نوافذ|לחיצה על יישום עם כמה חלונות
+Shows them|Zeigt sie|Las muestra|Les montre|Mostra todas|सब दिखाए|一覧表示|显示它们|يعرضها|מציגה אותם
+Next one|Nächstes|La siguiente|La suivante|A próxima|अगली|次へ|下一个|التالية|הבא
+Scrolling over an app|Scrollen über einer App|Desplazar sobre una app|Défiler sur une appli|Rolar sobre um app|ऐप पर स्क्रॉल|アプリ上でスクロール|在应用上滚动|التمرير فوق تطبيق|גלילה מעל יישום
+Its windows|Ihre Fenster|Sus ventanas|Ses fenêtres|Suas janelas|उसकी विंडो|そのウィンドウ|其窗口|نوافذه|החלונות שלו
+Nothing|Nichts|Nada|Rien|Nada|कुछ नहीं|何もしない|无|لا شيء|כלום
+Middle click|Mittelklick|Clic central|Clic du milieu|Clique do meio|बीच का क्लिक|中クリック|中键点击|النقر الأوسط|לחיצה אמצעית
+New window|Neues Fenster|Ventana nueva|Nouvelle fenêtre|Nova janela|नई विंडो|新しいウィンドウ|新窗口|نافذة جديدة|חלון חדש
+Close|Schließen|Cerrar|Fermer|Fechar|बंद करें|閉じる|关闭|إغلاق|סגירה
+Processor, memory and graphics as|Prozessor, Speicher und Grafik als|Procesador, memoria y gráficos como|Processeur, mémoire et graphismes en|Processador, memória e vídeo como|प्रोसेसर, मेमोरी और ग्राफ़िक्स|CPU・メモリ・GPUの表示|处理器、内存和显卡显示为|المعالج والذاكرة والرسومات على شكل|מעבד, זיכרון ומסך כ-
+Own style|Eigener Stil|Estilo propio|Style propre|Estilo próprio|अपना ढंग|それぞれ|各自样式|نمط خاص|סגנון משלהם
+Ring|Ring|Anillo|Anneau|Anel|घेरा|リング|圆环|حلقة|טבעת
+Graph|Kurve|Gráfica|Courbe|Gráfico|ग्राफ़|グラフ|图表|منحنى|גרף
+Number|Zahl|Número|Nombre|Número|अंक|数字|数字|رقم|מספר
+Graph next to the processor|Kurve neben dem Prozessor|Gráfica junto al procesador|Courbe à côté du processeur|Gráfico ao lado do processador|प्रोसेसर के पास ग्राफ़|CPUの横にグラフ|处理器旁显示图表|منحنى بجانب المعالج|גרף ליד המעבד
+Keep Music when nothing plays|Musik zeigen, auch wenn nichts läuft|Mantener Música aunque no suene nada|Garder Musique sans lecture|Manter Música sem nada tocando|कुछ न चले तब भी संगीत रखें|再生していなくても音楽を表示|不播放时也保留音乐|إبقاء الموسيقى عند عدم التشغيل|להשאיר מוזיקה גם כשלא מתנגן
+Music shows its keys when you point|Musik zeigt Tasten beim Zeigen|Música muestra sus botones al señalar|Musique montre ses boutons au survol|Música mostra os botões ao apontar|इशारे पर संगीत के बटन|ポイントで音楽のボタンを表示|指向时显示音乐按键|تُظهر الموسيقى أزرارها عند التأشير|מוזיקה מציגה כפתורים בהצבעה
+Words of the song, from LRCLIB|Liedtext, von LRCLIB|Letra de la canción, de LRCLIB|Paroles, de LRCLIB|Letra da música, do LRCLIB|गाने के बोल, LRCLIB से|歌詞（LRCLIBより）|歌词（来自 LRCLIB）|كلمات الأغنية من LRCLIB|מילות השיר, מ-LRCLIB
+Sound when the volume changes|Ton, wenn sich die Lautstärke ändert|Sonido al cambiar el volumen|Son quand le volume change|Som quando o volume muda|आवाज़ बदलने पर ध्वनि|音量変更時に音を鳴らす|音量变化时发声|صوت عند تغيير المستوى|צליל בשינוי עוצמה
+Show a bar when volume or brightness changes|Balken bei Lautstärke oder Helligkeit zeigen|Mostrar una barra al cambiar volumen o brillo|Montrer une barre quand le volume ou la luminosité change|Mostrar barra ao mudar volume ou brilho|आवाज़ या चमक बदलने पर पट्टी|音量や明るさの変更時にバーを表示|音量或亮度变化时显示条|إظهار شريط عند تغيير الصوت أو السطوع|הצגת פס בשינוי עוצמה או בהירות
+Your own greeting|Eigener Gruß|Tu propio saludo|Votre propre salutation|Sua própria saudação|आपका अपना अभिवादन|あいさつ|自定义问候语|تحيتك الخاصة|ברכה משלכם
+Leave empty for the time of day|Leer lassen für die Tageszeit|Vacío: según la hora|Vide : selon l’heure|Vazio: conforme a hora|खाली रखें तो समय अनुसार|空欄なら時間帯で変化|留空则按时间显示|اتركه فارغًا حسب الوقت|ריק: לפי השעה
+Network in|Netzwerk in|Red en|Réseau en|Rede em|नेटवर्क इकाई|ネットワークの単位|网络单位|الشبكة بوحدة|רשת ביחידות
+Bytes|Bytes|Bytes|Octets|Bytes|बाइट|バイト|字节|بايت|בייטים
+Bits|Bits|Bits|Bits|Bits|बिट|ビット|比特|بت|ביטים
+Count screen time|Bildschirmzeit zählen|Contar el tiempo de pantalla|Compter le temps d’écran|Contar tempo de tela|स्क्रीन समय गिनें|画面時間を記録|统计屏幕时间|حساب وقت الشاشة|ספירת זמן מסך
+GitHub name|GitHub-Name|Nombre en GitHub|Nom GitHub|Nome no GitHub|GitHub नाम|GitHubの名前|GitHub 名称|اسم GitHub|שם ב-GitHub
+Your user name|Dein Benutzername|Tu nombre de usuario|Votre nom d’utilisateur|Seu nome de usuário|आपका यूज़रनेम|ユーザー名|你的用户名|اسم المستخدم|שם המשתמש
+Wallpaper folder|Ordner für Hintergründe|Carpeta de fondos|Dossier des fonds|Pasta de papéis de parede|वॉलपेपर फ़ोल्डर|壁紙フォルダー|壁纸文件夹|مجلد الخلفيات|תיקיית טפטים
+Paste a folder|Ordner einfügen|Pega una carpeta|Collez un dossier|Cole uma pasta|फ़ोल्डर पेस्ट करें|フォルダーを貼り付け|粘贴文件夹|الصق مجلدًا|הדביקו תיקייה
+Icons grow when you point|Symbole wachsen beim Zeigen|Los iconos crecen al señalar|Les icônes grandissent au survol|Ícones crescem ao apontar|इशारे पर आइकन बढ़ें|ポイントでアイコンを拡大|指向时图标放大|تكبر الأيقونات عند التأشير|סמלים גדלים בהצבעה
+Icons hop while starting|Symbole hüpfen beim Start|Los iconos saltan al iniciar|Les icônes sautent au lancement|Ícones pulam ao iniciar|शुरू होते समय आइकन उछलें|起動中にアイコンが跳ねる|启动时图标跳动|تقفز الأيقونات عند البدء|סמלים קופצים בהפעלה
+Keep still while Windows saves energy|Stillhalten, wenn Windows Energie spart|Quieto mientras Windows ahorra energía|Rester calme quand Windows économise|Ficar parado quando o Windows economiza|विंडोज़ बिजली बचाए तब शांत रहे|省エネ中は動きを止める|Windows 节能时保持静止|السكون عندما يوفر ويندوز الطاقة|ללא תנועה כש-Windows חוסך
+The Windows key opens Start and search|Die Windows-Taste öffnet Start und Suche|La tecla Windows abre Inicio y búsqueda|La touche Windows ouvre Démarrer et la recherche|A tecla Windows abre Iniciar e a busca|विंडोज़ कुंजी स्टार्ट और खोज खोले|Windowsキーでスタートと検索|Windows 键打开开始和搜索|مفتاح ويندوز يفتح ابدأ والبحث|מקש Windows פותח התחל וחיפוש
+Win with a number, A, N, V, B or X|Win mit Zahl, A, N, V, B oder X|Win con número, A, N, V, B o X|Win avec chiffre, A, N, V, B ou X|Win com número, A, N, V, B ou X|Win के साथ अंक, A, N, V, B या X|Win＋数字、A、N、V、B、X|Win 加数字、A、N、V、B 或 X|Win مع رقم أو A أو N أو V أو B أو X|Win עם מספר, A, N, V, B או X
+Alt and Tab|Alt und Tab|Alt y Tab|Alt et Tab|Alt e Tab|Alt और Tab|AltとTab|Alt 和 Tab|Alt وTab|Alt ו-Tab
+Alt and Tab shows only this screen|Alt und Tab zeigt nur diesen Bildschirm|Alt y Tab muestra solo esta pantalla|Alt et Tab ne montre que cet écran|Alt e Tab mostra só esta tela|Alt और Tab केवल यह स्क्रीन|AltとTabはこの画面だけ|Alt 和 Tab 只显示本屏幕|Alt وTab لهذه الشاشة فقط|Alt ו-Tab רק במסך הזה
+Volume keys|Lautstärketasten|Teclas de volumen|Touches de volume|Teclas de volume|आवाज़ की कुंजियाँ|音量キー|音量键|مفاتيح الصوت|מקשי עוצמה
+Type a town|Ort eingeben|Escribe una ciudad|Tapez une ville|Digite uma cidade|शहर लिखें|町を入力|输入城市|اكتب مدينة|הקלידו עיר
+Degrees|Grad|Grados|Degrés|Graus|डिग्री|温度の単位|温度单位|الدرجات|מעלות
+Celsius|Celsius|Celsius|Celsius|Celsius|सेल्सियस|摂氏|摄氏|مئوية|צלזיוס
+Fahrenheit|Fahrenheit|Fahrenheit|Fahrenheit|Fahrenheit|फ़ारेनहाइट|華氏|华氏|فهرنهايت|פרנהייט
+Air quality|Luftqualität|Calidad del aire|Qualité de l’air|Qualidade do ar|हवा की गुणवत्ता|空気の質|空气质量|جودة الهواء|איכות האוויר
+Numbers next to the sliders|Zahlen neben den Reglern|Números junto a los controles|Nombres à côté des curseurs|Números ao lado dos controles|स्लाइडर के पास अंक|スライダーの横に数値|滑块旁显示数字|أرقام بجانب المنزلقات|מספרים ליד המחוונים
+Remember what you copy|Kopiertes merken|Recordar lo que copias|Se souvenir des copies|Lembrar o que você copia|कॉपी किया याद रखें|コピーを記憶|记住复制内容|تذكّر ما تنسخه|לזכור מה שהועתק
+Calendar address or file|Kalenderadresse oder -datei|Dirección o archivo de calendario|Adresse ou fichier d’agenda|Endereço ou arquivo de agenda|कैलेंडर का पता या फ़ाइल|カレンダーのアドレスかファイル|日历地址或文件|عنوان التقويم أو ملفه|כתובת או קובץ יומן
+Paste an .ics address|.ics-Adresse einfügen|Pega una dirección .ics|Collez une adresse .ics|Cole um endereço .ics|.ics पता पेस्ट करें|.icsアドレスを貼り付け|粘贴 .ics 地址|الصق عنوان ‎.ics|הדביקו כתובת ‎.ics
+Gather notifications|Benachrichtigungen sammeln|Reunir notificaciones|Rassembler les notifications|Reunir notificações|सूचनाएँ जमा करें|通知を集める|汇集通知|جمع الإشعارات|איסוף התראות
+Show new notifications on the bar|Neue Benachrichtigungen auf der Leiste zeigen|Mostrar notificaciones nuevas en la barra|Montrer les nouvelles notifications sur la barre|Mostrar novas notificações na barra|नई सूचनाएँ बार पर दिखाएँ|新しい通知をバーに表示|在栏上显示新通知|إظهار الإشعارات الجديدة على الشريط|הצגת התראות חדשות בסרגל
+Show who uses the microphone or camera|Zeigen, wer Mikrofon oder Kamera nutzt|Mostrar quién usa el micrófono o la cámara|Montrer qui utilise le micro ou la caméra|Mostrar quem usa o microfone ou a câmera|माइक या कैमरा कौन चला रहा है दिखाएँ|マイクやカメラの使用を表示|显示谁在使用麦克风或摄像头|إظهار من يستخدم الميكروفون أو الكاميرا|להראות מי משתמש במיקרופון או במצלמה
+Tell about drives, power and downloads|Über Laufwerke, Strom und Downloads informieren|Avisar de unidades, energía y descargas|Signaler disques, alimentation et téléchargements|Avisar sobre discos, energia e downloads|ड्राइव, बिजली और डाउनलोड बताएँ|ドライブ・電源・ダウンロードを知らせる|提示驱动器、电源和下载|التنبيه عن الأقراص والطاقة والتنزيلات|עדכון על כוננים, חשמל והורדות
+Start opens|Start öffnet|Inicio abre|Démarrer ouvre|Iniciar abre|स्टार्ट खोले|スタートで開くもの|“开始”打开|زر ابدأ يفتح|התחל פותח
+Float's|das von Float|el de Float|celui de Float|o do Float|Float का|Floatのもの|Float 的|الخاص بـ Float|של Float
+Windows' own|das von Windows|el de Windows|celui de Windows|o do Windows|विंडोज़ का|Windows標準|Windows 自带|الخاص بويندوز|של Windows
+Small|Klein|Pequeño|Petit|Pequeno|छोटा|小|小|صغير|קטן
+Large|Groß|Grande|Grand|Grande|बड़ा|大|大|كبير|גדול
+Apps as|Apps als|Apps como|Applis en|Apps como|ऐप्स का रूप|アプリの表示|应用显示为|التطبيقات على شكل|יישומים כ-
+Icons|Symbole|Iconos|Icônes|Ícones|आइकन|アイコン|图标|أيقونات|סמלים
+List|Liste|Lista|Liste|Lista|सूची|リスト|列表|قائمة|רשימה
+Show files you opened lately|Zuletzt geöffnete Dateien zeigen|Mostrar archivos abiertos hace poco|Montrer les fichiers récents|Mostrar arquivos abertos há pouco|हाल की फ़ाइलें दिखाएँ|最近開いたファイルを表示|显示最近打开的文件|إظهار الملفات المفتوحة مؤخرًا|הצגת קבצים שנפתחו לאחרונה
+Tell when an agent is done or stuck|Melden, wenn ein Agent fertig ist oder feststeckt|Avisar si un agente termina o se atasca|Prévenir quand un agent finit ou bloque|Avisar quando um agente terminar ou travar|एजेंट पूरा करे या अटके तो बताएँ|エージェントの完了や停止を知らせる|智能体完成或卡住时提示|التنبيه عند انتهاء وكيل أو توقفه|להודיע כשסוכן סיים או נתקע
+Numbers next to the limits on the bar|Zahlen neben den Limits auf der Leiste|Números junto a los límites en la barra|Nombres à côté des limites sur la barre|Números ao lado dos limites na barra|बार पर सीमाओं के पास अंक|バーの上限に数値を表示|栏上的限额旁显示数字|أرقام بجانب الحدود على الشريط|מספרים ליד המגבלות בסרגל
+Plan limits from|Tariflimits aus|Límites del plan desde|Limites du forfait depuis|Limites do plano de|प्लान सीमाएँ कहाँ से|プラン上限の取得元|套餐限额来源|حدود الخطة من|מגבלות תוכנית מ-
+Date under the time|Datum unter der Uhrzeit|Fecha bajo la hora|Date sous l’heure|Data embaixo da hora|समय के नीचे तारीख़|時刻の下に日付|时间下方显示日期|التاريخ تحت الوقت|תאריך מתחת לשעה
+The week begins on|Die Woche beginnt am|La semana empieza el|La semaine commence le|A semana começa na|सप्ताह शुरू|週の始まり|每周开始于|يبدأ الأسبوع يوم|השבוע מתחיל ב-
+Monday|Montag|lunes|lundi|segunda|सोमवार|月曜日|星期一|الإثنين|שני
+Tuesday|Dienstag|martes|mardi|terça|मंगलवार|火曜日|星期二|الثلاثاء|שלישי
+Wednesday|Mittwoch|miércoles|mercredi|quarta|बुधवार|水曜日|星期三|الأربعاء|רביעי
+Thursday|Donnerstag|jueves|jeudi|quinta|गुरुवार|木曜日|星期四|الخميس|חמישי
+Friday|Freitag|viernes|vendredi|sexta|शुक्रवार|金曜日|星期五|الجمعة|שישי
+Saturday|Samstag|sábado|samedi|sábado|शनिवार|土曜日|星期六|السبت|שבת
+Sunday|Sonntag|domingo|dimanche|domingo|रविवार|日曜日|星期日|الأحد|ראשון
+Beside it|Daneben|Al lado|À côté|Ao lado|साथ में|並べて表示|旁边显示|بجانبه|לצדו
+Persian|Persisch|Persa|Persan|Persa|फ़ारसी|ペルシア暦|波斯历|فارسي|פרסי
+Islamic|Islamisch|Islámico|Islamique|Islâmico|इस्लामी|イスラム暦|伊斯兰历|هجري|מוסלמי
+Hebrew|Hebräisch|Hebreo|Hébreu|Hebraico|हिब्रू|ヘブライ暦|希伯来历|عبري|עברי
+Chinese|Chinesisch|Chino|Chinois|Chinês|चीनी|中国暦|农历|صيني|סיני
+Korean|Koreanisch|Coreano|Coréen|Coreano|कोरियाई|韓国暦|韩国历|كوري|קוריאני
+Viet|Vietnamesisch|Vietnamita|Vietnamien|Vietnamita|वियतनामी|ベトナム暦|越南历|فيتنامي|וייטנאמי
+Strip behind panes|Streifen hinter den Teilen|Franja tras los paneles|Bande derrière les volets|Faixa atrás dos painéis|पैनलों के पीछे पट्टी|背面の帯|面板后的长条|شريط خلف الألواح|פס מאחורי הלוחות
+When a window is full size|Wenn ein Fenster maximiert ist|Con una ventana maximizada|Si une fenêtre est agrandie|Com uma janela maximizada|विंडो पूरी हो तब|最大化時|窗口最大化时|عند تكبير نافذة|כשחלון מוגדל
+Look for new versions once a day|Einmal am Tag nach neuen Versionen sehen|Buscar versiones nuevas una vez al día|Chercher de nouvelles versions chaque jour|Procurar novas versões uma vez por dia|दिन में एक बार नया संस्करण देखें|1日1回新しい版を確認|每天检查一次新版本|البحث عن إصدارات جديدة يوميًا|חיפוש גרסאות חדשות פעם ביום
+Folder|Ordner|Carpeta|Dossier|Pasta|फ़ोल्डर|フォルダー|文件夹|مجلد|תיקייה
+Back|Zurück|Atrás|Retour|Voltar|वापस|戻る|返回|رجوع|חזרה
+Rename, then press Enter|Umbenennen, dann Enter drücken|Cambia el nombre y pulsa Intro|Renommez, puis Entrée|Renomeie e tecle Enter|नाम बदलें, फिर Enter दबाएँ|名前を変えてEnter|重命名后按回车|أعد التسمية ثم اضغط Enter|שנו שם והקישו Enter
+Take the folder apart|Ordner auflösen|Deshacer la carpeta|Défaire le dossier|Desfazer a pasta|फ़ोल्डर खोल दें|フォルダーを解除|拆开文件夹|تفكيك المجلد|פירוק התיקייה
+Unpin from Start|Von Start lösen|Soltar de Inicio|Détacher de Démarrer|Soltar de Iniciar|स्टार्ट से हटाएँ|スタートから外す|从开始取消固定|إلغاء التثبيت من ابدأ|ביטול הצמדה מהתחל
+Open where it lives|Speicherort öffnen|Abrir su ubicación|Ouvrir l’emplacement|Abrir o local|जगह खोलें|保存場所を開く|打开所在位置|فتح موقعه|פתיחת המיקום
+Put it in a folder|In einen Ordner legen|Ponerla en una carpeta|Mettre dans un dossier|Colocar em uma pasta|फ़ोल्डर में रखें|フォルダーに入れる|放入文件夹|وضعه في مجلد|הכנסה לתיקייה
+New folder|Neuer Ordner|Carpeta nueva|Nouveau dossier|Nova pasta|नया फ़ोल्डर|新しいフォルダー|新建文件夹|مجلد جديد|תיקייה חדשה
+Focus is over|Fokus ist vorbei|Fin de la concentración|Fin du focus|O foco acabou|फ़ोकस पूरा|集中終了|专注结束|انتهى التركيز|הריכוז הסתיים
+Break is over|Pause ist vorbei|Fin del descanso|Fin de la pause|A pausa acabou|विराम पूरा|休憩終了|休息结束|انتهت الاستراحة|ההפסקה הסתיימה
+Time is up|Zeit ist um|Se acabó el tiempo|Temps écoulé|O tempo acabou|समय पूरा|時間です|时间到|انتهى الوقت|הזמן נגמר
+Five minutes of break begin now|Jetzt beginnen fünf Minuten Pause|Empiezan cinco minutos de descanso|Cinq minutes de pause commencent|Cinco minutos de pausa começam agora|पाँच मिनट का विराम शुरू|5分の休憩を始めます|五分钟休息现在开始|تبدأ الآن خمس دقائق استراحة|חמש דקות הפסקה מתחילות עכשיו
+Ready for the next round?|Bereit für die nächste Runde?|¿Listo para otra ronda?|Prêt pour la suite ?|Pronto para a próxima?|अगले दौर के लिए तैयार?|次を始めますか？|准备好下一轮了吗？|جاهز للجولة التالية؟|מוכנים לסיבוב הבא?
+Starts now|Beginnt jetzt|Empieza ahora|Commence maintenant|Começa agora|अभी शुरू|今始まります|现在开始|يبدأ الآن|מתחיל עכשיו
+Draw|Zeichnen|Dibujar|Dessiner|Desenhar|बनाएँ|描き込む|绘制|رسم|ציור
+The code is copied|Der Code ist kopiert|Código copiado|Le code est copié|Código copiado|कोड कॉपी हुआ|コードをコピーしました|代码已复制|تم نسخ الرمز|הקוד הועתק
+The text is copied|Der Text ist kopiert|Texto copiado|Le texte est copié|Texto copiado|टेक्स्ट कॉपी हुआ|テキストをコピーしました|文本已复制|تم نسخ النص|הטקסט הועתק
+No text in this picture|Kein Text in diesem Bild|No hay texto en la imagen|Pas de texte dans l’image|Sem texto nesta imagem|इस चित्र में टेक्स्ट नहीं|画像に文字がありません|图片中没有文字|لا نص في هذه الصورة|אין טקסט בתמונה
+No internet|Kein Internet|Sin internet|Pas d’internet|Sem internet|इंटरनेट नहीं|インターネットなし|无网络|لا يوجد إنترنت|אין אינטרנט
+Update|Aktualisieren|Actualizar|Mettre à jour|Atualizar|अपडेट|更新|更新|تحديث|עדכון
+Fetching the new version|Neue Version wird geholt|Descargando la versión nueva|Récupération de la nouvelle version|Baixando a nova versão|नया संस्करण आ रहा है|新しい版を取得中|正在获取新版本|جارٍ جلب الإصدار الجديد|מביא את הגרסה החדשה
+Battery saver|Energiesparmodus|Ahorro de batería|Économiseur|Economia de bateria|बैटरी सेवर|省エネ|节电模式|توفير البطارية|חיסכון בסוללה
+Hotspot|Hotspot|Punto de acceso|Point d’accès|Hotspot|हॉटस्पॉट|テザリング|热点|نقطة اتصال|נקודה חמה
+Display|Anzeige|Pantalla|Affichage|Tela|डिस्प्ले|ディスプレイ|显示|العرض|תצוגה
+Accessibility|Bedienungshilfen|Accesibilidad|Accessibilité|Acessibilidade|सुलभता|アクセシビリティ|辅助功能|إمكانية الوصول|נגישות
+All settings|Alle Einstellungen|Todos los ajustes|Tous les réglages|Todos os ajustes|सभी सेटिंग्स|すべての設定|所有设置|كل الإعدادات|כל ההגדרות
+Looking for networks|Netzwerke werden gesucht|Buscando redes|Recherche de réseaux|Procurando redes|नेटवर्क खोज रहे हैं|ネットワークを検索中|正在搜索网络|جارٍ البحث عن شبكات|מחפש רשתות
+No paired devices|Keine gekoppelten Geräte|Sin dispositivos vinculados|Aucun appareil associé|Nenhum dispositivo pareado|कोई जुड़ा डिवाइस नहीं|ペアリング済みなし|没有配对设备|لا أجهزة مقترنة|אין מכשירים מותאמים
+Mic is off|Mikro ist aus|Micrófono apagado|Micro coupé|Microfone desligado|माइक बंद है|マイクはオフ|麦克风已关|الميكروفون مغلق|המיקרופון כבוי
+Terminal|Terminal|Terminal|Terminal|Terminal|टर्मिनल|ターミナル|终端|الطرفية|מסוף
+Terminal as administrator|Terminal als Administrator|Terminal como administrador|Terminal en administrateur|Terminal como administrador|टर्मिनल, ऐडमिन के रूप में|ターミナル（管理者）|终端（管理员）|الطرفية كمسؤول|מסוף כמנהל
+Music|Musik|Música|Musique|Música|संगीत|音楽|音乐|الموسيقى|מוזיקה
+Close all windows|Alle Fenster schließen|Cerrar todas las ventanas|Fermer toutes les fenêtres|Fechar todas as janelas|सभी विंडो बंद करें|すべてのウィンドウを閉じる|关闭所有窗口|إغلاق كل النوافذ|סגירת כל החלונות
+Same as the main screen|Wie der Hauptbildschirm|Igual que la pantalla principal|Comme l’écran principal|Igual à tela principal|मुख्य स्क्रीन जैसा|メイン画面と同じ|与主屏幕相同|مثل الشاشة الرئيسية|כמו המסך הראשי
+Forget|Vergessen|Olvidar|Oublier|Esquecer|भूल जाएँ|忘れる|忘记|نسيان|שכחה
+Sure?|Sicher?|¿Seguro?|Sûr ?|Certeza?|पक्का?|本当に？|确定？|متأكد؟|בטוחים?
+Goes to your Documents folder|Kommt in deinen Ordner Dokumente|Va a tu carpeta Documentos|Va dans votre dossier Documents|Vai para a pasta Documentos|आपके दस्तावेज़ फ़ोल्डर में जाएगी|ドキュメントフォルダーに保存|保存到“文档”文件夹|تُحفظ في مجلد المستندات|נשמר בתיקיית המסמכים
+Takes the newest one from Documents or Downloads|Nimmt die neueste aus Dokumente oder Downloads|Toma la más nueva de Documentos o Descargas|Prend la plus récente de Documents ou Téléchargements|Pega a mais nova de Documentos ou Downloads|दस्तावेज़ या डाउनलोड से सबसे नई लेगा|ドキュメントかダウンロードの最新を使用|使用“文档”或“下载”中最新的|يأخذ الأحدث من المستندات أو التنزيلات|לוקח את החדש ביותר ממסמכים או הורדות
+Adds it to Start and to Windows' list of apps|Fügt es zu Start und zur App-Liste von Windows hinzu|Lo añade a Inicio y a la lista de apps de Windows|L’ajoute à Démarrer et à la liste des applis|Adiciona ao Iniciar e à lista de apps do Windows|इसे स्टार्ट और विंडोज़ की ऐप सूची में जोड़े|スタートとWindowsのアプリ一覧に追加|添加到开始和 Windows 应用列表|يضيفه إلى ابدأ وقائمة تطبيقات ويندوز|מוסיף להתחל ולרשימת היישומים של Windows
+Gives everything back and keeps your settings|Gibt alles zurück und behält deine Einstellungen|Devuelve todo y conserva tus ajustes|Rend tout et garde vos réglages|Devolve tudo e mantém seus ajustes|सब लौटाए और आपकी सेटिंग्स रखे|すべて元に戻し、設定は残します|恢复一切并保留你的设置|يعيد كل شيء ويحتفظ بإعداداتك|מחזיר הכול ושומר את ההגדרות
+Forgets what you chose for this screen alone|Vergisst, was du nur für diesen Bildschirm gewählt hast|Olvida lo elegido solo para esta pantalla|Oublie vos choix pour cet écran|Esquece o que escolheu só para esta tela|केवल इस स्क्रीन की पसंद भूल जाए|この画面だけの設定を忘れる|忘记仅为此屏幕所做的选择|ينسى ما اخترته لهذه الشاشة وحدها|שוכח את מה שבחרתם רק למסך הזה
+Notifications|Benachrichtigungen|Notificaciones|Notifications|Notificações|सूचनाएँ|通知|通知|الإشعارات|התראות
+Listen in|Mithören|Escuchar|Écouter|Escutar|सुनें|読み取る|监听|استماع|האזנה
+Listening|Hört mit|Escuchando|À l’écoute|Escutando|सुन रहा है|読み取り中|正在监听|يستمع|מאזין
+Connected agents|Verbundene Agenten|Agentes conectados|Agents connectés|Agentes conectados|जुड़े एजेंट|接続済みエージェント|已连接的智能体|الوكلاء المتصلون|סוכנים מחוברים
+Connecting adds Float to the agent's own hooks, and nothing else changes|Verbinden trägt Float nur in die Hooks des Agenten ein, sonst ändert sich nichts|Conectar añade Float a los hooks del agente, nada más cambia|La connexion ajoute Float aux hooks de l’agent, rien d’autre ne change|Conectar adiciona o Float aos hooks do agente, nada mais muda|जोड़ने से एजेंट के hooks में Float जुड़ता है, और कुछ नहीं बदलता|接続するとエージェントのフックにFloatが加わるだけです|连接只会把 Float 加入智能体的钩子，其他不变|التوصيل يضيف Float إلى خطافات الوكيل ولا يغير شيئًا آخر|חיבור מוסיף את Float לווים של הסוכן, ושום דבר אחר לא משתנה
+Limits of Claude|Limits von Claude|Límites de Claude|Limites de Claude|Limites do Claude|Claude की सीमाएँ|Claudeの上限|Claude 的限额|حدود Claude|המגבלות של Claude
+Start from|Beginnen mit|Empezar con|Partir de|Começar com|यहाँ से शुरू|ひな形|从此开始|ابدأ من|להתחיל מ-
+Three panes|Drei Teile|Tres paneles|Trois volets|Três painéis|तीन पैनल|3つに分ける|三个面板|ثلاثة ألواح|שלושה לוחות
+One bar|Eine Leiste|Una barra|Une barre|Uma barra|एक बार|1本のバー|一条栏|شريط واحد|סרגל אחד
+Many|Viele|Muchos|Plusieurs|Muitos|कई|たくさん|多个|كثيرة|הרבה
+Two edges|Zwei Kanten|Dos bordes|Deux bords|Duas bordas|दो किनारे|2つの端|两条边|حافتان|שני קצוות
+Not on the bar|Nicht auf der Leiste|No está en la barra|Pas sur la barre|Fora da barra|बार पर नहीं|バーにないもの|不在栏上|ليست على الشريط|לא בסרגל
+Drag any piece to a new place, on either edge.|Ziehe ein Teil an einen neuen Platz, an jeder Kante.|Arrastra una pieza a otro lugar, en cualquier borde.|Glissez un élément ailleurs, sur un bord ou l’autre.|Arraste uma peça para outro lugar, em qualquer borda.|किसी हिस्से को किसी भी किनारे पर खींचें।|部品を好きな端へドラッグします。|把任意组件拖到任一边缘的新位置。|اسحب أي قطعة إلى مكان جديد على أي حافة.|גררו כל חלק למקום חדש, בכל קצה.
+Click a line between pieces to cut or join. Drop a piece here to take it off.|Klicke auf eine Linie zum Trennen oder Verbinden. Lege ein Teil hier ab, um es zu entfernen.|Haz clic en una línea para cortar o unir. Suelta una pieza aquí para quitarla.|Cliquez sur une ligne pour couper ou joindre. Déposez un élément ici pour l’enlever.|Clique em uma linha para cortar ou unir. Solte uma peça aqui para tirá-la.|काटने या जोड़ने के लिए रेखा पर क्लिक करें। हटाने के लिए यहाँ छोड़ें।|線をクリックで分割・結合。ここに落とすと外れます。|点击组件间的线可拆分或合并。拖到此处即可移除。|انقر خطًا بين القطع للفصل أو الدمج. أفلت قطعة هنا لإزالتها.|לחצו על קו בין חלקים כדי לחתוך או לחבר. שחררו כאן חלק כדי להסירו.
+Tiles, in the order you switch them on|Kacheln, in der Reihenfolge des Einschaltens|Mosaicos, en el orden en que los activas|Tuiles, dans l’ordre où vous les activez|Blocos, na ordem em que você liga|टाइलें, जिस क्रम में चालू करें|タイル（オンにした順）|磁贴，按开启顺序排列|المربعات بترتيب تشغيلها|אריחים, לפי סדר ההפעלה
+Apps that may send notifications|Apps, die benachrichtigen dürfen|Apps que pueden avisar|Applis qui peuvent notifier|Apps que podem notificar|सूचना भेज सकने वाले ऐप्स|通知を許可するアプリ|可发送通知的应用|تطبيقات يمكنها إرسال إشعارات|יישומים שרשאים להתריע
+Hidden apps, click to show again|Ausgeblendete Apps, Klick zeigt sie wieder|Apps ocultas, clic para mostrarlas|Applis masquées, cliquez pour les revoir|Apps ocultos, clique para mostrar|छिपे ऐप्स, दिखाने के लिए क्लिक करें|隠したアプリ（クリックで表示）|已隐藏的应用，点击恢复显示|تطبيقات مخفية، انقر لإظهارها|יישומים מוסתרים, לחצו כדי להציג
+Greeting|Gruß|Saludo|Salutation|Saudação|अभिवादन|あいさつ|问候语|التحية|ברכה
+Virtual desktops|Virtuelle Desktops|Escritorios virtuales|Bureaux virtuels|Áreas de trabalho virtuais|वर्चुअल डेस्कटॉप|仮想デスクトップ|虚拟桌面|أسطح المكتب الافتراضية|שולחנות עבודה וירטואליים
+Keyboard language|Tastatursprache|Idioma del teclado|Langue du clavier|Idioma do teclado|कीबोर्ड भाषा|キーボードの言語|键盘语言|لغة لوحة المفاتيح|שפת מקלדת
+Recycle bin|Papierkorb|Papelera|Corbeille|Lixeira|रीसायकल बिन|ごみ箱|回收站|سلة المحذوفات|סל המיחזור
+Device batteries|Geräte-Akkus|Baterías de dispositivos|Batteries des appareils|Baterias dos dispositivos|डिवाइस बैटरी|機器のバッテリー|设备电量|بطاريات الأجهزة|סוללות מכשירים
+Screen time|Bildschirmzeit|Tiempo de pantalla|Temps d’écran|Tempo de tela|स्क्रीन समय|画面時間|屏幕时间|وقت الشاشة|זמן מסך
+Hidden icons|Versteckte Symbole|Iconos ocultos|Icônes masquées|Ícones ocultos|छिपे आइकन|隠れたアイコン|隐藏的图标|الأيقونات المخفية|סמלים מוסתרים
+Snow showers|Schneeschauer|Chubascos de nieve|Averses de neige|Pancadas de neve|बर्फ़ की बौछारें|にわか雪|阵雪|زخات ثلجية|ממטרי שלג
+Air is good|Luft ist gut|Aire bueno|Air bon|Ar bom|हवा अच्छी है|空気は良好|空气良好|الهواء جيد|האוויר טוב
+Air is fair|Luft ist ordentlich|Aire aceptable|Air correct|Ar razoável|हवा ठीक है|空気はまずまず|空气尚可|الهواء مقبول|האוויר סביר
+Air is moderate|Luft ist mäßig|Aire regular|Air moyen|Ar moderado|हवा मध्यम है|空気は普通|空气一般|الهواء متوسط|האוויר בינוני
+Air is poor|Luft ist schlecht|Aire malo|Air mauvais|Ar ruim|हवा खराब है|空気は悪い|空气较差|الهواء سيئ|האוויר גרוע
+Air is very poor|Luft ist sehr schlecht|Aire muy malo|Air très mauvais|Ar muito ruim|हवा बहुत खराब है|空気はとても悪い|空气很差|الهواء سيئ جدًا|האוויר גרוע מאוד
+Press Enter to copy|Enter kopiert|Intro para copiar|Entrée pour copier|Enter para copiar|कॉपी के लिए Enter|Enterでコピー|按回车复制|اضغط Enter للنسخ|הקישו Enter להעתקה
+Game|Spiel|Juego|Jeu|Jogo|खेल|ゲーム|游戏|لعبة|משחק
+Open window|Offenes Fenster|Ventana abierta|Fenêtre ouverte|Janela aberta|खुली विंडो|開いているウィンドウ|打开的窗口|نافذة مفتوحة|חלון פתוח
+Windows itself|Windows selbst|El propio Windows|Windows lui-même|O próprio Windows|विंडोज़ स्वयं|Windows本体|Windows 自身|ويندوز نفسه|Windows עצמו
+Storage|Speicher|Almacenamiento|Stockage|Armazenamento|स्टोरेज|ストレージ|存储|التخزين|אחסון
+Default apps|Standard-Apps|Apps predeterminadas|Applis par défaut|Apps padrão|डिफ़ॉल्ट ऐप्स|既定のアプリ|默认应用|التطبيقات الافتراضية|יישומי ברירת מחדל
+Startup apps|Autostart-Apps|Apps de inicio|Applis au démarrage|Apps de inicialização|स्टार्टअप ऐप्स|スタートアップ|启动应用|تطبيقات بدء التشغيل|יישומי הפעלה
+Background|Hintergrund|Fondo|Arrière-plan|Plano de fundo|पृष्ठभूमि|背景|背景|الخلفية|רקע
+Colours|Farben|Colores|Couleurs|Cores|रंग|色|颜色|الألوان|צבעים
+Taskbar|Taskleiste|Barra de tareas|Barre des tâches|Barra de tarefas|टास्कबार|タスクバー|任务栏|شريط المهام|שורת המשימות
+Mouse|Maus|Ratón|Souris|Mouse|माउस|マウス|鼠标|الفأرة|עכבר
+Touchpad|Touchpad|Panel táctil|Pavé tactile|Touchpad|टचपैड|タッチパッド|触摸板|لوحة اللمس|לוח מגע
+Printers|Drucker|Impresoras|Imprimantes|Impressoras|प्रिंटर|プリンター|打印机|الطابعات|מדפסות
+Date and time|Datum und Uhrzeit|Fecha y hora|Date et heure|Data e hora|तारीख़ और समय|日付と時刻|日期和时间|التاريخ والوقت|תאריך ושעה
+Language|Sprache|Idioma|Langue|Idioma|भाषा|言語|语言|اللغة|שפה
+Accounts|Konten|Cuentas|Comptes|Contas|खाते|アカウント|帐户|الحسابات|חשבונות
+About this PC|Über diesen PC|Acerca de este PC|À propos de ce PC|Sobre este PC|इस पीसी के बारे में|このPCについて|关于此电脑|حول هذا الحاسوب|אודות המחשב
+Dark or light|Dunkel oder hell|Oscuro o claro|Sombre ou clair|Escuro ou claro|गहरा या हल्का|ダークかライト|深色或浅色|داكن أو فاتح|כהה או בהיר
+Mute or unmute|Ton aus oder an|Silenciar o activar|Couper ou remettre le son|Silenciar ou ativar|आवाज़ बंद या चालू|ミュート切り替え|静音或取消静音|كتم أو إلغاء الكتم|השתקה או ביטולה
+Pick a colour|Farbe aufnehmen|Elegir un color|Choisir une couleur|Escolher uma cor|रंग चुनें|色を拾う|取色|التقاط لون|בחירת צבע
+Take a screenshot|Bildschirmfoto machen|Hacer una captura|Faire une capture|Tirar um print|स्क्रीनशॉट लें|画面を撮る|截图|التقاط الشاشة|צילום מסך
+Copied things|Kopiertes|Lo copiado|Éléments copiés|Itens copiados|कॉपी की चीज़ें|コピーしたもの|已复制的内容|المنسوخات|דברים שהועתקו
+Float settings|Float-Einstellungen|Ajustes de Float|Réglages de Float|Ajustes do Float|Float सेटिंग्स|Floatの設定|Float 设置|إعدادات Float|הגדרות Float
+Empty the recycle bin|Papierkorb leeren|Vaciar la papelera|Vider la corbeille|Esvaziar a lixeira|रीसायकल बिन खाली करें|ごみ箱を空にする|清空回收站|إفراغ سلة المحذوفات|ריקון סל המיחזור
+up for #d #h|läuft seit # T # h|encendido # d # h|allumé depuis # j # h|ligado há # d # h|# दिन # घं से चालू|稼働 #日#時間|已运行 # 天 # 小时|يعمل منذ # ي # س|פועל # י׳ # ש׳
+up for #h #m|läuft seit # h # min|encendido # h # min|allumé depuis # h # min|ligado há # h # min|# घं # मि से चालू|稼働 #時間#分|已运行 # 小时 # 分|يعمل منذ # س # د|פועל # ש׳ # דק׳
+# MB|# MB|# MB|# Mo|# MB|# MB|# MB|# MB|# م.ب|# MB
+Peek|Blick|Vistazo|Coup d’œil|Espiar|झलक|のぞく|速览|نظرة|הצצה
+$#.# left|$#,# übrig|quedan $#.#|reste #,# $|restam $#,#|$#.# बचे|残り $#.#|剩余 $#.#|متبقٍ $#.#|נותרו $#.#
+#:# of #:#|#:# von #:#|#:# de #:#|#:# sur #:#|#:# de #:#|#:# / #:#|#:# / #:#|#:# / #:#|#:# / #:#|#:# / #:#
+Memory, #%|Speicher, #%|Memoria, #%|Mémoire, #%|Memória, #%|मेमोरी, #%|メモリ、#%|内存，#%|الذاكرة، #%|זיכרון, #%"#

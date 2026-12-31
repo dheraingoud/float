@@ -1,0 +1,198 @@
+/// Agents in the running app: hearing their notes, showing what they ask, and sending back your answer.
+namespace float.app
+
+pub fn unix_now() -> i64 needs { float.win.Win } { real_ms() / 1000 - 11_644_473_600 }
+
+pub fn App.heard(mut a: App, h: float.pipe.Heard) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let note = h.note.clone()
+    let (closed, _) = a.world.hear(note, h.reply, a.now)
+    for r in closed { float.pipe.answer(r, 'n') }
+    match note.kind {
+        .Ask => { if a.has_isle() && !a.hidden { if !a.asks_there() { a.isle.word_until = 0; a.unfold(.Crew, true); a.raise() } } else if !a.edit && a.open is .Nothing | .Notice { a.show(.Piece(.Agents)); a.raise() }; let _ = float.win.Win.beep(0x30) }
+        .Idle | .Fail => if a.look.agents { a.offer(.{ face: float.panel.mark_of(note.app), title: if note.name.is_empty() { note.app.clone() } else { "${note.app} in ${note.name}" }, body: if !note.text.is_empty() { note.text.clone() } else if note.kind is .Fail { "Stopped by an error" } else { "Is done" } }, 0, "", 5_000) }
+        .Wait => if a.look.agents && a.world.requests.find_index({ r => r.session == note.session }) is .None { a.offer(.{ face: float.panel.mark_of(note.app), title: "${note.app} needs you", body: if note.text.is_empty() { note.name.clone() } else { note.text.clone() } }, 0, "", 8_000) }
+        _ => {}
+    }
+    a.isle.dirty = true
+    a.isle.stale = true
+    if a.open == .Piece(.Agents) { a.page_stale = true }
+    a.stale = true
+}
+
+fn App.crew_act(mut a: App, act: float.panel.CrewAct) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match act {
+        .Allow(r) => a.reply(r, 'a')
+        .Deny(r) => a.reply(r, 'd')
+        .Leave(r) => a.reply(r, 'n')
+        .Status => a.errands.push(.Listen { home: a.desk_.home.clone(), on: !a.listens })
+        .Plug(n) => a.errands.push(.Plug { home: a.desk_.home.clone(), app: n, on: !a.plugged.contains(n) })
+    }
+    if a.open == .Piece(.Agents) && a.world.requests.is_empty() { a.shut() }
+    if a.isle.pinned && a.isle.face is .Crew && a.world.requests.is_empty() { a.fold() }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.reply(mut a: App, r: u64, byte: u8) needs { float.win.Win } {
+    if a.world.requests.find_index({ q => q.reply == r }) is .None { return }
+    a.world.answered(r, byte == 'n')
+    float.pipe.answer(r, byte)
+}
+
+pub fn App.leave_agents(mut a: App) needs { float.win.Win } { for r in a.world.requests.clone() { float.pipe.answer(r.reply, 'n') } }
+
+fn App.watch_crew(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.want_marks()
+    for r in a.world.requests.clone() { if r.reply > 1000 && !float.pipe.is_open(r.reply) { a.world.answered(r.reply, true); let _ = float.win.Win.close_handle(r.reply); a.page_stale = true; a.stale = true } }
+    if a.desk_.home.is_empty() || !(a.shown.holds(.Agents) || a.shown.holds(.Limits) || (a.has_isle() && a.look.isle_limits) || a.open is .Piece(.Agents | .Limits)) { return }
+    if a.limits_at == 0 || a.now - a.limits_at > 60_000 {
+        a.limits_at = a.now + 1
+        a.errands.push(.Limits { home: a.desk_.home.clone(), places: a.texts.limits.clone(), now: unix_now() })
+        a.errands.push(.Agents(a.desk_.home.clone()))
+    }
+}
+
+fn App.draw_crew(mut a: App, v: u64, left: f32, wide: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let busy: u64 = 0
+    let waiting: u64 = 0
+    for one in a.world.agents { if one.mood is .Working { busy += 1 } else if one.mood is .Waiting { waiting += 1 } }
+    let words = if waiting > 0 { "Needs you" } else if busy > 0 { "$busy working" } else { "Agents" }
+    let w = a.type_.width(.Strong, words) + 28.0 * k
+    let x = left + (wide - w) * 0.5
+    if waiting > 0 { a.views[v].frame.halo(x + 9.5 * k, mid, 20.0 * k, 0xF5B83D, 0.5 * o, float.paint.area(left, mid - 20.0 * k, wide, 40.0 * k)) }
+    let face = if a.world.seen().is_empty() { float.paint.Canvas {} } else { a.faces.lookup(float.panel.mark_of(a.world.seen()[0].app)) ?? float.paint.Canvas {} }
+    if face.w > 0 {
+        let b = float.paint.area(x, mid - 10.0 * k, 20.0 * k, 20.0 * k)
+        a.views[v].frame.view(face, float.paint.area(0.0, 0.0, face.w.to_f32(), face.h.to_f32()), b, o, 0.0, b)
+        if waiting > 0 || busy > 0 { a.views[v].frame.dot(x + 18.0 * k, mid + 8.0 * k, 4.0 * k, if waiting > 0 { 0xF5B83D } else { 0x4CC38A }, o) }
+        let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 28.0 * k, mid + 5.0 * k, wide, words, ink.text, o)
+        return
+    }
+    a.views[v].frame.ring(x + 9.5 * k, mid, 7.8 * k, 3.4 * k, if waiting > 0 { 1.0 } else { 0.0 }, if waiting > 0 { 0xF5B83D } else { ink.accent }, ink.text, o)
+    if busy > 0 && waiting == 0 { a.views[v].frame.dot(x + 9.5 * k, mid, 3.0 * k, ink.accent, o) }
+    let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 28.0 * k, mid + 5.0 * k, wide, words, ink.text, o)
+}
+
+fn App.on_bar(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..a.limits.len() { if out.len() < 4 && float.limits.seat(a.texts.seats, a.limits[i].id()) == 0 { out.push(i) } }
+    out
+}
+
+fn App.draw_rings(mut a: App, v: u64, i: u64, x: f32, y: f32, o: f32) {
+    let k = a.k()
+    let ink = a.ink()
+    let n = std.num.min(a.limits[i].windows.len(), 2)
+    if n == 0 { a.views[v].frame.gauge(x, y, 9.6 * k, 2.8 * k, 1.0, ink.accent, ink.text, 0.17, o); return }
+    if !a.look.limits_both || n == 1 {
+        let used = 1.0 - a.limits[i].least()
+        let (rgb, faint) = float.panel.heat_of(used, ink)
+        a.views[v].frame.gauge(x, y, 9.6 * k, 2.8 * k, if a.look.limits_used { used } else { 1.0 - used }, rgb, if faint > 0.2 { rgb } else { ink.text }, faint, o)
+        return
+    }
+    for m in 0..n {
+        let used = a.limits[i].windows[m].used
+        let (rgb, faint) = float.panel.heat_of(used, ink)
+        a.views[v].frame.gauge(x, y, (10.0 - 4.2 * m.to_f32()) * k, 2.6 * k, if a.look.limits_used { used } else { 1.0 - used }, rgb, if faint > 0.2 { rgb } else { ink.text }, faint, o * (if m == 1 && faint < 0.2 { 0.72 } else { 1.0 }))
+    }
+}
+
+fn App.draw_mark(mut a: App, v: u64, i: u64, x: f32, y: f32, size: f32, o: f32) {
+    let face = a.faces.lookup(a.limits[i].mark()) ?? float.paint.Canvas {}
+    let b = float.paint.area(x - size * 0.5, y - size * 0.5, size, size)
+    if face.w > 0 { a.views[v].frame.view(face, float.paint.area(0.0, 0.0, face.w.to_f32(), face.h.to_f32()), b, o, 0.0, b) }
+}
+
+fn App.plan_words(a: App, i: u64) -> str {
+    if a.limits[i].windows.is_empty() { return a.limits[i].balance.clone() }
+    let left = a.limits[i].least()
+    if a.look.numbers_left || left < 0.2 { "${((if a.look.limits_used { 1.0 - left } else { left }) * 100.0 + 0.5).to_u64()}%" } else { "" }
+}
+
+fn App.draw_plans(mut a: App, v: u64, left: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let all = a.on_bar()
+    let x = left + 13.0 * k
+    if all.is_empty() { a.views[v].frame.ring(left + 22.0 * k, mid, 8.0 * k, 3.4 * k, 0.0, ink.accent, ink.text, o); return }
+    for i in all {
+        a.draw_mark(v, i, x + 8.5 * k, mid, 17.0 * k, o)
+        a.draw_rings(v, i, x + 35.0 * k, mid, o)
+        x += 46.0 * k
+        let words = a.plan_words(i)
+        if !words.is_empty() {
+            let used = if a.limits[i].windows.is_empty() { 0.0 } else { 1.0 - a.limits[i].least() }
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 6.0 * k, mid + 5.0 * k, 90.0 * k, words, if used > float.limits.TIGHT { float.panel.heat_of(used, ink).0 } else { ink.text }, o)
+            x += (if a.limits[i].windows.is_empty() { 62.0 } else { 38.0 }) * k
+        }
+        x += 12.0 * k
+    }
+}
+
+fn App.plans_width(a: App) -> f32 {
+    let all = a.on_bar()
+    if all.is_empty() { return 44.0 }
+    let w: f32 = 14.0
+    for i in all { w += 58.0; if !a.plan_words(i).is_empty() { w += if a.limits[i].windows.is_empty() { 62.0 } else { 38.0 } } }
+    w
+}
+
+fn App.take_limits(mut a: App, all: [float.limits.Account]) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let news = if a.look.limits_warn { float.limits.turns(a.limits, all) } else { [] }
+    a.limits.clear()
+    for one in all { a.limits.push(one.clone()) }
+    if news.is_empty() || a.edit { return }
+    let n = news[0].clone()
+    let now = unix_now()
+    a.offer(.{ face: "mark|${float.marks.maker(n.name, "").word}", icon: "\u{E99A}", title: if n.out { "${n.name} is nearly used up" } else { "${n.name} is back" }, body: if !n.out { n.label.clone() } else if n.resets > now { "${n.label}, ${((1.0 - n.used) * 100.0 + 0.5).to_u64()}% left, resets in ${float.limits.for_how_long(n.resets - now)}" } else { "${n.label}, ${((1.0 - n.used) * 100.0 + 0.5).to_u64()}% left" } }, 0, "", 8_000)
+}
+
+fn App.gauge_act(mut a: App, act: float.panel.GaugeAct) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match act {
+        .Tasks => { a.shut(); a.open_thing("taskmgr.exe") }
+        .Mark(i) => if i < a.load.top.len() { a.ending = if a.ending == a.load.top[i].id { 0 } else { a.load.top[i].id } }
+        .Drive(i) => if i < a.drives.len() { let l = a.drives[i].letter.clone(); a.shut(); a.open_thing("$l:\\") }
+        .Adapter => {
+            let all = float.load.adapters()
+            let next = match all.find_index({ n => n == a.texts.adapter }) { .Some(i) => i + 1, .None => if a.texts.adapter.is_empty() { 0 } else { all.len() } }
+            a.texts.adapter = if next < all.len() { all[next].clone() } else { "" }
+            a.load.adapter = a.texts.adapter.clone()
+            a.load.heard = 0
+            a.load.at = 0
+            a.load.downs.clear()
+            a.load.ups.clear()
+            a.changed = true
+        }
+        .Seat(n, v) => if n < a.limits.len() {
+            let id = a.limits[n].id()
+            a.texts.seats.retain({ s => s != "1$id" && s != "2$id" })
+            if v > 0 { a.texts.seats.push("$v$id") }
+            a.changed = true
+        }
+        .Limits => { a.shut(); a.section = 9; a.begin_edit(); a.errands.push(.Agents(a.desk_.home.clone())) }
+    }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.gauge_page(mut a: App, p: float.layout.Piece, ink: float.panel.Ink, k: f32) -> float.panel.Page needs { float.win.Win } {
+    match p {
+        .Memory => float.panel.hogs(.{ title: "Memory", note: "${float.load.tenth(a.load.used)} GB / ${float.load.tenth(a.load.total)} GB", share: a.load.used / std.num.max(a.load.total, 0.1), under: "in use", heading: "Takes the most memory", by_memory: true, ring: true }, a.load, a.faces, a.names, a.ending, ink, mut a.type_, k)
+        .Processor => {
+            let up = (float.win.Win.ticks_32() / 60_000).to_i64()
+            float.panel.hogs(.{ title: "Processor", note: "up for ${float.limits.for_how_long(up * 60)}", share: a.load.cpu, under: "in use", heading: "Works the hardest", by_memory: false, ring: false }, a.load, a.faces, a.names, a.ending, ink, mut a.type_, k)
+        }
+        .Disk => float.panel.disks(a.drives, a.load.busy_disk, a.load.reads, a.load.writes, ink, mut a.type_, k)
+        .Graphics => float.panel.card(a.load, ink, mut a.type_, k)
+        .Limits => float.panel.plans(a.limits, a.texts.seats, a.look.limits_used, a.faces, a.floor / k - a.look.high - a.look.edge * 2.0 - AIR - 6.0, unix_now(), ink, mut a.type_, k)
+        _ => {
+            let name = if a.online { "Ethernet" } else { "Not connected" }
+            for n in a.networks { if n.on { name = n.name.clone() } }
+            let week: Vec<(i64, f32, f32)> = []
+            for f in a.diary.flows { week.push((f.day, f.down, f.up)) }
+            float.panel.network(a.load, .{ name, bits: a.look.bits, today: minutes_now() / 1440, week, adapter: a.texts.adapter.clone() }, ink, mut a.type_, k)
+        }
+    }
+}

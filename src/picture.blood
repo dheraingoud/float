@@ -1,0 +1,53 @@
+/// Decodes any picture Windows understands from a stream, scaled to a square.
+namespace float.picture
+
+const FACTORY: float.shell.Guid = float.shell.Guid { a: 0xcacaf262, b: 0x9370, c: 0x4615, d: [0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a] }
+const MAKER: float.shell.Guid = float.shell.Guid { a: 0xec5ec8a9, b: 0xc395, c: 0x4314, d: [0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70] }
+const PLAIN: float.shell.Guid = float.shell.Guid { a: 0x6fddc324, b: 0x4e03, c: 0x4bfe, d: [0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10] }
+
+pub fn square(stream: u64, side: u64) -> float.paint.Canvas needs { float.shell.Ole, float.shell.Call } {
+    let maker: u64 = 0
+    if float.shell.Ole.create(FACTORY, 0, 1, MAKER, mut maker) < 0 || maker == 0 { return .{} }
+    let out = float.paint.Canvas {}
+    let reader: u64 = 0
+    let _ = float.shell.Call.open_stream(float.shell.slot(maker, 4), maker, stream, 0, 0, mut reader)
+    if reader != 0 {
+        let frame: u64 = 0
+        let _ = float.shell.Call.nth(float.shell.slot(reader, 13), reader, 0, mut frame)
+        if frame != 0 {
+            let w: u32 = 0
+            let h: u32 = 0
+            let _ = float.shell.Call.size(float.shell.slot(frame, 3), frame, mut w, mut h)
+            out = scaled(maker, frame, w, h, side)
+            float.shell.drop_(frame)
+        }
+        float.shell.drop_(reader)
+    }
+    float.shell.drop_(maker)
+    out
+}
+
+fn scaled(maker: u64, frame: u64, w: u32, h: u32, side: u64) -> float.paint.Canvas needs { float.shell.Ole, float.shell.Call } {
+    if w == 0 || h == 0 { return .{} }
+    let least = std.num.min(w, h).to_u64()
+    let nw = w.to_u64() * side / least
+    let nh = h.to_u64() * side / least
+    let scaler: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(maker, 11), maker, mut scaler)
+    let plain: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(maker, 10), maker, mut plain)
+    let big = float.paint.Canvas { w: nw, h: nh, px: Vec.filled(nw * nh, 0) }
+    let ok: i32 = -1
+    if scaler != 0 && plain != 0 && float.shell.Call.scale(float.shell.slot(scaler, 8), scaler, frame, nw.to_u32(), nh.to_u32(), 3) >= 0 && float.shell.Call.convert(float.shell.slot(plain, 8), plain, scaler, PLAIN, 0, 0, 0.0, 0) >= 0 {
+        ok = float.shell.Call.pixels(float.shell.slot(plain, 7), plain, 0, (nw * 4).to_u32(), (nw * nh * 4).to_u32(), mut big.px)
+    }
+    float.shell.drop_(plain)
+    float.shell.drop_(scaler)
+    if ok < 0 { return .{} }
+    let out = float.paint.Canvas {}
+    out.reset(side, side)
+    let left = (nw - side) / 2
+    let top = (nh - side) / 2
+    for y in 0..side { for x in 0..side { out.px[y * side + x] = big.px[(y + top) * nw + x + left] } }
+    out
+}

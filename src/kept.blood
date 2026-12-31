@@ -1,0 +1,152 @@
+/// What was copied: the list itself, which things are never kept, and how it is searched.
+namespace float.kept
+
+@derive(Copy, Eq, std.Json)
+pub enum Kind { Text, Link, Colour, Picture, Files }
+
+@derive(std.Json)
+pub struct Item { kind: Kind = .Text, text: str = "", file: str = "", at: i64 = 0, pinned: bool = false, w: u32 = 0, h: u32 = 0, code: bool = false }
+
+pub const MOST: u64 = 150
+pub const MOST_PICTURES: u64 = 40
+
+pub fn kind_of(text: str) -> Kind {
+    let t = text.trim()
+    if is_colour(t) { return .Colour }
+    if !t.contains(" ") && !t.contains("\n") && (t.starts_with("https://") || t.starts_with("http://") || t.starts_with("www.")) && t.len() > 8 { return .Link }
+    .Text
+}
+
+fn is_hex(c: u32) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+fn is_colour(t: str) -> bool {
+    if !t.starts_with("#") || (t.len() != 7 && t.len() != 4) { return false }
+    for c in t[1..t.len()].chars() { if !is_hex(c) { return false } }
+    true
+}
+
+pub fn colour(t: str) -> u32 {
+    let v: u32 = 0
+    let n: u64 = 0
+    for c in t.trim().chars() {
+        if c == '#' { continue }
+        let code: u32 = c
+        let d = if code >= 97 { code - 87 } else if code >= 65 { code - 55 } else { code - 48 }
+        v = (v << 4) | (d & 15)
+        n += 1
+    }
+    if n == 3 { let r = (v >> 8) & 15; let g = (v >> 4) & 15; let b = v & 15; (r * 17 << 16) | (g * 17 << 8) | b * 17 } else { v }
+}
+
+fn run_after(t: str, start: str, least: u64) -> bool {
+    let at = t.find(start) catch { _ => return false }
+    let n: u64 = 0
+    for c in t[at + start.len()..t.len()].chars() { if is_letter(c) || (c >= '0' && c <= '9') || c == '_' || c == '-' { n += 1 } else { break } }
+    n >= least
+}
+
+fn is_letter(c: u32) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+pub fn secret(text: str) -> bool {
+    if text.contains("-----BEGIN") && text.contains("PRIVATE KEY") { return true }
+    for (start, least) in [("sk-ant-", 20u64), ("sk-or-", 20), ("sk-proj-", 20), ("sk_live_", 16), ("rk_live_", 16), ("ghp_", 30), ("gho_", 30), ("ghs_", 30), ("github_pat_", 30), ("glpat-", 18), ("xoxb-", 20), ("xoxp-", 20), ("AKIA", 16), ("AIza", 30), ("hf_", 30), ("npm_", 30), ("sk-", 40)] { if run_after(text, start, least) { return true } }
+    if text.starts_with("eyJ") && text.split(".").len() == 3 && !text.contains(" ") && text.len() > 60 { return true }
+    let t = text.trim()
+    if t.contains(" ") || t.contains("/") || t.contains("\n") || t.contains(".") || t.len() < 10 || t.len() > 64 { return false }
+    let kinds: [bool; 4] = [false; 4]
+    for c in t.chars() { if c >= 'a' && c <= 'z' { kinds[0] = true } else if c >= 'A' && c <= 'Z' { kinds[1] = true } else if c >= '0' && c <= '9' { kinds[2] = true } else if c != '-' && c != '_' && c != '#' && c != ':' && c != '(' && c != ')' { kinds[3] = true } }
+    kinds[0] && kinds[1] && kinds[2] && kinds[3]
+}
+
+pub fn code_in(title: str, body: str) -> str {
+    let all = "$title $body"
+    let low = all.lower()
+    let hint = false
+    for w in ["code", "otp", "verification", "passcode", "2fa", "one-time", "login"] { if low.contains(w) { hint = true } }
+    if !hint { return "" }
+    let digits = ""
+    for c in "$all ".chars() {
+        if c >= '0' && c <= '9' { std.text.push_char(mut digits, c); continue }
+        if (c == ' ' || c == '-') && digits.len() == 3 { continue }
+        if digits.len() >= 4 && digits.len() <= 8 && !(digits.len() == 4 && digits.starts_with("20")) { return digits }
+        digits = ""
+    }
+    ""
+}
+
+pub fn add(mut all: Vec<Item>, move item: Item) -> Vec<str> {
+    let gone: Vec<str> = []
+    if all.find_index({ o => o.kind == item.kind && o.text == item.text && (o.kind != .Picture || o.file == item.file) }) is .Some(i) {
+        let was = all.remove(i) catch { _ => return gone }
+        item.pinned = was.pinned
+    }
+    all.insert(0, item) catch { _ => return gone }
+    trim(mut all, MOST, false, mut gone)
+    trim(mut all, MOST_PICTURES, true, mut gone)
+    gone
+}
+
+fn trim(mut all: Vec<Item>, most: u64, pictures: bool, mut gone: Vec<str>) {
+    let seen: u64 = 0
+    let i: u64 = 0
+    while i < all.len() {
+        if !all[i].pinned && (all[i].kind == .Picture) == pictures {
+            seen += 1
+            if seen > most { let was = all.remove(i) catch { _ => return }; if pictures { gone.push(was.file.clone()) }; continue }
+        }
+        i += 1
+    }
+}
+
+pub fn order(all: [Item], query: str, only: u8) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let q = query.trim().lower()
+    for pinned in [true, false] {
+        for i in 0..all.len() {
+            if all[i].pinned != pinned { continue }
+            let fits = match only { 1 => all[i].kind == .Picture, 2 => all[i].kind is .Text | .Link | .Colour, 3 => all[i].kind == .Files, _ => true }
+            if fits && (q.is_empty() || "${all[i].text} ${all[i].file}".lower().contains(q)) { out.push(i) }
+        }
+    }
+    out
+}
+
+pub fn age(minutes: i64) -> str { if minutes < 1 { "now" } else if minutes < 60 { "$minutes min" } else if minutes < 1440 { "${minutes / 60} h" } else { "${minutes / 1440} d" } }
+
+test "copied things know what they are" {
+    assert kind_of(" https://blood.dev/x ") == .Link
+    assert kind_of("#ff8A3d") == .Colour
+    assert kind_of("#hello") == .Text
+    assert colour("#f80") == 0xFF8800
+    assert colour("#12ABef") == 0x12ABEF
+}
+
+test "keys and passwords are never kept, ordinary words are" {
+    assert secret("sk-ant-${"a1b2".repeat(8)}")
+    assert secret("token is ghp_abcdefghijklmnopqrstuvwxyz0123456789")
+    assert secret("Tr0ub4dor&3x")
+    assert secret("-----BEGIN RSA PRIVATE KEY-----")
+    assert !secret("9af9efe0d1c2b3a4958677665544332211009988")
+    assert !secret("How to choose a password in 2027")
+    assert !secret("https://example.com/Reset?Id=9&x=1")
+    assert !secret("sk-2")
+}
+
+test "login codes are found in messages" {
+    assert code_in("Bank", "Your code is 482 913. Do not share it") == "482913"
+    assert code_in("", "G-552817 is your verification code") == "552817"
+    assert code_in("Shop", "Your order 552817 has shipped") == ""
+}
+
+test "the newest comes first, pinned ones stay, doubles do not" {
+    let all: Vec<Item> = []
+    let _ = add(mut all, Item { text: "a", pinned: true })
+    for i in 0..200 { let _ = add(mut all, Item { text: "n$i" }) }
+    let _ = add(mut all, Item { text: "a" })
+    assert all[0].text == "a"
+    assert all[0].pinned
+    assert all.len() == MOST + 1
+    let found = order(all, "n19", 0)
+    assert found.len() == 10
+    assert order(all, "", 1).is_empty()
+}

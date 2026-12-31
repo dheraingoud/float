@@ -1,0 +1,126 @@
+/// The windows on the desktop: which ones belong on the taskbar, which app owns them, and how to move them.
+namespace float.desk
+
+pub struct Window { hwnd: u64, title: str, path: str, app: str, small: bool }
+
+const TOOL: i64 = 0x80
+const APP: i64 = 0x40000
+const HOST: str = "applicationframehost.exe"
+
+fn cloaked(hwnd: u64) -> bool needs { float.win.Win } {
+    let out: [u8; 4] = [0; 4]
+    let _ = float.win.Win.dwm_get(hwnd, 14, mut out, 4)
+    out[0] != 0
+}
+
+pub fn moves() -> bool needs { float.win.Win } {
+    let p = float.win.Point { x: 8, y: 0 }
+    let _ = float.win.Win.motion_info(0x48, 8, mut p, 0)
+    p.y != 0
+}
+
+pub fn title(hwnd: u64) -> str needs { float.win.Win } {
+    let units: [u16; 200] = [0; 200]
+    let n = float.win.Win.title(hwnd, mut units, 200)
+    float.win.text(units, n)
+}
+
+fn wanted(hwnd: u64) -> bool needs { float.win.Win } {
+    if float.win.Win.is_shown(hwnd) == 0 { return false }
+    let ex = float.win.Win.style(hwnd, -20)
+    if ex & TOOL != 0 { return false }
+    if ex & APP == 0 && (float.win.Win.next_window(hwnd, 4) != 0 || ex & float.win.NO_ACTIVATE.to_i64() != 0) { return false }
+    !cloaked(hwnd)
+}
+
+pub fn owner_path(hwnd: u64) -> str needs { float.win.Win } {
+    let id: u32 = 0
+    let _ = float.win.Win.owner_process(hwnd, mut id)
+    path_of(id)
+}
+
+pub fn path_of(id: u32) -> str needs { float.win.Win } {
+    let process = float.win.Win.open_process(0x1000, 0, id)
+    if process == 0 { return "" }
+    let units: Vec<u16> = Vec.filled(1024, 0)
+    let n: u32 = 1024
+    let ok = float.win.Win.process_path(process, 0, mut units, mut n)
+    let _ = float.win.Win.close_handle(process)
+    if ok == 0 { "" } else { float.win.text(units, n.to_i32()) }
+}
+
+pub fn look(old: [Window]) -> Vec<Window> needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let out: Vec<Window> = []
+    let hwnd = float.win.Win.top_window(0)
+    for _ in 0..4000 {
+        if hwnd == 0 { break }
+        if wanted(hwnd) {
+            let name = title(hwnd)
+            let small = float.win.Win.is_small(hwnd) != 0
+            if !name.is_empty() {
+                if old.find_index({ w => w.hwnd == hwnd }) is .Some(i) && !old[i].path.is_empty() {
+                    out.push(Window { hwnd, title: name, path: old[i].path.clone(), app: old[i].app.clone(), small })
+                } else { out.push(Window { hwnd, title: name, path: owner_path(hwnd), app: float.shell.identity(hwnd), small }) }
+            }
+        }
+        hwnd = float.win.Win.next_window(hwnd, 2)
+    }
+    out
+}
+
+pub fn file_name(path: str) -> str {
+    let parts = path.split("\\")
+    let last = ""
+    for p in parts { last = p.clone() }
+    last
+}
+
+pub fn hosted(path: str) -> bool { file_name(path).lower() == HOST }
+
+pub fn same_app(path: str, app: str, w: Window, apart: bool) -> bool {
+    if apart && (w.app.contains(".UserData.") || app.contains(".UserData.")) && w.app != app { return false }
+    if !app.is_empty() && app == w.app { return true }
+    if path.is_empty() || hosted(w.path) || w.app.contains("_crx_") || app.contains("_crx_") { return false }
+    path.lower() == w.path.lower()
+}
+
+pub fn bring(hwnd: u64) needs { float.win.Win } {
+    if float.win.Win.is_small(hwnd) != 0 { let _ = float.win.Win.show_soon(hwnd, 9) }
+    if float.win.Win.set_foreground(hwnd) == 0 { float.win.Win.switch_to(hwnd, 1) }
+}
+
+pub fn tuck(hwnd: u64) needs { float.win.Win } { let _ = float.win.Win.show_soon(hwnd, 6) }
+
+pub fn close(hwnd: u64) needs { float.win.Win } { let _ = float.win.Win.post(hwnd, 0x0010, 0, 0) }
+
+test "a pinned app owns windows of the same program or the same identity" {
+    let w = Window { hwnd: 1, title: "a", path: "C:\\Apps\\Code.exe", app: "Microsoft.VisualStudioCode", small: false }
+    assert same_app("c:\\apps\\code.EXE", "", w, false)
+    assert same_app("", "Microsoft.VisualStudioCode", w, false)
+    assert !same_app("C:\\Apps\\Other.exe", "Other", w, false)
+}
+
+test "browser profiles can stand apart" {
+    let w = Window { hwnd: 1, title: "Mail", path: "C:\\Chrome\\chrome.exe", app: "Chrome.UserData.Profile1", small: false }
+    assert same_app("C:\\Chrome\\chrome.exe", "Chrome", w, false)
+    assert !same_app("C:\\Chrome\\chrome.exe", "Chrome", w, true)
+}
+
+test "installed web apps stay apart from the browser that runs them" {
+    let w = Window { hwnd: 1, title: "Mail", path: "C:\\Chrome\\chrome.exe", app: "Chrome._crx_abc", small: false }
+    assert !same_app("C:\\Chrome\\chrome.exe", "Chrome", w, false)
+    assert same_app("", "Chrome._crx_abc", w, false)
+}
+
+pub fn covered(mine: u64, s: float.win.Rect) -> bool needs { float.win.Win } {
+    let front = float.win.Win.foreground()
+    if front == 0 || front == mine { return false }
+    let r = float.win.Rect {}
+    let _ = float.win.Win.window_rect(front, mut r)
+    if r.left != s.left || r.top != s.top || r.right != s.right || r.bottom != s.bottom { return false }
+    if float.win.Win.is_large(front) != 0 && float.win.Win.style(front, -16) & 0x0004_0000 != 0 { return false }
+    let name: [u16; 32] = [0; 32]
+    let n = float.win.Win.class_name(front, mut name, 32)
+    let class = float.win.text(name, n)
+    class != "Progman" && class != "WorkerW" && class != "#32770"
+}

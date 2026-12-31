@@ -1,0 +1,31 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/blood
+      - run: blood check
+      - run: blood test
+      - run: blood test
+        working-directory: keys
+      - run: ./release.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: float
+          path: dist
+          if-no-files-found: error

@@ -1,0 +1,314 @@
+/// What the bar knows of agents: who works, who waits, and what they ask.
+namespace float.world
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Idle, Working, Waiting, Failed }
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Kind { Start, Work, Step, Wait, Idle, Ask, End, Spend, Fail }
+
+@derive(std.Json, Eq, Show)
+pub struct Use { id: str, tokens: u64, fresh: bool = true }
+
+@derive(std.Json, Eq, Show)
+pub struct Note {
+    kind: Kind
+    app: str = ""
+    session: str = ""
+    name: str = ""
+    text: str = ""
+    detail: str = ""
+    tokens: u64 = 0
+    micros: u64 = 0
+    bill: u64 = 0
+    uses: Vec<Use> = []
+}
+
+pub struct Agent {
+    session: str, app: str, name: str, text: str, mood: Mood, seen: u64
+    tokens: u64 = 0, micros: u64 = 0, bill: u64 = 0, counted: Vec<str> = []
+}
+
+pub struct Request { session: str, app: str, name: str, tool: str, detail: str, reply: u64, since: u64 }
+
+pub struct Talk { question: str = "", answer: str = "", busy: bool = false, trouble: str = "" }
+
+pub struct Tally { app: str, tokens: u64, micros: u64 }
+
+pub struct World {
+    only: str = ""
+    tallies: Vec<Tally> = []
+    agents: Vec<Agent> = []
+    requests: Vec<Request> = []
+    talk: Talk = .{}
+    tokens: u64 = 0
+    micros: u64 = 0
+}
+
+const FORGET_MS: u64 = 21_600_000
+const LATE_MS: u64 = 2_000
+const REMEMBERED: u64 = 256
+
+fn World.settle(mut w: World, session: str) -> Vec<u64> {
+    let closed: Vec<u64> = []
+    for r in w.requests { if r.session == session { closed.push(r.reply) } }
+    w.requests.retain({ r => r.session != session })
+    closed
+}
+
+fn World.touch(mut w: World, n: Note, mood: Mood, now: u64) {
+    w.agents.retain({ a => now - a.seen < FORGET_MS || a.session == n.session })
+    for a in mut w.agents {
+        if a.session == n.session {
+            a.mood = mood
+            a.seen = now
+            if !n.text.is_empty() { a.text = n.text.clone() }
+            if n.app.len() > a.app.len() { a.app = n.app.clone() }
+            if a.name.is_empty() { a.name = n.name.clone() }
+            return
+        }
+    }
+    w.agents.push(Agent { session: n.session.clone(), app: n.app.clone(), name: n.name.clone(), text: n.text.clone(), mood, seen: now })
+}
+
+fn World.step(mut w: World, n: Note, now: u64) {
+    let asking = w.requests.find_index({ r => r.session == n.session }) is .Some(_)
+    let resting = w.agents.find_index({ a => a.session == n.session && (a.mood is .Idle | .Failed) && now - a.seen < LATE_MS }) is .Some(_)
+    if !asking && !resting { w.touch(n, .Working, now) }
+}
+
+fn Agent.count(mut a: Agent, uses: Vec<Use>) -> u64 {
+    let added: u64 = 0
+    let first = a.counted.is_empty()
+    for u in uses {
+        if a.counted.contains(u.id) { continue }
+        a.counted.push(u.id.clone())
+        if u.fresh || !first { added += u.tokens }
+    }
+    if a.counted.len() > REMEMBERED {
+        let kept: Vec<str> = []
+        for i in a.counted.len() - REMEMBERED / 2..a.counted.len() { kept.push(a.counted[i].clone()) }
+        a.counted = move kept
+    }
+    added
+}
+
+pub fn World.shows(w: World, app: str) -> bool { w.only.is_empty() || app.is_empty() || app.starts_with(w.only) }
+
+pub fn World.add(mut w: World, app: str, tokens: u64, micros: u64) {
+    let found = false
+    for t in mut w.tallies { if t.app == app { t.tokens += tokens; t.micros += micros; found = true } }
+    if !found { w.tallies.push(Tally { app: app.clone(), tokens, micros }) }
+    w.total()
+}
+
+pub fn World.watch(mut w: World, only: str) {
+    w.only = only.clone()
+    w.total()
+}
+
+fn World.total(mut w: World) {
+    w.tokens = 0
+    w.micros = 0
+    for t in w.tallies {
+        if !w.shows(t.app) { continue }
+        w.tokens += t.tokens
+        w.micros += t.micros
+    }
+}
+
+fn World.spend(mut w: World, n: Note) -> bool {
+    let tokens = n.tokens
+    let micros = n.micros
+    for a in mut w.agents {
+        if a.session != n.session { continue }
+        tokens += a.count(n.uses)
+        if n.bill > a.bill { micros += n.bill - a.bill; a.bill = n.bill }
+        a.tokens += tokens
+        a.micros += micros
+    }
+    w.add(n.app, tokens, micros)
+    tokens + micros > 0 && w.shows(n.app)
+}
+
+pub fn World.hear(mut w: World, n: Note, reply: u64, now: u64) -> (Vec<u64>, bool) {
+    let closed: Vec<u64> = []
+    match n.kind {
+        .Spend => {}
+        .Step => w.step(n, now)
+        .Wait => w.touch(n, .Waiting, now)
+        .Ask => {
+            w.touch(n, .Waiting, now)
+            w.requests.push(Request { session: n.session.clone(), app: n.app.clone(), name: n.name.clone(), tool: n.text.clone(), detail: n.detail.clone(), reply, since: now })
+        }
+        .Start | .Work | .Idle | .Fail | .End => {
+            closed = w.settle(n.session)
+            let mood: Mood = match n.kind { .Work => .Working, .Fail => .Failed, _ => .Idle }
+            if !(n.kind is .End) { w.touch(n, mood, now) }
+        }
+    }
+    let spent = w.spend(n)
+    if n.kind is .End { w.agents.retain({ a => a.session != n.session }) }
+    (closed, spent)
+}
+
+pub fn World.answered(mut w: World, reply: u64, elsewhere: bool) {
+    let session = ""
+    for r in w.requests { if r.reply == reply { session = r.session.clone() } }
+    w.requests.retain({ r => r.reply != reply })
+    for a in mut w.agents {
+        if a.session == session { a.mood = if elsewhere { .Waiting } else { .Working } }
+    }
+}
+
+fn urgency(m: Mood) -> u32 { match m { .Waiting => 0, .Failed => 1, .Working => 2, .Idle => 3 } }
+
+pub fn World.seen(w: World) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    for a in w.agents { if w.shows(a.app) { out.push(a.clone()) } }
+    if out.len() <= 5 { return out }
+    let sorted: Vec<Agent> = []
+    for rank in 0u32..4 { for a in out { if urgency(a.mood) == rank { sorted.push(a.clone()) } } }
+    sorted
+}
+
+pub fn World.moods(w: World) -> Vec<Mood> {
+    let out: Vec<Mood> = []
+    for a in w.seen() { out.push(a.mood) }
+    out
+}
+
+pub fn World.level(w: World) -> f32 { float.paint.clamp01((w.micros + w.tokens).to_f32() / 1_000_000.0).sqrt() }
+
+pub fn compact(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    if n < 1_000_000 { return "${n / 1000}.${n % 1000 / 100}k" }
+    "${n / 1_000_000}.${n % 1_000_000 / 100_000}M"
+}
+
+pub fn money(micros: u64) -> str {
+    let cents = (micros + 5_000) / 10_000
+    if cents == 0 && micros > 0 { return "<$$0.01" }
+    let rest = cents % 100
+    let pad = if rest < 10 { "0" } else { "" }
+    "$$${cents / 100}.$pad$rest"
+}
+
+fn hidden(code: u32) -> bool {
+    (code < 32 && code != 10 && code != 9) || (code >= 0x7F && code < 0xA0) || (code >= 0x200B && code <= 0x200F)
+        || (code >= 0x202A && code <= 0x202E) || (code >= 0x2060 && code <= 0x206F) || code == 0xFEFF
+}
+
+pub fn visible(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let code: u32 = c
+        if hidden(code) { out.push("\u{25A1}") } else if code == 9 { out.push("  ") } else { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+test "an agent appears, works, asks and is answered" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Start, session: "a", name: "website" }, 0, 1)
+    let _ = w.hear(.{ kind: .Work, session: "a", text: "fix the bug" }, 0, 2)
+    assert w.agents.len() == 1 && w.agents[0].mood is .Working && w.agents[0].name == "website"
+    let _ = w.hear(.{ kind: .Ask, session: "a", text: "Bash", detail: "npm test" }, 77, 3)
+    let (kept, _) = w.hear(.{ kind: .Wait, session: "a" }, 0, 4)
+    assert kept.is_empty() && w.requests.len() == 1 && w.agents[0].mood is .Waiting
+    w.answered(77, false)
+    assert w.requests.is_empty() && w.agents[0].mood is .Working
+    let _ = w.hear(.{ kind: .Ask, session: "a", text: "Bash" }, 78, 5)
+    w.answered(78, true)
+    assert w.agents[0].mood is .Waiting
+    let _ = w.hear(.{ kind: .Fail, session: "a" }, 0, 6)
+    assert w.agents[0].mood is .Failed
+}
+
+test "a request answered elsewhere is closed, and only for that session" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Ask, session: "a", text: "Bash" }, 1, 1)
+    let _ = w.hear(.{ kind: .Ask, session: "b", text: "Bash" }, 2, 1)
+    let (closed, _) = w.hear(.{ kind: .Work, session: "a" }, 0, 2)
+    assert closed.len() == 1 && closed[0] == 1 && w.requests.len() == 1 && w.requests[0].reply == 2
+}
+
+test "ended and forgotten agents leave the bar" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Start, session: "a" }, 0, 0)
+    let _ = w.hear(.{ kind: .Start, session: "b" }, 0, FORGET_MS + 1)
+    assert w.agents.len() == 1 && w.agents[0].session == "b"
+    let _ = w.hear(.{ kind: .End, session: "b" }, 0, FORGET_MS + 2)
+    assert w.agents.is_empty()
+}
+
+test "spend raises the level up to full" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Spend, tokens: 100_000, micros: 150_000 }, 0, 0)
+    assert w.level() == 0.5
+    let _ = w.hear(.{ kind: .Spend, micros: 9_000_000 }, 0, 0)
+    assert w.level() == 1.0
+}
+
+test "a message is counted once, and history from before the bar is not" {
+    let w = World {}
+    let old = Use { id: "1", tokens: 900, fresh: false }
+    let one = Use { id: "2", tokens: 10 }
+    let _ = w.hear(.{ kind: .Step, session: "a", uses: [old.clone(), one.clone()] }, 0, 1)
+    let (_, again) = w.hear(.{ kind: .Step, session: "a", uses: [old.clone(), one.clone()] }, 0, 2)
+    assert w.tokens == 10 && !again
+    one.fresh = false
+    let _ = w.hear(.{ kind: .Idle, session: "a", uses: [old, one, .{ id: "3", tokens: 5, fresh: false }, .{ id: "4", tokens: 7 }] }, 0, 3)
+    assert w.tokens == 22 && w.agents[0].tokens == 22
+}
+
+test "a running price is only added once" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Start, session: "a" }, 0, 1)
+    let _ = w.hear(.{ kind: .Spend, session: "a", bill: 400 }, 0, 2)
+    let _ = w.hear(.{ kind: .Spend, session: "a", bill: 400 }, 0, 3)
+    let _ = w.hear(.{ kind: .Spend, session: "a", bill: 1_000 }, 0, 4)
+    assert w.micros == 1_000 && w.agents[0].micros == 1_000
+}
+
+test "a finished tool clears a wait, but not an open request or a finished turn" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Wait, session: "a" }, 0, 1)
+    let _ = w.hear(.{ kind: .Step, session: "a" }, 0, 2)
+    assert w.agents[0].mood is .Working
+    let _ = w.hear(.{ kind: .Ask, session: "a", text: "Bash" }, 9, 3)
+    let _ = w.hear(.{ kind: .Step, session: "a" }, 0, 4)
+    assert w.agents[0].mood is .Waiting && w.requests.len() == 1
+    let _ = w.hear(.{ kind: .Idle, session: "a" }, 0, 5)
+    let _ = w.hear(.{ kind: .Step, session: "a" }, 0, 6)
+    assert w.agents[0].mood is .Idle
+    let _ = w.hear(.{ kind: .Step, session: "a" }, 0, 5_000)
+    assert w.agents[0].mood is .Working
+}
+
+test "several agents add up, or one is shown alone" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Work, app: "Claude desktop", session: "a", tokens: 100 }, 0, 1)
+    let _ = w.hear(.{ kind: .Idle, app: "Codex", session: "b", tokens: 30 }, 0, 2)
+    assert w.tokens == 130 && w.moods().len() == 2
+    w.watch("Codex")
+    assert w.tokens == 30 && w.moods().len() == 1 && w.moods()[0] is .Idle && !w.shows("Claude")
+    w.watch("")
+    assert w.tokens == 130 && w.moods().len() == 2
+}
+
+test "with many agents, the ones that need you come first" {
+    let w = World {}
+    for name in ["a", "b", "c", "d", "e"] { let _ = w.hear(.{ kind: .Work, session: name.clone() }, 0, 1) }
+    let _ = w.hear(.{ kind: .Wait, session: "f" }, 0, 2)
+    assert w.moods()[0] is .Waiting && w.moods().len() == 6
+}
+
+test "numbers read well" {
+    assert compact(999) == "999" && compact(12_430) == "12.4k" && compact(2_050_000) == "2.0M"
+    assert money(0) == "$$0.00" && money(100) == "<$$0.01" && money(1_234_567) == "$$1.23" && money(50_000) == "$$0.05"
+}
+
+test "hidden characters are made visible" {
+    assert visible("a\u{202E}b\u{1B}c\nd") == "a\u{25A1}b\u{25A1}c\nd"
+}

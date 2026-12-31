@@ -1,0 +1,77 @@
+/// Work that may take a while, done one after the other on a thread of its own.
+namespace float.chores
+
+pub enum Errand { Fresh, Fetch { release: float.updates.Release, folder: str }, Tasks { home: str, folder: str, app: str }, Lamps, Lamp { n: u64, v: f32 }, Mark { folder: str, word: str, site: str }, Weather { town: str, hot: bool, air: bool }, Radios(Option<(i32, bool)>), Networks, Devices, Join(str), Clip { folder: str, minutes: i64, name: str, shot: bool }, News { file: str, away: i64 }, Listing(str), Index, Squares(str), Walls(str), Lyrics { title: str, artist: str, seconds: i64 }, Plug { home: str, app: u8, on: bool }, Agents(str), Listen { home: str, on: bool }, Limits { home: str, places: str, now: i64 }, Latest(str), Seal { file: str, text: str }, Remove(Vec<str>), Glance { file: str, side: u64, big: bool }, Read(str), Calendar { places: str, away: i64, low: i64, high: i64 } }
+
+pub fn Errand.takes_long(e: Errand) -> bool { match e { .Index | .Fetch { .. } | .Walls(_) | .Latest(_) | .Lamps | .Lamp { .. } | .Read(_) | .Calendar { .. } | .Join(_) | .Limits { .. } | .Squares(_) => true, _ => false } }
+
+pub enum Done { Fresh(Option<float.updates.Release>), Fetched(str), Tasks(Vec<(str, str)>), Lamps(Vec<f32>), Mark { word: str, canvas: float.paint.Canvas }, Weather { town: str, got: float.weather.Answer }, Radios(float.radios.State), Networks(Vec<float.radios.Network>), Devices(Vec<float.radios.Device>), Clip(Option<float.kept.Item>), Glance { file: str, big: bool, canvas: float.paint.Canvas }, Words(str), News(Vec<float.panel.Note>), Listing { folder: str, names: Vec<str> }, Index { files: Vec<float.finder.File>, games: Vec<float.search.App> }, Latest(Vec<float.finder.File>), Squares(Vec<float.habits.Square>), Walls(Vec<str>), Lyrics(Vec<(i64, str)>), Agents { found: Vec<u8>, plugged: Vec<u8>, status: bool, trouble: str }, Limits(Vec<float.limits.Account>), Calendar(Vec<float.day.Event>), Nothing }
+
+pub fn serve(errands: std.sync.Channel<Errand>, hwnd: u64, out: std.sync.Sink<Done>) needs { std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
+    let _ = float.shell.Ole.init(0, 0)
+    loop {
+        let e = errands.recv() catch { _ => return }
+        if out.send(run(e)) is .Err(_) { return }
+        let _ = float.win.Win.post(hwnd, float.win.WAKE, 0, 0)
+    }
+}
+
+fn agents(home: str, trouble: str) -> Done needs { std.sys.Fs } {
+    let found: Vec<u8> = []
+    let plugged: Vec<u8> = []
+    for i in 0..float.apps.ALL.len() {
+        if !float.plug.installed(home, float.apps.ALL[i]) { continue }
+        found.push(i.to_u8())
+        if float.plug.plugged(home, float.apps.ALL[i]) { plugged.push(i.to_u8()) }
+    }
+    .Agents { found, plugged, status: float.plug.listens(home), trouble: trouble.clone() }
+}
+
+pub fn run(e: Errand) -> Done needs { std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
+    match e {
+        .Weather { town, hot, air } => .Weather { town: town.clone(), got: float.weather.ask(town, hot, air) }
+        .Mark { folder, word, site } => .Mark { word: word.clone(), canvas: float.marks.fetch(folder, word, site) }
+        .Tasks { home, folder, app } => .Tasks(float.jumps.tasks(home, folder, app))
+        .Lamps => .Lamps(float.bright.others())
+        .Lamp { n, v } => { float.bright.set_other(n, v); .Nothing }
+        .Fresh => .Fresh(float.updates.look())
+        .Fetch { release, folder } => .Fetched(float.updates.fetch(release, folder))
+        .Radios(set) => .Radios(float.radios.state(set))
+        .Networks => .Networks(float.radios.networks())
+        .Devices => .Devices(float.radios.devices())
+        .Join(name) => { float.radios.join(name); float.win.Win.sleep(2500); .Networks(float.radios.networks()) }
+        .Clip { folder, minutes, name, shot } => { std.sys.Fs.make_dir_all(folder) catch { _ => {} }; let got = float.clips.take(folder, minutes, name); if got is .Some(one) && shot && one.kind is .Picture { let one = one.clone(); one.text = "Screenshot"; .Clip(.Some(one)) } else { .Clip(got) } }
+        .News { file, away } => .News(float.news.read(file, away))
+        .Plug { home, app, on } => {
+            let exe = float.own_path()
+            let trouble = float.plug.set(home, float.apps.ALL[app.to_u64()], exe, on) ?? ""
+            agents(home, if trouble.is_empty() && on { float.apps.ALL[app.to_u64()].advice() } else { trouble })
+        }
+        .Listen { home, on } => agents(home, float.plug.listen(home, float.own_path(), on) ?? "")
+        .Agents(home) => agents(home, "")
+        .Limits { home, places, now } => .Limits(float.limits.gather(home, places, now))
+        .Squares(who) => .Squares(float.habits.squares(float.net.get("https://github.com/users/${float.net.escape(who)}/contributions") ?? ""))
+        .Lyrics { title, artist, seconds } => .Lyrics(float.lyrics.ask(title, artist, seconds))
+        .Walls(folder) => {
+            let out: Vec<str> = []
+            for name in float.signs.listing(folder) { let n = name.lower(); if n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".png") || n.ends_with(".bmp") || n.ends_with(".webp") { out.push("$folder\\$name") } }
+            .Walls(out)
+        }
+        .Index => { let roots = float.finder.places(); .Index { files: float.finder.walk(roots, 20_000), games: float.finder.games() } }
+        .Latest(folder) => .Latest(float.finder.latest(folder))
+        .Listing(folder) => .Listing { folder: folder.clone(), names: float.signs.listing(folder) }
+        .Seal { file, text } => { std.sys.Fs.write(file, float.clips.seal(std.bytes.of_str(text), true)) catch { _ => {} }; .Nothing }
+        .Remove(files) => { for f in files { std.sys.Fs.remove(f) catch { _ => {} } }; .Nothing }
+        .Glance { file, side, big } => .Glance { file: file.clone(), big, canvas: float.shell.picture(file, side, side, 0x1) }
+        .Read(file) => .Words(float.reader.words(file))
+        .Calendar { places, away, low, high } => {
+            let all: Vec<float.day.Event> = []
+            for place in places.split(" ") {
+                if place.is_empty() { continue }
+                let text = if place.starts_with("http") || place.starts_with("webcal") { float.net.get(place.replace("webcal://", "https://")) ?? "" } else { std.sys.Fs.read_text(place) catch { _ => "" } }
+                for e in float.day.read_ics(text, away, low, high) { all.push(e.clone()) }
+            }
+            .Calendar(all)
+        }
+    }
+}

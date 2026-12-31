@@ -1,0 +1,51 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The tag and the program name the same version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $wanted = 'VERSION: str = "' + $env:TAG.TrimStart("v") + '"'
+          if (-not (Select-String -Path src/updates.blood -SimpleMatch $wanted)) { throw "VERSION in src/updates.blood is not $env:TAG" }
+          $notes = ((Get-Content CHANGELOG.md -Raw) -split '(?m)^## ' | Where-Object { ($_ -split "\r?\n")[0].Trim() -eq $env:TAG.TrimStart("v") }) -replace '^.*\r?\n', ''
+          if (-not $notes) { throw "CHANGELOG.md says nothing about $env:TAG" }
+          Set-Content "$env:RUNNER_TEMP\notes.md" $notes
+      - uses: ./.github/actions/blood
+      - run: blood test
+      - run: ./release.ps1
+      - run: Copy-Item "$env:RUNNER_TEMP\notes.md" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: float
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: float
+          path: dist
+      - run: cd dist && sha256sum --check --strict SHA256SUMS.txt
+      - run: gh release create "$TAG" dist/float.exe dist/SHA256SUMS.txt --verify-tag --title "Float ${TAG#v}" --notes-file dist/notes.md

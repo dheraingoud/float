@@ -1,0 +1,132 @@
+/// Puts a question to Claude Code or Codex on the command line and passes the words on as they come.
+/// Agents run without tools and read-only, and the question goes in through a pipe, never through a command line.
+namespace float.asker
+
+pub struct Question { text: str, who: u8 }
+
+pub struct Post { claude: str = "", codex: str = "", home: str = "" }
+
+pub enum Said { Words(str), Whole(str), Trouble(str), Over }
+
+const MANNERS: str = "You answer from a small card on the user's desktop. Be accurate and brief. Use plain text without Markdown."
+
+fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(t) && t.as_str_view() is .Some(s) { s.to_owned() } else { "" } }
+
+pub fn from_claude(line: str) -> Option<Said> {
+    let v = std.json.Value.parse(line) catch { _ => return .None }
+    match text(v, "type") {
+        "stream_event" => {
+            let e = v.get_view("event") ?? return .None
+            let d = e.get_view("delta") ?? return .None
+            let words = text(d, "text")
+            if words.is_empty() { .None } else { .Some(.Words(words)) }
+        }
+        "result" => {
+            let words = text(v, "result")
+            let bad = v.get_view("is_error") is .Some(.Bool(true))
+            if !bad { return if words.is_empty() { .None } else { .Some(.Whole(words)) } }
+            .Some(.Trouble(if words.contains("login") || words.contains("logged") || words.contains("authenticate") { "Claude Code is not signed in. Run claude in a terminal once and sign in, or ask in the Claude app." } else { words }))
+        }
+        _ => .None
+    }
+}
+
+pub fn from_codex(line: str) -> Option<Said> {
+    let v = std.json.Value.parse(line) catch { _ => return .None }
+    match text(v, "type") {
+        "item.completed" => {
+            let item = v.get_view("item") ?? return .None
+            if text(item, "type") == "agent_message" { .Some(.Whole(text(item, "text"))) } else { .None }
+        }
+        "turn.failed" => .Some(.Trouble(if v.get_view("error") is .Some(e) { text(e, "message") } else { "Codex could not answer." }))
+        "error" => .Some(.Trouble(text(v, "message")))
+        _ => .None
+    }
+}
+
+pub fn order(p: Post, who: u8) -> str {
+    if who == 1 { return "cmd.exe /d /c \"\"${p.codex}\" exec --skip-git-repo-check --sandbox read-only --ephemeral --json -\"" }
+    "\"${p.claude}\" -p --output-format stream-json --verbose --include-partial-messages --tools \"\" --no-session-persistence --setting-sources \"\" --strict-mcp-config"
+}
+
+fn tell(out: std.sync.Sink<Said>, hwnd: u64, move s: Said) needs { float.win.Win } { let _ = out.send(move s); let _ = float.win.Win.post(hwnd, float.win.WAKE, 0, 0) }
+
+pub fn serve(p: Post, questions: std.sync.Channel<Question>, hwnd: u64, out: std.sync.Sink<Said>) needs { float.win.Win } {
+    loop {
+        let q = questions.recv() catch { _ => return }
+        if q.text.is_empty() { continue }
+        let trouble = run(order(p, q.who), "$MANNERS\n\n${q.text}", p.home, q.who, questions, hwnd, out)
+        if trouble is .Some(t) { tell(out, hwnd, .Trouble(t.clone())) }
+        tell(out, hwnd, .Over)
+    }
+}
+
+fn lines(mut rest: Vec<u8>, chunk: [u8]) -> Vec<str> {
+    let all: Vec<str> = []
+    for b in chunk { if b != 10 { rest.push(b) } else { all.push(std.text.from_utf8_lossy(rest)); rest.clear() } }
+    all
+}
+
+pub fn run(line: str, words: str, folder: str, who: u8, questions: std.sync.Channel<Question>, hwnd: u64, out: std.sync.Sink<Said>) -> Option<str> needs { float.win.Win } {
+    let shared = float.win.Inherit {}
+    let (read_out, write_out, read_in, write_in): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    if float.win.Win.pipe_pair(mut read_out, mut write_out, shared, 0) == 0 || float.win.Win.pipe_pair(mut read_in, mut write_in, shared, 0) == 0 { return .Some("Windows gave no pipe") }
+    let _ = float.win.Win.handle_info(read_out, 1, 0)
+    let _ = float.win.Win.handle_info(write_in, 1, 0)
+    let start = float.win.Startup { input: read_in, output: write_out, error: write_out }
+    let made = float.win.Made {}
+    let units = float.win.wide(line)
+    let ok = float.win.Win.start_process(0, mut units, 0, 0, 1, 0x0800_0000, 0, float.win.wide(folder), start, mut made)
+    let _ = float.win.Win.close_handle(write_out)
+    let _ = float.win.Win.close_handle(read_in)
+    defer { let _ = float.win.Win.close_handle(read_out) }
+    if ok == 0 { let _ = float.win.Win.close_handle(write_in); return .Some("This agent could not be started") }
+    let _ = float.win.Win.close_handle(made.thread)
+    defer { let _ = float.win.Win.close_handle(made.process) }
+    let bytes: Vec<u8> = std.bytes.of_str(words)
+    let count: u32 = 0
+    let _ = float.win.Win.write_file(write_in, bytes, bytes.len().to_u32(), mut count, 0)
+    let _ = float.win.Win.close_handle(write_in)
+    let rest: Vec<u8> = []
+    let buffer: Vec<u8> = Vec.filled(8192, 0)
+    let heard = false
+    let quiet: u32 = 0
+    loop {
+        let waiting: u32 = 0
+        let open = float.win.Win.peek_count(read_out, 0, 0, 0, mut waiting, 0) != 0
+        if open && waiting > 0 {
+            if float.win.Win.read_file(read_out, mut buffer, 8192, mut count, 0) == 0 { break }
+            quiet = 0
+            for l in lines(mut rest, buffer.view_of()[0..count.to_u64()]) {
+                let said = (if who == 1 { from_codex(l) } else { from_claude(l) }) ?? continue
+                heard = true
+                tell(out, hwnd, said.clone())
+            }
+            continue
+        }
+        if !open || questions.len() > 0 || quiet > 12_000 { break }
+        float.win.Win.sleep(25)
+        quiet += 1
+    }
+    let left = float.win.Win.wait_for(made.process, 0) == 0x102
+    if left { let _ = float.win.Win.end_process(made.process, 1) }
+    if heard || questions.len() > 0 { .None } else { .Some("The agent said nothing. Open it once in a terminal to see what it needs.") }
+}
+
+fn is_words(s: Option<Said>, want: str) -> bool { match s { .Some(.Words(w)) => w == want, .Some(.Whole(w)) => w == want, _ => false } }
+
+test "each agent's own way of speaking is understood" {
+    assert is_words(from_claude(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hé"}}}"#), "Hé")
+    assert is_words(from_claude(r#"{"type":"result","is_error":false,"result":"ready"}"#), "ready")
+    assert from_claude(r#"{"type":"result","is_error":true,"result":"Not logged in"}"#) is .Some(.Trouble(_))
+    assert from_claude(r#"{"type":"system","subtype":"init"}"#) is .None
+    assert is_words(from_codex(r#"{"type":"item.completed","item":{"id":"item_5","type":"agent_message","text":"ready"}}"#), "ready")
+    assert from_codex(r#"{"type":"item.completed","item":{"id":"item_0","type":"error","message":"plugin"}}"#) is .None
+}
+
+test "the question never becomes part of a command" {
+    let p = Post { claude: "C:\\a b\\claude.exe", codex: "C:\\x\\codex.cmd" }
+    assert order(p, 0).starts_with("\"C:\\a b\\claude.exe\" -p")
+    assert order(p, 0).contains("--tools \"\"")
+    assert order(p, 1).contains("read-only")
+}

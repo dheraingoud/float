@@ -1,0 +1,19 @@
+/// Live window pictures drawn by the Windows compositor, whole or as a strip of the source.
+namespace float.glass
+
+fn put(mut out: Vec<u8>, v: u32) { for i in 0u32..4 { out.push(((v >> (i * 8)) & 255).to_u8()) } }
+
+fn put_rect(mut out: Vec<u8>, r: float.win.Rect) {
+    for v in [r.left, r.top, r.right, r.bottom] { put(mut out, (v.to_i64() & 0xFFFF_FFFF).to_u32()) }
+}
+
+pub fn set(thumb: u64, to: float.win.Rect, from_: Option<float.win.Rect>, seen: f32) needs { float.win.Win } {
+    let out: Vec<u8> = Vec.with_capacity(45)
+    put(mut out, if from_ is .Some(_) { 0x0F } else { 0x0D })
+    put_rect(mut out, to)
+    put_rect(mut out, from_ ?? float.win.Rect {})
+    out.push((float.paint.clamp01(seen) * 255.0).to_u8())
+    put(mut out, if seen > 0.004 && to.bottom > to.top && to.right > to.left { 1 } else { 0 })
+    put(mut out, 0)
+    let _ = float.win.Win.thumb_set(thumb, out)
+}

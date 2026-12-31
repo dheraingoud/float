@@ -1,0 +1,356 @@
+/// The day in the running app: timers that ring, events that remind, what was copied, and the bubble that tells of it.
+namespace float.app
+
+@derive(std.Json)
+pub struct Diary { tasks: Vec<float.day.Task> = [], events: Vec<float.day.Event> = [], timers: Vec<float.day.Timer> = [], screen: float.habits.Screen = .{}, flows: Vec<float.habits.Flow> = [] }
+
+@derive(std.Json)
+pub struct Stash { items: Vec<float.kept.Item> = [] }
+
+pub struct Desk {
+    tab: u8 = 0
+    day: i64 = 0
+    from_: u64 = 0
+    later: u64 = 0
+    whole: bool = false
+    feeds: Vec<float.day.Event> = []
+    feeds_at: u64 = 0
+    told: i64 = 0
+    kept: Vec<float.kept.Item> = []
+    pick: u64 = 0
+    row: u64 = 0
+    only: u8 = 0
+    query: str = ""
+    code: bool = false
+    big: float.paint.Canvas = .{}
+    big_of: str = ""
+    paste_at: u64 = 0
+    news: Vec<float.panel.Note> = []
+    folder: str = ""
+    home: str = ""
+    go: str = ""
+    go_kind: u8 = 0
+    news_at: u64 = 0
+    newest: i64 = 0
+    hushed: Vec<i64> = []
+    seen: Vec<str> = []
+    ears: Vec<str> = []
+    eyes: Vec<str> = []
+    loads: Vec<str> = []
+    loads_at: u64 = 0
+    listed: bool = false
+    drives: u32 = 0
+}
+
+pub fn real_ms() -> i64 needs { float.win.Win } {
+    let t: i64 = 0
+    float.win.Win.file_time(mut t)
+    t / 10_000
+}
+
+pub fn minutes_now() -> i64 needs { float.win.Win } {
+    let t = float.win.LocalTime {}
+    float.win.Win.local_time(mut t)
+    float.day.stamp(t)
+}
+
+fn away() -> i64 needs { float.win.Win } {
+    let utc = (real_ms() / 60_000) - 194_074_560
+    let gap = minutes_now() - utc
+    ((gap + (if gap < 0 { -7 } else { 7 })) / 15) * 15
+}
+
+fn App.all_events(a: App) -> Vec<float.day.Event> {
+    let out = a.diary.events.clone()
+    for e in a.desk_.feeds { out.push(e.clone()) }
+    out.sort_by_key({ e => e.at })
+    out
+}
+
+fn App.build_home(mut a: App, ink: float.panel.Ink, k: f32) -> float.panel.Page needs { float.win.Win } {
+    let now = minutes_now()
+    if a.desk_.day == 0 { a.desk_.day = now / 1440 }
+    let ms = real_ms()
+    let timers: Vec<(str, i64, i64, bool, u8)> = []
+    for t in a.diary.timers {
+        let left = if t.ends == 0 { t.left } else if t.kind == 3 { ms - t.ends } else { t.ends - ms }
+        timers.push((t.name.clone(), (left + 999) / 1000, t.total / 1000, t.ends != 0, t.kind))
+    }
+    let kept: Vec<float.kept.Item> = []
+    for i in float.kept.order(a.desk_.kept, "", 0) { if kept.len() < 5 { kept.push(a.desk_.kept[i].clone()) } }
+    let news: Vec<float.panel.Note> = []
+    for n in a.desk_.news { news.push(n.clone()) }
+    let (y, m, _) = float.day.date_of(a.desk_.day)
+    float.panel.home(float.panel.Home { hello: a.hello.clone(), weekday: float.status.day_as("dddd", a.look.tongue), date: if a.other.is_empty() { float.status.day_as("d MMMM", a.look.tongue) } else { "${float.status.day_as("d MMMM", a.look.tongue)}, ${a.other}" }, time: a.time.clone(), month: float.status.month_as(y, m, a.look.tongue), now, day: a.desk_.day, week: a.look.week, song: !a.track.title.is_empty(), tab: a.desk_.tab, from_: a.desk_.from_, timers, tasks: a.diary.tasks.clone(), events: a.all_events(), kept, news, writing: match a.writing { .Some(.Add) => 1, .Some(.Clock) => 2, .Some(.Plan) => 3, _ => 0 }, draft: a.draft.clone(), whole: a.desk_.whole, later: a.desk_.later, room: a.floor / k - a.look.high - a.look.edge * 2.0 - AIR - 6.0 }, a.faces, a.track, a.cover, a.song_now(), a.shades[1], ink, mut a.type_, k)
+}
+
+fn App.start_timer(mut a: App, seconds: i64, name: str, kind: u8) needs { float.win.Win } {
+    if a.diary.timers.len() >= 3 { let _ = a.diary.timers.remove(0) catch { _ => return } }
+    a.diary.timers.push(float.day.Timer { name: name.clone(), ends: real_ms() + (if kind == 3 { 0 } else { seconds * 1000 }), total: seconds * 1000, kind })
+    a.changed = true
+}
+
+fn App.day_act(mut a: App, act: float.panel.DayAct) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match act {
+        .Tab(n) => { a.desk_.tab = n; a.desk_.from_ = 0; a.stop_writing() }
+        .Start(s) => a.start_timer(s, "", 0)
+        .Focus => a.start_timer(1500, "", 1)
+        .Watch => a.start_timer(0, "", 3)
+        .Pause(i) => if i < a.diary.timers.len() {
+            let ms = real_ms()
+            let t = a.diary.timers[i].clone()
+            let watch = t.kind == 3
+            if t.ends == 0 { a.diary.timers[i].ends = if watch { ms - t.left } else { ms + t.left }; a.diary.timers[i].left = 0 } else { a.diary.timers[i].left = std.num.max(if watch { ms - t.ends } else { t.ends - ms }, 1); a.diary.timers[i].ends = 0 }
+        }
+        .Stop(i) => if i < a.diary.timers.len() { let _ = a.diary.timers.remove(i) catch { _ => return } }
+        .Check(i) => if i < a.diary.tasks.len() { a.diary.tasks[i].done = !a.diary.tasks[i].done }
+        .Forget(i) => if i < a.diary.tasks.len() { let _ = a.diary.tasks.remove(i) catch { _ => return } }
+        .Cancel(i) => {
+            let all = a.all_events()
+            if i < all.len() { let e = all[i].clone(); if a.diary.events.find_index({ o => o.at == e.at && o.title == e.title }) is .Some(j) { let _ = a.diary.events.remove(j) catch { _ => return } } }
+        }
+        .Join(i) => { let all = a.all_events(); if i < all.len() { a.open_thing(all[i].link); a.shut() } }
+        .Pick(d) => { a.desk_.day = d; a.desk_.later = 0 }
+        .Unfold => a.desk_.whole = !a.desk_.whole
+        .Turn(n) => if !a.desk_.whole { a.desk_.day += n * 7; a.desk_.later = 0 } else {
+            a.desk_.later = 0
+            let (y, m, _) = float.day.date_of(a.desk_.day)
+            let months = y * 12 + m - 1 + n
+            let (ty, tm, _) = float.day.date_of(minutes_now() / 1440)
+            a.desk_.day = if months == ty * 12 + tm - 1 { minutes_now() / 1440 } else { float.day.date_number(months / 12, months % 12 + 1, 1) }
+        }
+        .News(i) => a.open_news(i)
+        .Hush(i) => if i < a.desk_.news.len() { a.hush_news(a.desk_.news[i].id) }
+        .Clear => a.hush_news(0)
+        .Go => { a.go(); return }
+    }
+    a.changed = true
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.add_line(mut a: App) needs { float.win.Win } {
+    if a.writing == .Some(.Clock) {
+        let words = a.draft.trim()
+        let alone = std.num.parse_i64(words) catch { _ => 0 }
+        if alone > 0 && alone <= 1440 { a.start_timer(alone * 60, "", 0) } else if float.day.understand(words, minutes_now()) is .Timer { seconds, name } { a.start_timer(seconds, name, 0) } else { return }
+        a.stop_writing()
+        a.changed = true
+        return
+    }
+    let plan = a.writing == .Some(.Plan)
+    if !plan && a.writing != .Some(.Add) { a.stop_writing(); return }
+    let now = minutes_now()
+    let base = if plan && !(a.desk_.day == now / 1440 && " ${a.draft.lower()}".contains(" in ")) { a.desk_.day * 1440 } else { now }
+    match float.day.understand(a.draft, base) {
+        .Timer { seconds, name } => a.start_timer(seconds, name, 0)
+        .Event(e) => { a.desk_.day = e.at / 1440; a.diary.events.push(e.clone()) }
+        .Task(w) => if plan { a.diary.events.push(float.day.Event { title: w, at: a.desk_.day * 1440, long: 1440, whole: true }) } else { a.diary.tasks.push(float.day.Task { words: w }) }
+        .Nothing => {}
+    }
+    a.draft = ""
+    a.changed = true
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.watch_day(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let ms = real_ms()
+    let i: u64 = 0
+    while i < a.diary.timers.len() {
+        let t = a.diary.timers[i].clone()
+        if t.kind == 3 || t.ends == 0 || t.ends > ms { i += 1; continue }
+        let _ = a.diary.timers.remove(i) catch { _ => return }
+        a.changed = true
+        let _ = float.win.Win.beep(0x40)
+        if t.kind == 1 { a.start_timer(300, "", 2) }
+        let title = match t.kind { 1 => "Focus is over", 2 => "Break is over", _ => if t.name.is_empty() { "Time is up" } else { t.name.clone() } }
+        a.tell(.{ rgb: ORANGE, icon: "\u{E916}", title, body: match t.kind { 1 => "Five minutes of break begin now", 2 => "Ready for the next round?", _ => "The timer of ${float.day.span_words(t.total / 1000)} has ended" }, button: if t.kind == 2 { "Focus" } else { "" }, act: .Day(.Focus) }, 9_000)
+    }
+    if !a.diary.timers.is_empty() { a.stale = true; if a.open == .Piece(.Clock) { a.page_stale = true } }
+    let now = minutes_now()
+    if now != a.desk_.told {
+        a.desk_.told = now
+        let all = a.all_events()
+        for i in 0..all.len() {
+            if all[i].whole { continue }
+            let early = all[i].at - now
+            if early != 0 && early != 10 { continue }
+            a.tell(.{ icon: "\u{E787}", title: all[i].title.clone(), body: if early == 0 { "Starts now" } else { "In 10 minutes, at ${float.day.clock_words(all[i].at)}" }, button: if all[i].link.is_empty() { "" } else { "Join" }, act: .Day(.Join(i)) }, 12_000)
+        }
+        if a.open == .Piece(.Clock) { a.page_stale = true }
+    }
+    if a.desk_.feeds_at == 0 || a.now - a.desk_.feeds_at > 1_800_000 {
+        a.desk_.feeds_at = a.now + 1
+        if !a.texts.calendar.is_empty() { a.errands.push(.Calendar { places: a.texts.calendar.clone(), away: away(), low: now - 60 * 1440, high: now + 400 * 1440 }) }
+    }
+}
+
+fn App.tell(mut a: App, b: float.panel.Bubble, ms: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.has_isle() && !a.hidden { a.isle_tell(b, ms); return }
+    if a.second || a.edit || a.writing is .Some(_) || a.open == .Piece(.Start) || a.open == .Kept || a.open == .Piece(.Ask) || (a.open == .Piece(.Agents) && !a.world.requests.is_empty()) { return }
+    a.bubble = b.clone()
+    a.level_until = a.now + ms
+    if a.open == .Notice { a.page_stale = true } else { a.shut(); a.show(.Notice) }
+    a.raise()
+}
+
+pub fn App.clip_news(mut a: App) needs { float.win.Win } {
+    if !a.look.copies || a.desk_.folder.is_empty() || float.win.Win.clipboard_owner() == a.main_window() { return }
+    let shot = float.win.Win.key_down(0x2C) != 0 || from_snipper(float.desk.owner_path(float.win.Win.clipboard_owner()))
+    a.errands.push(.Clip { folder: "${a.desk_.folder}\\kept", minutes: minutes_now(), name: "${real_ms()}", shot })
+}
+
+fn App.keep(mut a: App, item: float.kept.Item) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let gone = float.kept.add(mut a.desk_.kept, item.clone())
+    if !gone.is_empty() { a.errands.push(.Remove(gone)) }
+    a.save_kept()
+    a.ask_kept()
+    if item.kind is .Picture && item.text == "Screenshot" { a.offer(.{ face: item.file.clone(), title: "Screenshot", body: "${item.w} by ${item.h}, waits under Copied", button: "Draw" }, 4, item.file, 7_000) }
+    if a.open == .Kept || a.open == .Piece(.Clock) { a.page_stale = true; a.stale = true }
+}
+
+fn App.save_kept(mut a: App) { if !a.desk_.folder.is_empty() { a.errands.push(.Seal { file: "${a.desk_.folder}\\kept.bin", text: std.json.encode(Stash { items: a.desk_.kept.clone() }) }) } }
+
+fn App.ask_kept(mut a: App) {
+    let wanted: Vec<u64> = float.kept.order(a.desk_.kept, a.desk_.query, a.desk_.only)
+    for n in 0..std.num.min(wanted.len(), a.desk_.row + 9) {
+        let one = a.desk_.kept[wanted[n]].clone()
+        let key = match one.kind { .Picture => one.file.clone(), .Files => one.text.split("\n")[0].clone(), _ => "" }
+        if key.is_empty() || a.faces.contains(key) { continue }
+        a.faces.insert(key.clone(), .{})
+        if one.kind is .Picture { a.errands.push(.Glance { file: key, side: 96, big: false }) } else { a.dock.orders.push(float.icons.Order { key: "face|$key", sources: [key.clone()], size: 64 }) }
+    }
+}
+
+fn App.build_kept(mut a: App, ink: float.panel.Ink, k: f32) -> float.panel.Page needs { float.win.Win } {
+    let order = float.kept.order(a.desk_.kept, a.desk_.query, a.desk_.only)
+    if a.desk_.pick >= order.len() { a.desk_.pick = if order.is_empty() { 0 } else { order.len() - 1 } }
+    if a.desk_.pick < order.len() {
+        let one = a.desk_.kept[order[a.desk_.pick]].clone()
+        if one.kind is .Picture && a.desk_.big_of != one.file { a.desk_.big_of = one.file.clone(); a.desk_.big = .{}; a.errands.push(.Glance { file: one.file, side: 560, big: true }) }
+    }
+    float.panel.shelf(float.panel.Shelf { all: a.desk_.kept.clone(), order, pick: a.desk_.pick, from_: a.desk_.row, only: a.desk_.only, query: a.desk_.query.clone(), now: minutes_now(), code: a.desk_.code }, a.faces, a.desk_.big, ink, mut a.type_, k)
+}
+
+pub fn App.open_kept(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.open == .Kept { a.shut(); return }
+    let front = float.win.Win.foreground()
+    a.shut()
+    a.desk_.query = ""
+    a.desk_.pick = 0
+    a.desk_.row = 0
+    a.desk_.code = false
+    a.before = front
+    a.ask_kept()
+    a.show(.Kept)
+    a.take_focus()
+    a.raise()
+}
+
+fn App.kept_at(a: App, i: u64) -> Option<u64> {
+    let order = if a.open == .Kept { float.kept.order(a.desk_.kept, a.desk_.query, a.desk_.only) } else { float.kept.order(a.desk_.kept, "", 0) }
+    if i < order.len() { .Some(order[i]) } else { .None }
+}
+
+fn App.clip_act(mut a: App, act: float.panel.ClipAct) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match act {
+        .Use(i) => { a.clip_copy(i); a.shut(); a.desk_.paste_at = a.now + 150; return }
+        .Copy(i) => { a.clip_copy(i); a.shut(); return }
+        .Pin(i) => if a.kept_at(i) is .Some(j) { a.desk_.kept[j].pinned = !a.desk_.kept[j].pinned; a.save_kept() }
+        .Drop(i) => if a.kept_at(i) is .Some(j) {
+            let was = a.desk_.kept.remove(j) catch { _ => return }
+            if was.kind is .Picture { a.errands.push(.Remove([was.file.clone()])) }
+            a.save_kept()
+        }
+        .Pick(i) => { if a.desk_.pick == i { a.clip_act(.Use(i)); return }; a.desk_.pick = i; a.desk_.code = false }
+        .Only(n) => { a.desk_.only = n; a.desk_.pick = 0; a.desk_.row = 0 }
+        .All => { a.open_kept(); return }
+        .Open(i) => if a.kept_at(i) is .Some(j) { let one = a.desk_.kept[j].clone(); a.shut(); a.open_thing(match one.kind { .Picture => one.file.clone(), .Files => one.text.split("\n")[0].clone(), _ => { let t = one.text.trim(); if t.starts_with("www.") { "https://$t" } else { t } } }); return }
+        .Code(_) => a.desk_.code = !a.desk_.code
+        .Read(i) => if a.kept_at(i) is .Some(j) { a.errands.push(.Read(a.desk_.kept[j].file.clone())) }
+        .Show(i) => { a.desk_.pick = i }
+    }
+    a.ask_kept()
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.clip_copy(mut a: App, i: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let .Some(j) = a.kept_at(i) else { return }
+    let one = a.desk_.kept[j].clone()
+    float.clips.give(a.main_window(), one)
+    one.at = minutes_now()
+    a.keep(one)
+}
+
+fn App.kept_key(mut a: App, vk: u32) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let n = float.kept.order(a.desk_.kept, a.desk_.query, a.desk_.only).len()
+    let ctrl = float.win.Win.key_down(17) < 0
+    match vk {
+        13 => { a.clip_act(if ctrl { .Copy(a.desk_.pick) } else { .Use(a.desk_.pick) }); return }
+        46 => { a.clip_act(.Drop(a.desk_.pick)); return }
+        80 => if ctrl { a.clip_act(.Pin(a.desk_.pick)); return }
+        38 => if a.desk_.pick > 0 { a.desk_.pick -= 1 }
+        40 => if a.desk_.pick + 1 < n { a.desk_.pick += 1 }
+        _ => return
+    }
+    a.desk_.code = false
+    if a.desk_.pick < a.desk_.row { a.desk_.row = a.desk_.pick }
+    if a.desk_.pick >= a.desk_.row + float.panel.SHELF_ROWS { a.desk_.row = a.desk_.pick + 1 - float.panel.SHELF_ROWS }
+    a.ask_kept()
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.kept_typed(mut a: App, unit: u16) needs { float.win.Win } {
+    if unit == 13 || unit == 27 || unit == 10 || unit == 16 { return }
+    a.desk_.query = edited(a.desk_.query, unit, if unit == 22 { float.clipboard.get(a.main_window()) } else { "" })
+    a.desk_.pick = 0
+    a.desk_.row = 0
+    a.ask_kept()
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.over_plan(a: App) -> bool { let b = a.sheet_box(); a.mouse.y > b.y + b.h - 180.0 * a.k() }
+
+fn App.scroll_day(mut a: App, up: bool) {
+    if a.open == .Kept {
+        let n = float.kept.order(a.desk_.kept, a.desk_.query, a.desk_.only).len()
+        if up { if a.desk_.row > 0 { a.desk_.row -= 1 } } else if a.desk_.row + float.panel.SHELF_ROWS < n { a.desk_.row += 1 }
+        a.ask_kept()
+    } else if a.over_plan() {
+        let day = a.desk_.day
+        let n: u64 = 0
+        for e in a.all_events() { if e.at / 1440 == day { n += 1 } }
+        if up { if a.desk_.later > 0 { a.desk_.later -= 1 } } else if a.desk_.later + 1 < n { a.desk_.later += 1 }
+    } else if up { if a.desk_.from_ > 0 { a.desk_.from_ -= 1 } } else {
+        let n = if a.desk_.tab == 2 { a.desk_.news.len() } else { a.diary.tasks.len() }
+        if a.desk_.from_ + 1 < n { a.desk_.from_ += 1 }
+    }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.paste_soon(mut a: App) needs { float.win.Win } {
+    if a.desk_.paste_at == 0 || a.now < a.desk_.paste_at { return }
+    if float.win.Win.key_down(13) < 0 || float.win.Win.key_down(1) < 0 || float.win.Win.key_down(17) < 0 || float.win.Win.key_down(0x5B) < 0 { return }
+    a.desk_.paste_at = 0
+    tap(0x11, 0x56)
+}
+
+pub fn squared(c: float.paint.Canvas) -> float.paint.Canvas {
+    let s = std.num.min(c.w, c.h)
+    let out = float.paint.Canvas { w: s, h: s, px: Vec.filled(s * s, 0) }
+    for y in 0..s { for x in 0..s { out.px[y * s + x] = c.px[(y + (c.h - s) / 2) * c.w + x + (c.w - s) / 2] } }
+    out
+}
+
+fn App.timer_words(a: App) -> Option<str> needs { float.win.Win } {
+    if a.diary.timers.is_empty() { return .None }
+    let t = a.diary.timers[0].clone()
+    let ms = real_ms()
+    let left = if t.ends == 0 { t.left } else if t.kind == 3 { ms - t.ends } else { t.ends - ms }
+    .Some("\u{25D4} ${float.day.span_words((left + 999) / 1000)}")
+}

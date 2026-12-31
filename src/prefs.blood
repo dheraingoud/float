@@ -1,0 +1,554 @@
+/// Every choice Float offers: what it is called, which values it takes, and where it is kept.
+namespace float.prefs
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Surface { Graphite, Wallpaper, Paper, Windows, Mist }
+
+@derive(Copy, std.Json)
+pub struct Look {
+    surface: Surface = .Windows
+    accent: u8 = 0
+    round: f32 = 14.0
+    gap: f32 = 8.0
+    high: f32 = 46.0
+    edge: f32 = 10.0
+    align: u8 = 0
+    strip: u8 = 0
+    labels: bool = false
+    split: bool = false
+    circle: bool = false
+    badges: bool = true
+    two_lines: bool = false
+    other: u8 = 0
+    lyrics: bool = false
+    keys_on_music: bool = true
+    screen_time: bool = true
+    bits: bool = false
+    peek: bool = true
+    numbers_left: bool = false
+    limits_used: bool = false
+    limits_both: bool = true
+    limits_warn: bool = true
+    screens: bool = false
+    near_only: bool = false
+    profiles: bool = false
+    when: u8 = 0
+    alert: bool = true
+    reserve: bool = true
+    icon: f32 = 28.0
+    grow: bool = true
+    hop: bool = true
+    previews: bool = true
+    several: u8 = 0
+    wheel: u8 = 0
+    middle: u8 = 0
+    speed: u8 = 1
+    motion: u8 = 0
+    seconds: bool = false
+    hours: u8 = 0
+    date: u8 = 0
+    week: u8 = 0
+    graph: bool = true
+    music: bool = false
+    bars: bool = true
+    island: bool = true
+    island_hover: u8 = 0
+    ask_claude_app: bool = true
+    ask_codex_app: bool = true
+    ask_claude_code: bool = false
+    ask_codex_cli: bool = false
+    isle_agents: bool = true
+    isle_limits: bool = false
+    isle_day: bool = true
+    isle_news: bool = true
+    isle_look: u8 = 0
+    isle_shape: u8 = 0
+    isle_round: f32 = 22.0
+    isle_wide: f32 = 124.0
+    isle_rest: u8 = 0
+    isle_stay: u8 = 0
+    isle_glow: bool = true
+    isle_songs: bool = true
+    isle_way: bool = true
+    win_key: bool = true
+    letters: bool = true
+    switcher: bool = true
+    sound: bool = true
+    hot: bool = false
+    air: bool = false
+    numbers: bool = false
+    copies: bool = true
+    news: bool = true
+    banners: bool = false
+    usage: bool = true
+    changes: bool = true
+    engine: u8 = 0
+    roomy: u8 = 1
+    lines: bool = false
+    lately: bool = true
+    theirs: bool = false
+    agents: bool = true
+    fresh: bool = true
+    asks: u8 = 0
+    chime: bool = false
+    dials: u8 = 0
+    sides: u8 = 0
+    tongue: u8 = 0
+    startup: bool = false
+    thrift: bool = true
+    size: f32 = 100.0
+    contrast: u8 = 0
+    album: bool = false
+    border: u8 = 1
+    shadow: f32 = 50.0
+    tint: f32 = 50.0
+    swap_near: bool = false
+}
+
+@derive(std.Json)
+pub struct Texts { town: str = "", hello: str = "", calendar: str = "", limits: str = "", github: str = "", adapter: str = "", font: str = "", pictures: str = "", drive: str = "", quiet: Vec<str> = [], seats: Vec<str> = [], hidden: Vec<str> = [], guests: Vec<str> = [], tiles: Vec<str> = ["Wi-Fi", "Bluetooth", "Sound", "Power", "Dark mode", "Microphone", "Screenshot", "Colour", "Night light", "Quiet mode", "Cast", "Project"] }
+
+@derive(Copy, Eq, Show)
+pub enum Field { Surface, Accent, Round, Gap, High, Edge, Spread, When, Alert, Reserve, Icon, Grow, Hop, Previews, Several, Wheel, Middle, Speed, Motion, Seconds, Hours, Date, Week, Graph, Music, Bars, WinKey, Letters, Switcher, SoundKeys, Hot, Air, Town, Hello, Numbers, Add, Calendar, Copies, News, Banners, Usage, Changes, Engine, Roomy, Lines, Lately, Theirs, Folder, Agents, Limits, Strip, Labels, Split, Circle, Badges, TwoLines, Other, Lyrics, ScreenTime, Bits, Peek, GitHub, Pictures, Drive, KeysOnMusic, Screens, NearOnly, Profiles, Fresh, Asks, Adapter, Chime, Dials, Sides, Tongue, Startup, Font, Thrift, Size, Contrast, Album, Border, Shadow, Tint, SwapNear, NumbersLeft, Find, Plan, Clock, LimitsUsed, LimitsBoth, LimitsWarn, Island, IslandOpens, IsleAgents, IsleLimits, IsleDay, IsleNews, IsleLook, IsleShape, IsleRound, IsleWide, IsleRest, IsleStay, IsleGlow, IsleSongs, IsleWay, AskClaudeApp, AskCodexApp, AskClaudeCode, AskCodexCli }
+
+pub enum Kind { Switch, Pick(Vec<str>), Text(str), Slide { low: f32, high: f32 }, Head }
+
+pub struct Row { field: Field, name: str, kind: Kind, note: str = "" }
+
+pub const SECTIONS: [str; 14] = ["General", "Appearance", "Bar", "Pieces", "Apps and windows", "Quick settings", "Start and search", "Notifications", "Shortcuts", "Agents and limits", "Weather and accounts", "Privacy", "About Float", "Island"]
+
+pub const ACCENTS: [u32; 8] = [0, 0, 0x4C8DFF, 0x9B6BFF, 0xFF5D8F, 0xFF8A3D, 0xF2C230, 0x2FBF71]
+
+fn row(field: Field, name: str, move kind: Kind) -> Row { Row { field, name: name.clone(), kind: move kind } }
+
+fn noted(field: Field, name: str, note: str, move kind: Kind) -> Row { Row { field, name: name.clone(), kind: move kind, note: note.clone() } }
+
+fn head(name: str) -> Row { Row { field: .Find, name: name.clone(), kind: .Head } }
+
+pub fn rows(section: u8) -> Vec<Row> {
+    match section {
+        0 => [
+            head("You"),
+            noted(.Hello, "Greeting", "Stands above Start and the day", .Text("The time of day")),
+            row(.Hours, "Clock", .Pick(["As Windows", "24 h", "12 h"])),
+            row(.Week, "The week begins on", .Pick(["Monday", "Sunday", "Saturday"])),
+            noted(.Size, "Size of everything", "In percent, on top of the scaling of Windows", .Slide { low: 80.0, high: 150.0 }),
+            head("Windows"),
+            row(.Startup, "Start with Windows", .Switch),
+            noted(.Thrift, "Keep still to save energy", "No motion while Windows saves energy", .Switch),
+        ]
+        1 => [
+            head("Glass"),
+            noted(.Surface, "Surface", "Live blurs whatever is behind it, light or dark as Windows", .Pick(["Graphite", "Wallpaper", "Paper", "Live", "Mist"])),
+            noted(.Tint, "Tint", "How much colour lies over the wallpaper", .Slide { low: 0.0, high: 100.0 }),
+            row(.Accent, "Accent", .Pick(["Wallpaper", "None", "Blue", "Violet", "Pink", "Orange", "Yellow", "Green"])),
+            noted(.Album, "Colours of the song", "The cover sets the accent while music plays", .Switch),
+            head("Shape"),
+            row(.Round, "Corners", .Slide { low: 0.0, high: 23.0 }),
+            row(.High, "Height of the bar", .Slide { low: 38.0, high: 60.0 }),
+            row(.Gap, "Space between panes", .Slide { low: 2.0, high: 28.0 }),
+            row(.Edge, "Distance from the edge", .Slide { low: 0.0, high: 24.0 }),
+            row(.Shadow, "Shadow", .Slide { low: 0.0, high: 100.0 }),
+            row(.Border, "Border", .Pick(["None", "Soft", "Strong"])),
+            head("Motion"),
+            row(.Motion, "Animations", .Pick(["As Windows", "On", "Off"])),
+            row(.Speed, "Speed", .Pick(["Calm", "Normal", "Quick"])),
+            head("Reading"),
+            row(.Font, "Font", .Text("Segoe UI")),
+            row(.Contrast, "Strong contrast", .Pick(["As Windows", "On", "Off"])),
+        ]
+        2 => [
+            head("Place"),
+            row(.Sides, "Edges", .Pick(["Bottom and top", "Left and right", "Right and left"])),
+            row(.Spread, "Along the edge", .Pick(["Middle", "Spread out", "Left", "Right"])),
+            row(.Strip, "Strip behind the panes", .Pick(["Never", "Always", "Behind full windows"])),
+            head("When it is there"),
+            noted(.When, "Show the bar", "Touch the edge of the screen to bring it back", .Pick(["Always", "On touch", "Unless covered"])),
+            noted(.Reserve, "Keep its room free", "Full-size windows end at the bar while it is always shown", .Switch),
+            row(.Alert, "Come out when an app wants you", .Switch),
+            head("Screens"),
+            row(.Screens, "A bar on every screen", .Switch),
+            row(.NearOnly, "Each bar shows only the windows of its screen", .Switch),
+        ]
+        3 => [
+            head("Clock"),
+            row(.Seconds, "Seconds", .Switch),
+            row(.TwoLines, "Date under the time", .Switch),
+            row(.Date, "Date", .Pick(["Wed 30 Dec", "Wed 30", "30 Dec 2026", "None"])),
+            row(.Other, "Second calendar", .Pick(["None", "Persian", "Islamic", "Hebrew", "Chinese", "Korean", "Viet"])),
+            head("Readings"),
+            noted(.Dials, "Processor, memory and graphics", "How they look on the bar", .Pick(["Own style", "Ring", "Graph", "Number"])),
+            row(.Graph, "Graph next to the processor", .Switch),
+            row(.Drive, "Disk", .Text("C")),
+            row(.Bits, "Network in", .Pick(["Bytes", "Bits"])),
+            head("Music"),
+            row(.Music, "Stay when nothing plays", .Switch),
+            row(.KeysOnMusic, "Show the keys when you point", .Switch),
+            noted(.Lyrics, "Words of the song", "Asks LRCLIB with the title and the artist", .Switch),
+        ]
+        4 => [
+            head("Icons"),
+            row(.Icon, "Size", .Slide { low: 20.0, high: 38.0 }),
+            row(.Circle, "Round icons", .Switch),
+            row(.Labels, "Names next to icons", .Switch),
+            row(.Badges, "Unread counts and progress", .Switch),
+            row(.Grow, "Grow when you point", .Switch),
+            row(.Hop, "Hop while starting", .Switch),
+            head("Windows"),
+            row(.Split, "One icon for every window", .Switch),
+            row(.Profiles, "Browser profiles as separate apps", .Switch),
+            row(.Previews, "Previews when you point", .Switch),
+            noted(.Peek, "Peek", "Rest on a preview to see the window in place", .Switch),
+            row(.Several, "Clicking an app with several windows", .Pick(["Shows them", "Next one"])),
+            row(.Wheel, "Scrolling over an app", .Pick(["Its windows", "Volume", "Nothing"])),
+            row(.Middle, "Middle click", .Pick(["New window", "Close"])),
+        ]
+        5 => [
+            head("Sound and brightness"),
+            noted(.Bars, "Islands for volume and brightness", "They fill up for a moment, in place of the bubble of Windows", .Switch),
+            row(.Chime, "Sound when the volume changes", .Switch),
+            row(.Numbers, "Numbers next to the sliders", .Switch),
+        ]
+        6 => [
+            head("Start"),
+            row(.Theirs, "Start opens", .Pick(["Float's", "Windows' own"])),
+            row(.Roomy, "Size", .Pick(["Small", "Normal", "Large"])),
+            row(.Lines, "All apps as", .Pick(["Icons", "List"])),
+            row(.Lately, "Files you opened lately", .Switch),
+            head("Search"),
+            row(.Engine, "Search the web with", .Pick(["Google", "Bing", "DuckDuckGo", "Brave", "Ecosia"])),
+        ]
+        7 => [
+            head("From your apps"),
+            noted(.News, "Gather notifications", "They wait in the day panel", .Switch),
+            noted(.Banners, "Show new ones above the bar", "Only while the island is off", .Switch),
+            head("From this PC"),
+            row(.Usage, "Who uses the microphone or camera", .Switch),
+            row(.Changes, "Drives, power and downloads", .Switch),
+        ]
+        8 => [
+            head("Taken over from Windows"),
+            noted(.WinKey, "Windows key", "Opens Start and search", .Switch),
+            noted(.Letters, "Windows key with a letter or number", "A, B, N, V, X and 1 to 9", .Switch),
+            noted(.Switcher, "Alt and Tab", "Live windows; type to narrow them, Delete closes one", .Switch),
+            row(.SwapNear, "Alt and Tab shows only this screen", .Switch),
+            row(.SoundKeys, "Volume keys", .Switch),
+        ]
+        9 => [
+            head("Agents"),
+            row(.Agents, "Tell when an agent is done or stuck", .Switch),
+            head("Ask"),
+            noted(.AskClaudeApp, "Claude app", "Opens with your question filled in", .Switch),
+            noted(.AskCodexApp, "Codex app", "Opens with your question filled in", .Switch),
+            noted(.AskClaudeCode, "Claude Code", "Answers in Float, once you signed in with claude in a terminal", .Switch),
+            noted(.AskCodexCli, "Codex CLI", "Answers in Float, once you signed in with codex in a terminal", .Switch),
+            head("Limits"),
+            row(.LimitsUsed, "Rings and bars show", .Pick(["What is left", "What is used"])),
+            noted(.LimitsBoth, "Two rings on the bar", "The session outside, the week inside", .Switch),
+            row(.NumbersLeft, "Numbers next to the rings on the bar", .Switch),
+            noted(.LimitsWarn, "Tell when a limit is nearly used up", "And when it is back", .Switch),
+            noted(.Limits, "Read limits from", "Any program can write such a file", .Text("A JSON file or https address")),
+        ]
+        10 => [
+            head("Weather"),
+            noted(.Town, "Town", "Weather", .Text("Type a town")),
+            row(.Hot, "Degrees", .Pick(["Celsius", "Fahrenheit"])),
+            row(.Air, "Air quality", .Switch),
+            head("Accounts and folders"),
+            noted(.Calendar, "Calendar", "A private .ics address, or a file", .Text("https://")),
+            noted(.GitHub, "GitHub", "Shows the public squares of this name", .Text("User name")),
+            row(.Pictures, "Wallpapers from", .Text("Paste a folder")),
+        ]
+        11 => [
+            head("Kept on this PC"),
+            noted(.Copies, "Remember what you copy", "Sealed for your Windows account; password managers are skipped", .Switch),
+            noted(.ScreenTime, "Count screen time", "Seven days, never sent anywhere", .Switch),
+        ]
+        13 => [
+            head("Island"),
+            noted(.Island, "Island at the top of the screen", "Off, the bar tells you things itself", .Switch),
+            head("Look"),
+            row(.IsleLook, "Theme", .Pick(["Like the bar", "Black", "White"])),
+            row(.IsleShape, "Shape", .Pick(["Grows from the edge", "Floats below it"])),
+            row(.IsleRest, "While nothing happens", .Pick(["A slim lip", "Nothing", "The time"])),
+            row(.IsleRound, "Corners", .Slide { low: 8.0, high: 44.0 }),
+            row(.IsleWide, "Width of the lip", .Slide { low: 60.0, high: 260.0 }),
+            row(.IsleGlow, "Light of the cover", .Switch),
+            head("How it works"),
+            row(.IslandOpens, "It opens when you", .Pick(["Point at it", "Click it"])),
+            noted(.IsleWay, "Make way for windows", "Shrinks to the lip while a window is under it", .Switch),
+            row(.IsleStay, "News stays", .Pick(["Normal", "Shorter", "Longer"])),
+            head("Inside"),
+            noted(.IsleAgents, "Agents", "Or drag them there from the bar while Settings is open", .Switch),
+            row(.IsleLimits, "AI limits", .Switch),
+            row(.IsleDay, "Your day", .Switch),
+            head("Comes out for"),
+            row(.IsleSongs, "Music that plays", .Switch),
+            row(.Bars, "Volume and brightness", .Switch),
+            noted(.IsleNews, "New notifications", "In place of the pop-ups of Windows; calls and alarms keep theirs", .Switch),
+        ]
+        12 => [head("Versions"), noted(.Fresh, "Look for new versions", "Asks GitHub once a day and installs nothing by itself", .Switch)]
+        _ => []
+    }
+}
+
+pub fn row_of(field: Field) -> Option<Row> {
+    for s in 0u8..14 { for r in rows(s) { if r.field == field && !(r.kind is .Head) { return .Some(r.clone()) } } }
+    .None
+}
+
+pub fn found(words: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let q = words.trim().lower()
+    if q.is_empty() { return out }
+    for s in 0u8..14 {
+        let first = true
+        for r in rows(s) {
+            if r.kind is .Head || !("${r.name} ${r.note}".lower().contains(q) || SECTIONS[s.to_u64()].lower().contains(q)) { continue }
+            if first { out.push(head(SECTIONS[s.to_u64()])); first = false }
+            out.push(r.clone())
+        }
+    }
+    out
+}
+
+test "settings can be found by what they say" {
+    assert found("corner").len() == 4
+    assert found("corner")[1].field == .Round
+    assert found("").is_empty()
+    assert row_of(.Town) is .Some(_)
+}
+
+pub fn Texts.get(t: Texts, f: Field) -> str { match f { .Town => t.town.clone(), .Hello => t.hello.clone(), .Calendar => t.calendar.clone(), .Limits => t.limits.clone(), .GitHub => t.github.clone(), .Adapter => t.adapter.clone(), .Font => t.font.clone(), .Pictures => t.pictures.clone(), .Drive => t.drive.clone(), _ => "" } }
+
+pub fn Texts.put(mut t: Texts, f: Field, v: str) { match f { .Town => t.town = v.clone(), .Hello => t.hello = v.clone(), .Calendar => t.calendar = v.clone(), .Limits => t.limits = v.clone(), .GitHub => t.github = v.clone(), .Adapter => t.adapter = v.clone(), .Font => t.font = v.clone(), .Pictures => t.pictures = v.clone(), .Drive => t.drive = v.clone(), _ => {} } }
+
+fn flag(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+
+pub fn Look.get(l: Look, f: Field) -> f32 {
+    match f {
+        .Surface => match l.surface { .Graphite => 0.0, .Wallpaper => 1.0, .Paper => 2.0, .Windows => 3.0, .Mist => 4.0 }
+        .Accent => l.accent.to_f32()
+        .Round => l.round
+        .Gap => l.gap
+        .High => l.high
+        .Edge => l.edge
+        .Spread => l.align.to_f32()
+        .When => l.when.to_f32()
+        .Alert => flag(l.alert)
+        .Reserve => flag(l.reserve)
+        .Icon => l.icon
+        .Grow => flag(l.grow)
+        .Hop => flag(l.hop)
+        .Previews => flag(l.previews)
+        .Several => l.several.to_f32()
+        .Wheel => l.wheel.to_f32()
+        .Middle => l.middle.to_f32()
+        .Speed => l.speed.to_f32()
+        .Motion => l.motion.to_f32()
+        .Seconds => flag(l.seconds)
+        .Hours => l.hours.to_f32()
+        .Date => l.date.to_f32()
+        .Week => l.week.to_f32()
+        .Graph => flag(l.graph)
+        .Music => flag(l.music)
+        .Bars => flag(l.bars)
+        .Island => flag(l.island)
+        .IslandOpens => l.island_hover.to_f32()
+        .IsleAgents => flag(l.isle_agents)
+        .IsleLimits => flag(l.isle_limits)
+        .IsleDay => flag(l.isle_day)
+        .IsleNews => flag(l.isle_news)
+        .IsleLook => l.isle_look.to_f32()
+        .IsleShape => l.isle_shape.to_f32()
+        .IsleRound => l.isle_round
+        .IsleWide => l.isle_wide
+        .IsleRest => l.isle_rest.to_f32()
+        .IsleStay => l.isle_stay.to_f32()
+        .IsleGlow => flag(l.isle_glow)
+        .IsleSongs => flag(l.isle_songs)
+        .IsleWay => flag(l.isle_way)
+        .AskClaudeApp => flag(l.ask_claude_app)
+        .AskCodexApp => flag(l.ask_codex_app)
+        .AskClaudeCode => flag(l.ask_claude_code)
+        .AskCodexCli => flag(l.ask_codex_cli)
+        .WinKey => flag(l.win_key)
+        .Letters => flag(l.letters)
+        .Switcher => flag(l.switcher)
+        .SoundKeys => flag(l.sound)
+        .Hot => flag(l.hot)
+        .Air => flag(l.air)
+        .Numbers => flag(l.numbers)
+        .Copies => flag(l.copies)
+        .News => flag(l.news)
+        .Banners => flag(l.banners)
+        .Usage => flag(l.usage)
+        .Changes => flag(l.changes)
+        .Engine => l.engine.to_f32()
+        .Roomy => l.roomy.to_f32()
+        .Lines => flag(l.lines)
+        .Lately => flag(l.lately)
+        .Theirs => flag(l.theirs)
+        .Agents => flag(l.agents)
+        .Strip => l.strip.to_f32()
+        .Labels => flag(l.labels)
+        .Split => flag(l.split)
+        .Circle => flag(l.circle)
+        .Badges => flag(l.badges)
+        .TwoLines => flag(l.two_lines)
+        .Other => l.other.to_f32()
+        .Lyrics => flag(l.lyrics)
+        .KeysOnMusic => flag(l.keys_on_music)
+        .ScreenTime => flag(l.screen_time)
+        .Bits => flag(l.bits)
+        .Peek => flag(l.peek)
+        .NumbersLeft => flag(l.numbers_left)
+        .LimitsUsed => flag(l.limits_used)
+        .LimitsBoth => flag(l.limits_both)
+        .LimitsWarn => flag(l.limits_warn)
+        .Screens => flag(l.screens)
+        .NearOnly => flag(l.near_only)
+        .Profiles => flag(l.profiles)
+        .Fresh => flag(l.fresh)
+        .Asks => l.asks.to_f32()
+        .Chime => flag(l.chime)
+        .Dials => l.dials.to_f32()
+        .Sides => l.sides.to_f32()
+        .Tongue => l.tongue.to_f32()
+        .Startup => flag(l.startup)
+        .Thrift => flag(l.thrift)
+        .Size => l.size
+        .Contrast => l.contrast.to_f32()
+        .Album => flag(l.album)
+        .Border => l.border.to_f32()
+        .Shadow => l.shadow
+        .Tint => l.tint
+        .SwapNear => flag(l.swap_near)
+        .Find | .Town | .Hello | .Add | .Plan | .Clock | .Calendar | .Folder | .Limits | .Font | .Adapter | .GitHub | .Pictures | .Drive => 0.0
+    }
+}
+
+pub fn Look.put(mut l: Look, f: Field, v: f32) {
+    let on = v > 0.5
+    let n = (if v < 0.0 { 0.0 } else { v + 0.5 }).to_u8()
+    match f {
+        .Surface => l.surface = match n { 1 => .Wallpaper, 2 => .Paper, 3 => .Windows, 4 => .Mist, _ => .Graphite }
+        .Accent => l.accent = n
+        .Round => l.round = v.round()
+        .Gap => l.gap = v.round()
+        .High => l.high = v.round()
+        .Edge => l.edge = v.round()
+        .Spread => l.align = n
+        .When => l.when = n
+        .Alert => l.alert = on
+        .Reserve => l.reserve = on
+        .Icon => l.icon = v.round()
+        .Grow => l.grow = on
+        .Hop => l.hop = on
+        .Previews => l.previews = on
+        .Several => l.several = n
+        .Wheel => l.wheel = n
+        .Middle => l.middle = n
+        .Speed => l.speed = n
+        .Motion => l.motion = n
+        .Seconds => l.seconds = on
+        .Hours => l.hours = n
+        .Date => l.date = n
+        .Week => l.week = n
+        .Graph => l.graph = on
+        .Music => l.music = on
+        .Bars => l.bars = on
+        .Island => l.island = on
+        .IslandOpens => l.island_hover = v.to_u8()
+        .IsleAgents => l.isle_agents = on
+        .IsleLimits => l.isle_limits = on
+        .IsleDay => l.isle_day = on
+        .IsleNews => l.isle_news = on
+        .IsleLook => l.isle_look = v.to_u8()
+        .IsleShape => l.isle_shape = v.to_u8()
+        .IsleRound => l.isle_round = v
+        .IsleWide => l.isle_wide = v
+        .IsleRest => l.isle_rest = v.to_u8()
+        .IsleStay => l.isle_stay = v.to_u8()
+        .IsleGlow => l.isle_glow = on
+        .IsleSongs => l.isle_songs = on
+        .IsleWay => l.isle_way = on
+        .AskClaudeApp => l.ask_claude_app = on
+        .AskCodexApp => l.ask_codex_app = on
+        .AskClaudeCode => l.ask_claude_code = on
+        .AskCodexCli => l.ask_codex_cli = on
+        .WinKey => l.win_key = on
+        .Letters => l.letters = on
+        .Switcher => l.switcher = on
+        .SoundKeys => l.sound = on
+        .Hot => l.hot = on
+        .Air => l.air = on
+        .Numbers => l.numbers = on
+        .Copies => l.copies = on
+        .News => l.news = on
+        .Banners => l.banners = on
+        .Usage => l.usage = on
+        .Changes => l.changes = on
+        .Engine => l.engine = n
+        .Roomy => l.roomy = n
+        .Lines => l.lines = on
+        .Lately => l.lately = on
+        .Theirs => l.theirs = on
+        .Agents => l.agents = on
+        .Strip => l.strip = n
+        .Labels => l.labels = on
+        .Split => l.split = on
+        .Circle => l.circle = on
+        .Badges => l.badges = on
+        .TwoLines => l.two_lines = on
+        .Other => l.other = n
+        .Lyrics => l.lyrics = on
+        .KeysOnMusic => l.keys_on_music = on
+        .ScreenTime => l.screen_time = on
+        .Bits => l.bits = on
+        .Peek => l.peek = on
+        .NumbersLeft => l.numbers_left = on
+        .LimitsUsed => l.limits_used = on
+        .LimitsBoth => l.limits_both = on
+        .LimitsWarn => l.limits_warn = on
+        .Screens => l.screens = on
+        .NearOnly => l.near_only = on
+        .Profiles => l.profiles = on
+        .Fresh => l.fresh = on
+        .Asks => l.asks = n
+        .Chime => l.chime = on
+        .Dials => l.dials = n
+        .Sides => l.sides = n
+        .Tongue => l.tongue = n
+        .Startup => l.startup = on
+        .Thrift => l.thrift = on
+        .Size => l.size = v.round()
+        .Contrast => l.contrast = n
+        .Album => l.album = on
+        .Border => l.border = n
+        .Shadow => l.shadow = v.round()
+        .Tint => l.tint = v.round()
+        .SwapNear => l.swap_near = on
+        .Find | .Town | .Hello | .Add | .Plan | .Clock | .Calendar | .Folder | .Limits | .Font | .Adapter | .GitHub | .Pictures | .Drive => {}
+    }
+}
+
+test "every row can be read and set, and keeps what it was given" {
+    for s in 0u8..14 {
+        assert !rows(s).is_empty()
+        for r in rows(s) {
+            if r.kind is .Head { continue }
+            let l = Look {}
+            let v: f32 = match r.kind { .Switch => 1.0 - l.get(r.field), .Pick(names) => (names.len() - 1).to_f32(), .Text(_) | .Head => 0.0, .Slide { high, .. } => high }
+            l.put(r.field, v)
+            assert l.get(r.field) == v
+        }
+    }
+}
+
+test "settings written by an older version still open" {
+    let l = std.json.decode<Look>("{\"round\":7.0,\"surface\":\"Paper\"}")?
+    assert l.round == 7.0
+    assert l.surface is .Paper
+    assert l.icon == 28.0
+}

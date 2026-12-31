@@ -1,0 +1,216 @@
+/// The cards about the computer and the plans: limits, memory, processor, graphics card, network and disks.
+namespace float.panel
+
+const AMBER: u32 = 0xF5B83D
+const RED: u32 = 0xE5636B
+const GREEN: u32 = 0x4ADE80
+
+@derive(Copy, Eq)
+pub enum GaugeAct { Tasks, Mark(u64), Drive(u64), Limits, Adapter, Seat(u64, u8) }
+
+fn amber(ink: Ink) -> u32 { if ink.light < 1.0 { 0xB26A00 } else { AMBER } }
+
+fn title_row(mut p: Page, name: str, note: str, act: GaugeAct, icon: str, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let _ = t.draw(mut p.canvas, .Title, 18.0 * k, 34.0 * k, 200.0 * k, name, ink.text, 1.0)
+    let _ = ending(mut p, .Body, p.w - 52.0, 33.0, 190.0, note, ink.text, 0.62, mut t, k)
+    corner(mut p, p.w - 46.0, 12.0, icon, .Gauge(act), ink, mut t, k)
+}
+
+fn bar(mut p: Page, x: f32, y: f32, w: f32, v: f32, rgb: u32, ink: Ink, k: f32) {
+    p.canvas.fill(float.paint.area(x * k, y * k, w * k, 6.0 * k), 3.0 * k, ink.text, 0.17)
+    if v > 0.004 { p.canvas.fill(float.paint.area(x * k, y * k, std.num.max(w * v, 6.0) * k, 6.0 * k), 3.0 * k, rgb, 1.0) }
+}
+
+pub fn heat_of(used: f32, ink: Ink) -> (u32, f32) {
+    if used > float.limits.NEARLY_OUT { (RED, 0.3) } else if used > float.limits.TIGHT { (amber(ink), 0.3) } else { (ink.accent, 0.17) }
+}
+
+fn plan_tall(a: float.limits.Account, now: i64) -> f32 { 58.0 + a.windows.len().to_f32() * 42.0 + (if a.balance.is_empty() { 0.0 } else { 24.0 }) + (if a.trouble(now).is_empty() { 0.0 } else { 22.0 }) }
+
+pub fn plans(all: [float.limits.Account], seats: [str], as_used: bool, faces: Map<str, float.paint.Canvas>, room: f32, now: i64, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let tall: f32 = 0.0
+    let some: Vec<u64> = []
+    for i in 0..all.len() { if float.limits.seat(seats, all[i].id()) < 2 { some.push(i); tall += plan_tall(all[i], now) + 9.0 } }
+    let seen = std.num.min(tall, room - 60.0)
+    let p = blank(388.0, if some.is_empty() { 132.0 } else { 56.0 + seen + 5.0 }, k)
+    title_row(mut p, "AI limits", "", .Limits, "\u{E713}", ink, mut t, k)
+    let _ = t.draw(mut p.canvas, .Small, 18.0 * k + t.width(.Title, "AI limits") + 9.0 * k, 34.0 * k, 160.0 * k, if as_used { "what is used" } else { "what is left" }, ink.text, 0.55)
+    if some.is_empty() {
+        plate(mut p, EDGE, 52.0, 360.0, 68.0, ink, k)
+        let _ = t.draw(mut p.canvas, .Strong, 29.0 * k, 81.0 * k, 330.0 * k, "No plan has reported yet", ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Small, 29.0 * k, 101.0 * k, 330.0 * k, "Connect an agent, or add a file or address in Settings", ink.text, 0.65)
+        return p
+    }
+    let q = blank(388.0, tall, k)
+    let y: f32 = 0.0
+    for i in some { let h = plan_tall(all[i], now); plan_card(mut q, all[i], y, h, as_used, faces, now, ink, mut t, k); y += h + 9.0 }
+    if tall <= seen { p.canvas.stamp(q.canvas, 0, (54.0 * k).to_i64(), 1.0) } else { p.nest(move q, float.paint.area(0.0, 54.0, 388.0, seen)) }
+    p
+}
+
+fn plan_card(mut p: Page, a: float.limits.Account, y: f32, h: f32, as_used: bool, faces: Map<str, float.paint.Canvas>, now: i64, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    plate(mut p, EDGE, y, 360.0, h, ink, k)
+    face_or_shape(mut p.canvas, faces, a.mark(), 28.0 * k, (y + 13.0) * k, 24.0 * k, ink, mut t)
+    let end = t.draw(mut p.canvas, .Strong, 61.0 * k, (y + 30.0) * k, 170.0 * k, a.name, ink.text, 1.0)
+    if a.service != a.name { let _ = t.draw(mut p.canvas, .Small, end + 7.0 * k, (y + 30.0) * k, 100.0 * k, a.service, ink.text, 0.55) }
+    if a.seen > 0 && now - a.seen > 900 { let _ = ending(mut p, .Small, 360.0, y + 30.0, 140.0, "Last seen ${float.limits.for_how_long(now - a.seen)} ago", ink.text, 0.55, mut t, k) }
+    let wy = y + 48.0
+    for w in a.windows {
+        let v = if as_used { w.used } else { 1.0 - w.used }
+        let (rgb, faint) = heat_of(w.used, ink)
+        let tight = w.used > float.limits.TIGHT
+        let n = ending(mut p, .Strong, 360.0, wy + 13.0, 60.0, "${percent(v)}%", if tight { rgb } else { ink.text }, 1.0, mut t, k)
+        let mid = t.draw(mut p.canvas, .Body, 29.0 * k, (wy + 13.0) * k, 130.0 * k, w.label, ink.text, 0.8) / k
+        if !w.left.is_empty() { let _ = t.draw(mut p.canvas, .Small, (mid + 8.0) * k, (wy + 13.0) * k, 90.0 * k, "${w.left} left", ink.text, 0.6) }
+        if w.resets > now { let _ = ending(mut p, .Small, 360.0 - std.num.max(n, 30.0) - 12.0, wy + 13.0, 130.0, "resets in ${float.limits.for_how_long(w.resets - now)}", ink.text, 0.55, mut t, k) }
+        let rail = float.paint.area(29.0 * k, (wy + 22.0) * k, 331.0 * k, 7.0 * k)
+        p.canvas.fill(rail, 3.5 * k, if tight { rgb } else { ink.text }, faint)
+        if v > 0.004 { p.canvas.fill(float.paint.area(rail.x, rail.y, std.num.max(rail.w * v, rail.h), rail.h), 3.5 * k, rgb, 1.0) }
+        let ahead = w.time_left(now)
+        if ahead >= 0.0 { p.canvas.fill(float.paint.area((28.0 + 331.0 * (if as_used { 1.0 - ahead } else { ahead })) * k, (wy + 19.5) * k, 2.0 * k, 12.0 * k), 1.0 * k, ink.text, 0.8) }
+        wy += 42.0
+    }
+    if !a.balance.is_empty() {
+        let _ = t.draw(mut p.canvas, .Body, 29.0 * k, (wy + 11.0) * k, 150.0 * k, "Balance", ink.text, 0.8)
+        let _ = ending(mut p, .Strong, 360.0, wy + 11.0, 150.0, a.balance, ink.text, 1.0, mut t, k)
+        wy += 24.0
+    }
+    let words = a.trouble(now)
+    if !words.is_empty() { let _ = t.draw(mut p.canvas, .Small, 29.0 * k, (wy + 9.0) * k, 331.0 * k, words, amber(ink), 1.0) }
+}
+
+pub struct Hogs { title: str, note: str, share: f32, under: str, heading: str, by_memory: bool, ring: bool }
+
+pub fn hogs(h: Hogs, l: float.load.Load, faces: Map<str, float.paint.Canvas>, names: Map<str, str>, marked: u32, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(336.0, 170.0 + 6.0 * 37.0, k)
+    title_row(mut p, h.title, h.note, .Tasks, "\u{E9D9}", ink, mut t, k)
+    plate(mut p, EDGE, 52.0, 308.0, 78.0, ink, k)
+    if h.ring {
+        p.canvas.ring(57.0 * k, 91.0 * k, 24.0 * k, 6.0 * k, h.share, if h.share > 0.9 { RED } else if h.share > 0.8 { AMBER } else { ink.accent }, ink.text, 1.0)
+    } else {
+        let kept = p.canvas.border(float.paint.area(EDGE * k, 52.0 * k, 308.0 * k, 78.0 * k), 12.0 * k)
+        trace(mut p.canvas, l.history, 1.0, float.paint.area(116.0 * k, 66.0 * k, 205.0 * k, 62.0 * k), ink.accent, 1.0 * k, true)
+        p.canvas.mend(kept)
+    }
+    let x: f32 = if h.ring { 101.0 } else { 30.0 }
+    let _ = t.draw(mut p.canvas, .Figure, x * k, 93.0 * k, 100.0 * k, "${percent(h.share)}%", ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Small, x * k, 112.0 * k, (if h.ring { 200.0 } else { 86.0 }) * k, h.under, ink.text, 0.65)
+    let _ = t.draw(mut p.canvas, .Small, 18.0 * k, 154.0 * k, 260.0 * k, h.heading, ink.text, 0.7)
+    if l.top.is_empty() { middle(mut p, .Small, 168.0, 270.0, 200.0, "Measuring", ink.text, 0.6, mut t, k) }
+    for i in 0..l.top.len() {
+        let y = 164.0 + i.to_f32() * 37.0
+        let on = l.top[i].id == marked
+        if on { plate(mut p, 10.0, y, 316.0, 36.0, ink, k) }
+        p.hits.push(Hit { place: float.paint.area(10.0, y, 316.0, 36.0), act: .Gauge(.Mark(i)), round: 10.0 })
+        let part = float.marks.of_windows(l.top[i].name)
+        if part is .Some(_) { windows_mark(mut p.canvas, 21.0 * k, (y + 8.5) * k, 19.0 * k) } else { face_or_shape(mut p.canvas, faces, l.top[i].path, 18.0 * k, (y + 5.5) * k, 25.0 * k, ink, mut t) }
+        let known = part ?? names.lookup(l.top[i].path) ?? ""
+        let shown = if known.is_empty() { l.top[i].name.clone() } else { known }
+        if on {
+            let _ = t.draw(mut p.canvas, .Body, 54.0 * k, (y + 23.0) * k, 160.0 * k, shown, ink.text, 1.0)
+            p.canvas.fill(float.paint.area(232.0 * k, (y + 4.0) * k, 88.0 * k, 28.0 * k), 9.0 * k, RED, 1.0)
+            middle(mut p, .Strong, 276.0, y + 22.5, 84.0, "End task", 0xFFFFFF, 1.0, mut t, k)
+            p.hits.push(Hit { place: float.paint.area(232.0, y + 4.0, 88.0, 28.0), act: .End(i), round: 9.0 })
+            continue
+        }
+        let w = ending(mut p, .Strong, 318.0, y + 23.0, 90.0, if h.by_memory { float.load.size(l.top[i].memory) } else { if l.fresh { "${percent(l.top[i].share)}%" } else { "" } }, ink.text, 1.0, mut t, k)
+        let _ = t.draw(mut p.canvas, .Body, 54.0 * k, (y + 23.0) * k, (254.0 - w) * k, shown, ink.text, 1.0)
+    }
+    p
+}
+
+pub fn trace(mut c: float.paint.Canvas, all: [f32], most: f32, b: float.paint.Box2, rgb: u32, thick: f32, filled: bool) {
+    if all.len() < 2 { return }
+    let curve: Vec<f32> = []
+    let step = b.w / 59.0
+    let start = b.w - step * (all.len() - 1).to_f32()
+    for i in 0..(b.w - start).to_u64() + 1 {
+        let at = i.to_f32() / step
+        let j = std.num.min(at.to_u64(), all.len() - 2)
+        let f = float.paint.ease(0.0, 1.0, at - j.to_f32())
+        curve.push(b.y + b.h * (1.0 - float.paint.clamp01((all[j] + (all[j + 1] - all[j]) * f) / most)))
+    }
+    if filled { c.slope(float.paint.area(b.x + start, b.y, b.w, b.h), curve, rgb, 0.4) }
+    for i in 1..(curve.len() + 2) / 3 { c.stick(float.paint.at(b.x + start + (i * 3 - 3).to_f32(), curve[i * 3 - 3]), float.paint.at(b.x + start + (i * 3).to_f32(), curve[std.num.min(i * 3, curve.len() - 1)]), thick, thick, rgb, 1.0) }
+}
+
+fn flow_plate(mut p: Page, x: f32, y: f32, name: str, speed: str, note: str, rgb: u32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    plate(mut p, x, y, 150.0, 78.0, ink, k)
+    p.canvas.dot((x + 18.0) * k, (y + 19.0) * k, 4.0 * k, rgb, 1.0)
+    let _ = t.draw(mut p.canvas, .Body, (x + 29.0) * k, (y + 24.0) * k, 110.0 * k, name, ink.text, 0.85)
+    let _ = t.draw(mut p.canvas, .Strong, (x + 14.0) * k, (y + 45.0) * k, 126.0 * k, speed, ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Small, (x + 14.0) * k, (y + 64.0) * k, 126.0 * k, note, ink.text, 0.6)
+}
+
+pub struct Wire { name: str, bits: bool, today: i64, week: Vec<(i64, f32, f32)>, adapter: str }
+
+pub fn network(l: float.load.Load, w: Wire, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(336.0, 378.0, k)
+    title_row(mut p, "Network", w.name, .Tasks, "\u{E9D9}", ink, mut t, k)
+    plate(mut p, EDGE, 52.0, 308.0, 96.0, ink, k)
+    let most: f32 = 10240.0
+    for v in l.downs { if v > most { most = v } }
+    for v in l.ups { if v > most { most = v } }
+    trace(mut p.canvas, l.downs, most, float.paint.area(26.0 * k, 72.0 * k, 284.0 * k, 64.0 * k), ink.accent, 1.0 * k, false)
+    trace(mut p.canvas, l.ups, most, float.paint.area(26.0 * k, 72.0 * k, 284.0 * k, 64.0 * k), GREEN, 1.0 * k, false)
+    let _ = ending(mut p, .Small, 311.0, 68.0, 120.0, float.load.flow(most, w.bits), ink.text, 0.6, mut t, k)
+    let _ = t.draw(mut p.canvas, .Small, 18.0 * k, 172.0 * k, 200.0 * k, "Last 7 days", ink.text, 0.7)
+    let top: f32 = 1.0
+    let down: f32 = 0.0
+    let up: f32 = 0.0
+    for (day, d, u) in w.week { if d > top { top = d }; if u > top { top = u }; if day == w.today { down = d; up = u } }
+    for i in 0i64..7 {
+        let day = w.today - 6 + i
+        let x = 38.0 + i.to_f32() * 43.0
+        let d: f32 = 0.0
+        let u: f32 = 0.0
+        for (n, a, b) in w.week { if n == day { d = a; u = b } }
+        let dh = std.num.max(38.0 * d / top, 2.0)
+        let uh = std.num.max(38.0 * u / top, 2.0)
+        p.canvas.fill(float.paint.area((x - 7.0) * k, (222.0 - dh) * k, 6.0 * k, dh * k), 2.0 * k, ink.accent, 1.0)
+        p.canvas.fill(float.paint.area((x + 1.0) * k, (222.0 - uh) * k, 6.0 * k, uh * k), 2.0 * k, GREEN, 1.0)
+        middle(mut p, .Small, x, 238.0, 40.0, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][float.day.weekday_of(day).to_u64()], ink.text, 0.6, mut t, k)
+    }
+    flow_plate(mut p, EDGE, 250.0, "Download", float.load.flow(l.down, w.bits), "Today ${float.load.size(down)}", ink.accent, ink, mut t, k)
+    flow_plate(mut p, 172.0, 250.0, "Upload", float.load.flow(l.up, w.bits), "Today ${float.load.size(up)}", GREEN, ink, mut t, k)
+    plate(mut p, EDGE, 335.0, 308.0, 34.0, ink, k)
+    let end = t.draw(mut p.canvas, .Small, 28.0 * k, 356.5 * k, 90.0 * k, "Measures", ink.text, 0.6)
+    let _ = t.draw(mut p.canvas, .Small, end + 10.0 * k, 356.5 * k, 290.0 * k - end, if w.adapter.is_empty() { "The busiest adapter" } else { w.adapter }, ink.text, 1.0)
+    middle(mut p, .Tiny, 308.0, 356.0, 16.0, "\u{E76C}", ink.text, 0.7, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(EDGE, 335.0, 308.0, 34.0), act: .Gauge(.Adapter), round: 10.0 })
+    p
+}
+
+pub fn disks(all: [float.drives.Drive], busy: f32, reads: f32, writes: f32, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let n = std.num.min(all.len(), 5)
+    let p = blank(336.0, 52.0 + n.to_f32() * 84.0 + 84.0, k)
+    title_row(mut p, "Disks", "${percent(busy)}% busy", .Tasks, "\u{E9D9}", ink, mut t, k)
+    for i in 0..n {
+        let y = 52.0 + i.to_f32() * 84.0
+        let used = if all[i].total > 0.0 { 1.0 - all[i].free / all[i].total } else { 0.0 }
+        plate(mut p, EDGE, y, 308.0, 78.0, ink, k)
+        p.hits.push(Hit { place: float.paint.area(EDGE, y, 308.0, 78.0), act: .Gauge(.Drive(i)), round: 12.0 })
+        p.canvas.ring(53.0 * k, (y + 39.0) * k, 21.0 * k, 5.5 * k, used, if used > 0.95 { RED } else if used > 0.88 { AMBER } else { ink.accent }, ink.text, 1.0)
+        middle(mut p, .Icon, 53.0, y + 45.0, 24.0, if all[i].stick { "\u{E88E}" } else { "\u{EDA2}" }, ink.text, 0.9, mut t, k)
+        let _ = t.draw(mut p.canvas, .Small, 90.0 * k, (y + 23.0) * k, 216.0 * k, "${all[i].name} (${all[i].letter}:)", ink.text, 0.75)
+        let end = t.draw(mut p.canvas, .Title, 90.0 * k, (y + 45.0) * k, 130.0 * k, float.load.size(all[i].free * 1024.0), ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Body, end + 6.0 * k, (y + 45.0) * k, 60.0 * k, "free", ink.text, 0.65)
+        let _ = t.draw(mut p.canvas, .Small, 90.0 * k, (y + 63.0) * k, 216.0 * k, "${float.load.size((all[i].total - all[i].free) * 1024.0)} of ${float.load.size(all[i].total * 1024.0)} used", ink.text, 0.6)
+    }
+    let y = 52.0 + n.to_f32() * 84.0
+    flow_plate(mut p, EDGE, y, "Reading", float.load.speed(reads), "All disks", ink.accent, ink, mut t, k)
+    flow_plate(mut p, 172.0, y, "Writing", float.load.speed(writes), "All disks", GREEN, ink, mut t, k)
+    p
+}
+
+pub fn card(l: float.load.Load, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(336.0, 136.0, k)
+    title_row(mut p, "Graphics card", if l.heat > 0.0 { "${l.heat.to_u64()} °C" } else { "" }, .Tasks, "\u{E9D9}", ink, mut t, k)
+    plate(mut p, EDGE, 52.0, 308.0, 78.0, ink, k)
+    let kept = p.canvas.border(float.paint.area(EDGE * k, 52.0 * k, 308.0 * k, 78.0 * k), 12.0 * k)
+    trace(mut p.canvas, l.cards, 1.0, float.paint.area(116.0 * k, 66.0 * k, 205.0 * k, 62.0 * k), ink.accent, 1.0 * k, true)
+    p.canvas.mend(kept)
+    let _ = t.draw(mut p.canvas, .Figure, 30.0 * k, 93.0 * k, 100.0 * k, "${percent(l.card)}%", ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Small, 30.0 * k, 112.0 * k, 90.0 * k, "in use", ink.text, 0.65)
+    p
+}

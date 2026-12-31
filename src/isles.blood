@@ -1,0 +1,276 @@
+/// What the open island holds: a strip of tabs, and under it columns for the song, the day, your agents and their limits.
+/// A column is as wide as its share of the island, so everything travels with the edges while they move.
+namespace float.app
+
+const GREEN: u32 = 0x4CC38A
+const AMBER: u32 = 0xF5B83D
+const RED: u32 = 0xE5636B
+const VIOLET: u32 = 0xBF7BFF
+const BETWEEN: f32 = 34.0
+const BODY: f32 = 56.0
+const HEAD: f32 = 38.0
+const COVER: f32 = 112.0
+
+@derive(Copy, Eq)
+enum Column { Song, Hour, Day, Agents, Limits }
+
+fn Column.wide(c: Column) -> f32 { match c { .Song => 322.0, .Hour => 214.0, .Day => 200.0, .Agents => 212.0, .Limits => 188.0 } }
+
+fn total(all: [Column]) -> f32 {
+    let w = EDGE * 2.0 - BETWEEN
+    for c in all { w += c.wide() + BETWEEN }
+    std.num.max(w, 500.0)
+}
+
+fn fitting(all: [Column], room: f32) -> Vec<Column> {
+    let out = all.to_vec()
+    for spare in [Column.Day, .Limits, .Agents] { if total(out) > room { out.retain({ c => c != spare }) } }
+    out
+}
+
+test "columns that do not fit leave, the day first" {
+    let all = [Column.Song, .Day, .Agents, .Limits]
+    assert fitting(all, 2000.0).len() == 4
+    assert !fitting(all, total(all) - 1.0).contains(.Day)
+    assert fitting(all, 300.0).len() == 1
+}
+
+fn App.columns(a: App) -> Vec<Column> {
+    let all: Vec<Column> = [if a.has_song() { .Song } else { .Hour }]
+    if a.look.isle_day { all.push(.Day) }
+    if a.look.isle_agents && (a.edit || !a.world.seen().is_empty()) { all.push(.Agents) }
+    if a.look.isle_limits { all.push(.Limits) }
+    fitting(all, a.wide / a.k() - 60.0)
+}
+
+fn moves_in(p: float.layout.Piece) -> bool { p is .Agents | .Limits | .Clock }
+
+fn App.keep_on_isle(mut a: App, p: float.layout.Piece, on: bool) {
+    match p { .Agents => a.look.isle_agents = on, .Limits => a.look.isle_limits = on, .Clock => a.look.isle_day = on, _ => return }
+    if p is .Limits && on { a.limits_at = 0 }
+    a.isle.stale = true
+    a.changed = true
+}
+
+fn App.over_isle(a: App, x: f32, y: f32) -> bool {
+    let k = a.k()
+    let (side, deep): (f32, f32) = if a.isle.catching { (360.0, 250.0) } else { (270.0, 110.0) }
+    a.has_isle() && a.carry is .Some(p) && moves_in(p) && (x - a.wide * 0.5).abs() < side * k && y < a.isle_top() + deep * k
+}
+
+fn put(from_: f32, k: f32, v: f32) -> f32 { from_ + v * k }
+
+fn App.draw_home(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
+    let k = a.k()
+    let all = a.columns()
+    let spare = std.num.max(b.w / k - total(all), 0.0)
+    let x = EDGE
+    for i in 0..all.len() {
+        let w = all[i].wide() + spare / all.len().to_f32()
+        let left = b.x + x * k
+        match all[i] {
+            .Song => a.song_column(b, x, w)
+            .Hour => a.hour_column(left, b.y, w)
+            .Day => a.day_column(left, b.y, w)
+            .Agents => a.agents_column(left, b.y, x, w)
+            .Limits => a.limits_column(left, b.y, x, w)
+        }
+        x += w + BETWEEN
+    }
+    if a.carry is .Some(_) && a.isle.catching { a.views[ISLE].frame.fill(float.paint.area(b.x + 10.0 * k, b.y + 10.0 * k, b.w - 20.0 * k, b.h - 20.0 * k), 14.0 * k, a.isle.fore, 0.1) }
+}
+
+fn wedge(px: f32, py: f32, x: f32, y: f32, s: f32) -> f32 { std.num.max((px - x) * 0.5 + (py - y).abs() * 0.866 - s * 0.5, x - px - s * 0.5) }
+
+fn App.go_sign(mut a: App, going: bool, x: f32, y: f32, size: f32) {
+    let s = a.k() * size
+    let fore = a.isle.fore
+    if going { for side in [-1.0f32, 1.0] { a.views[ISLE].frame.fill(float.paint.area(x + side * 5.4 * s - 2.9 * s, y - 10.5 * s, 5.8 * s, 21.0 * s), 1.9 * s, fore, 1.0) } } else { a.views[ISLE].frame.shade(float.paint.area(x - 12.0 * s, y - 13.0 * s, 28.0 * s, 26.0 * s), 1.0, { px, py => wedge(px, py, x + 1.5 * s, y, 13.0 * s) - 1.6 * s }, { _, _ => fore }) }
+}
+
+fn App.play_shape(mut a: App, act: float.panel.Act, x: f32, y: f32, o: f32) {
+    let push: f32 = if a.isle.pressed == .Some(act) && a.isle.over == .Some(act) { 0.86 } else { 1.0 }
+    if act is .Play { a.go_sign(a.track.playing, x, y, push); return }
+    let s = a.k() * push
+    let fore = a.isle.fore
+    let way: f32 = if act is .Next { 1.0 } else { -1.0 }
+    for n in [-1.0f32, 1.0] {
+        let at = x + n * 5.6 * s
+        a.views[ISLE].frame.shade(float.paint.area(at - 9.0 * s, y - 9.0 * s, 18.0 * s, 18.0 * s), o, { px, py => wedge(at + (px - at) * way, py, at, y, 7.6 * s) - 1.0 * s }, { _, _ => fore })
+    }
+}
+
+fn App.isle_song_tint(a: App) -> u32 { float.paint.blend(a.shades[1], a.isle.fore, 0.35) }
+
+fn App.song_column(mut a: App, b: float.paint.Box2, from_: f32, w: f32) needs { float.win.Win } {
+    let k = a.k()
+    let (left, top) = (b.x, b.y)
+    let x = from_ + COVER + 27.0
+    let end = from_ + w
+    let tint = a.isle_song_tint()
+    let _ = a.isle_text(.Title, put(left, k, x), put(top, k, BODY + 14.0), (end - x) * k, a.track.title, WHITE, 1.0)
+    let _ = a.isle_text(.Strong, put(left, k, x), put(top, k, BODY + 32.0), (end - x) * k, a.track.artist, tint, 1.0)
+    let mid = BODY + 48.0
+    if a.track.length > 0 {
+        let now = a.song_now()
+        let done = float.paint.clamp01(now.to_f32() / a.track.length.to_f32())
+        let hot: f32 = if a.isle.over == .Some(.Seek) || a.isle.pressed == .Some(.Seek) { 10.0 } else { 7.5 }
+        let rail = float.paint.area(put(left, k, x), put(top, k, mid - hot * 0.5), (end - x) * k, hot * k)
+        a.views[ISLE].frame.fill(rail, hot * 0.5 * k, a.isle.fore, 0.2)
+        a.views[ISLE].frame.fill(float.paint.area(rail.x, rail.y, std.num.max(rail.w * done, rail.h), rail.h), hot * 0.5 * k, a.isle.fore, 1.0)
+        let _ = a.isle_text(.Small, put(left, k, x), put(top, k, mid + 20.0), 44.0 * k, float.media.stamp(now), tint, 1.0)
+        a.isle_end(.Small, put(left, k, end), put(top, k, mid + 20.0), float.media.stamp(a.track.length), tint, 1.0)
+        a.isle_hit(x, mid - 9.0, end - x, 18.0, .Seek, 0.0)
+    }
+    let centre = (x + end) * 0.5
+    let y = BODY + 98.0
+    for (dx, act) in [(-54.0f32, float.panel.Act.Back), (0.0, .Play), (54.0, .Next)] {
+        a.play_shape(act, put(left, k, centre + dx), put(top, k, y), 1.0)
+        a.isle_hit(centre + dx - 20.0, y - 18.0, 40.0, 36.0, act, 18.0)
+    }
+}
+
+fn App.hour_column(mut a: App, left: f32, top: f32, w: f32) needs { float.win.Win } {
+    let k = a.k()
+    let o: f32 = 1.0
+    let _ = a.isle_text(.Hero, put(left, k, -2.0), put(top, k, BODY + 33.0), w * k, a.time, WHITE, o)
+    let _ = a.isle_text(.Strong, left, put(top, k, BODY + 58.0), w * k, float.status.day_as("dddd, d MMMM", a.look.tongue), WHITE, o)
+    if !a.sky.known { return }
+    float.weather.draw(mut a.views[ISLE].frame, a.sky.sky, a.sky.day, left, put(top, k, BODY + 74.0), 26.0 * k, a.isle.fore, o)
+    let _ = a.isle_text(.Strong, put(left, k, 34.0), put(top, k, BODY + 92.0), 60.0 * k, "${a.sky.degrees}°", WHITE, o)
+}
+
+fn mood_words(one: float.world.Agent, asks: str) -> (str, u32, f32) {
+    match one.mood {
+        .Waiting => (if asks.is_empty() { "Needs you" } else { "Wants to use $asks" }, AMBER, 1.0)
+        .Failed => ("Stopped", RED, 1.0)
+        .Working => (if one.text.is_empty() { "Working" } else { one.text.clone() }, GREEN, 1.0)
+        .Idle => ("Done", WHITE, 0.5)
+    }
+}
+
+fn App.agents_column(mut a: App, left: f32, top: f32, x: f32, w: f32) needs { float.win.Win } {
+    let k = a.k()
+    let o: f32 = 1.0
+    let all = a.world.seen()
+    if all.is_empty() {
+        let _ = a.isle_text(.Strong, left, put(top, k, BODY + 14.0), w * k, "Agents", WHITE, o)
+        let _ = a.isle_text(.Small, left, put(top, k, BODY + 32.0), w * k, "They show here while they work", WHITE, 0.55 * o)
+    }
+    for i in 0..std.num.min(all.len(), 3) {
+        let one = all[i].clone()
+        let y = BODY + 36.0 * i.to_f32()
+        a.want_mark(one.app, "")
+        a.isle_face(float.panel.mark_of(one.app), left, put(top, k, y), 28.0 * k, o)
+        let asks = ""
+        for r in a.world.requests { if r.session == one.session { asks = r.tool.clone() } }
+        let (words, rgb, strength) = mood_words(one, asks)
+        let _ = a.isle_text(.Strong, put(left, k, 38.0), put(top, k, y + 12.0), (w - 38.0) * k, if one.name.is_empty() { one.app } else { one.name }, WHITE, o)
+        let _ = a.isle_text(.Small, put(left, k, 38.0), put(top, k, y + 27.0), (w - 38.0) * k, words, rgb, strength * o)
+    }
+    a.isle_hit(x - 8.0, BODY - 8.0, w + 16.0, 120.0, if a.edit { .Take(.Agents) } else { .Isle(1) }, 14.0)
+}
+
+fn App.limits_column(mut a: App, left: f32, top: f32, x: f32, w: f32) needs { float.win.Win } {
+    let k = a.k()
+    let o: f32 = 1.0
+    let ink = a.isle_ink()
+    let y = BODY
+    for one in a.limits.clone() {
+        for win in one.windows {
+            if y > BODY + 80.0 { break }
+            let (rgb, faint) = float.panel.heat_of(win.used, ink)
+            let shown = if a.look.limits_used { win.used } else { 1.0 - win.used }
+            a.isle_face(one.mark(), left, put(top, k, y + 1.0), 20.0 * k, o)
+            let _ = a.isle_text(.Small, put(left, k, 30.0), put(top, k, y + 9.0), (w - 72.0) * k, win.label, WHITE, 0.62 * o)
+            a.isle_end(.Strong, put(left, k, w), put(top, k, y + 12.0), "${(shown * 100.0 + 0.5).to_u64()}%", if faint > 0.2 { rgb } else { WHITE }, o)
+            let rail = float.paint.area(put(left, k, 30.0), put(top, k, y + 17.0), (w - 30.0) * k, 4.0 * k)
+            a.views[ISLE].frame.fill(rail, 2.0 * k, a.isle.fore, 0.18 * o)
+            a.views[ISLE].frame.fill(float.paint.area(rail.x, rail.y, std.num.max(rail.w * float.paint.clamp01(shown), rail.h), rail.h), 2.0 * k, rgb, o)
+            y += 36.0
+        }
+    }
+    if y == BODY {
+        let _ = a.isle_text(.Strong, left, put(top, k, BODY + 14.0), w * k, "AI limits", WHITE, o)
+        let _ = a.isle_text(.Small, left, put(top, k, BODY + 32.0), w * k, "Read once an agent has run", WHITE, 0.55 * o)
+    }
+    if a.edit { a.isle_hit(x - 8.0, BODY - 8.0, w + 16.0, 120.0, .Take(.Limits), 14.0) }
+}
+
+
+fn App.day_column(mut a: App, left: f32, top: f32, w: f32) needs { float.win.Win } {
+    let k = a.k()
+    let o: f32 = 1.0
+    let _ = a.isle_text(.Strong, left, put(top, k, BODY + 13.0), w * k, if a.has_song() { float.status.day_as("ddd, d MMM", a.look.tongue) } else { "Today" }, WHITE, o)
+    let now = minutes_now()
+    let y = BODY + 28.0
+    for e in a.all_events() {
+        if e.whole || e.at + e.long <= now || e.at / 1440 != now / 1440 || y > BODY + 74.0 { continue }
+        a.views[ISLE].frame.fill(float.paint.area(left, put(top, k, y), 3.0 * k, 30.0 * k), 1.5 * k, a.isle_ink().accent, o)
+        let _ = a.isle_text(.Strong, put(left, k, 12.0), put(top, k, y + 12.0), (w - 12.0) * k, e.title, WHITE, o)
+        let _ = a.isle_text(.Small, put(left, k, 12.0), put(top, k, y + 28.0), (w - 12.0) * k, if e.at <= now { "Now" } else { "${float.day.clock_words(e.at)}, in ${float.limits.for_how_long((e.at - now) * 60)}" }, WHITE, 0.55 * o)
+        y += 38.0
+    }
+    if y > BODY + 28.0 { return }
+    float.glyphs.draw(mut a.views[ISLE].frame, .Day, put(left, k, w * 0.5), put(top, k, BODY + 48.0), 1.35 * k, a.isle.fore, 0.62)
+    a.isle_mid(.Strong, put(left, k, w * 0.5), put(top, k, BODY + 83.0), "Nothing planned today", WHITE, o)
+    a.isle_mid(.Small, put(left, k, w * 0.5), put(top, k, BODY + 100.0), "The day is yours", WHITE, 0.55 * o)
+}
+
+fn App.tabs(a: App) -> Vec<(float.glyphs.Sign, Face)> {
+    let out: Vec<(float.glyphs.Sign, Face)> = [(.Home, .Home), (.Ask, .Ask), (.Timer, .Time)]
+    if a.look.isle_agents || !a.world.requests.is_empty() { out.push((.Agents, .Crew)) }
+    out
+}
+
+fn face_act(f: Face) -> float.panel.Act { .Isle(match f { .Ask => 0, .Crew => 1, .Home | .Hello => 2, .Time => 3 }) }
+
+fn App.draw_head(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
+    let k = a.k()
+    let y: f32 = 23.0
+    let x = EDGE + 9.0
+    for (sign, face) in a.tabs() {
+        float.glyphs.draw(mut a.views[ISLE].frame, sign, put(b.x, k, x), put(b.y, k, y), k, a.isle.fore, if a.isle.face == face { 1.0 } else { 0.5 })
+        a.isle_hit(x - 17.0, y - 15.0, 34.0, 30.0, face_act(face), 15.0)
+        if face is .Crew && !a.world.requests.is_empty() { a.views[ISLE].frame.dot(put(b.x, k, x + 10.0), put(b.y, k, y - 8.0), 3.4 * k, AMBER, 1.0) }
+        x += 40.0
+    }
+    let end = b.w / k - EDGE - 9.0
+    float.glyphs.draw(mut a.views[ISLE].frame, .Gear, put(b.x, k, end), put(b.y, k, y), k, a.isle.fore, 0.78)
+    a.isle_hit(end - 16.0, y - 16.0, 32.0, 32.0, .Edit, 16.0)
+    end -= 36.0
+    for (on, icon, rgb) in [(!a.desk_.ears.is_empty(), "\u{E720}", ORANGE), (!a.desk_.eyes.is_empty(), "\u{E722}", GREEN)] { if on { a.isle_mid(.Icon, put(b.x, k, end), put(b.y, k, y + 7.5), icon, rgb, 1.0); end -= 30.0 } }
+}
+
+
+
+fn App.draw_time(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
+    let k = a.k()
+    let o: f32 = 1.0
+    let (share, words, going) = a.first_timer()
+    let on = !a.diary.timers.is_empty()
+    let (cx, cy) = (b.x + (EDGE + 56.0) * k, b.y + (BODY + 56.0) * k)
+    a.views[ISLE].frame.gauge(cx, cy, 52.0 * k, 7.0 * k, if on { share } else { 0.0 }, ORANGE, if on { ORANGE } else { a.isle.fore }, 0.2, o)
+    a.isle_mid(.Title, cx, cy + 6.0 * k, if on { words } else { "0:00" }, WHITE, (if on && going { 1.0 } else { 0.5 }) * o)
+    let left = EDGE + 138.0
+    let name = if !on { "No timer" } else if a.diary.timers[0].name.is_empty() { "Timer" } else { a.diary.timers[0].name.clone() }
+    let _ = a.isle_text(.Title, put(b.x, k, left), put(b.y, k, BODY + 30.0), 130.0 * k, name, WHITE, o)
+    if on {
+        for (n, act) in [(0u64, float.panel.DayAct.Pause(0)), (1, .Stop(0))] {
+            let x = left + 20.0 + n.to_f32() * 50.0
+            a.views[ISLE].frame.dot(put(b.x, k, x), put(b.y, k, BODY + 66.0), 20.0 * k, a.isle.fore, 0.16 * o)
+            if n == 1 { float.glyphs.draw(mut a.views[ISLE].frame, .Cross, put(b.x, k, x), put(b.y, k, BODY + 66.0), k, a.isle.fore, 1.0) } else { a.go_sign(going, put(b.x, k, x), put(b.y, k, BODY + 66.0), 0.62) }
+            a.isle_hit(x - 20.0, BODY + 46.0, 40.0, 40.0, .Day(act), 20.0)
+        }
+    } else { let _ = a.isle_text(.Small, put(b.x, k, left), put(b.y, k, BODY + 50.0), 130.0 * k, "Pick one to start", WHITE, 0.55 * o) }
+    let x = EDGE + 296.0
+    let w = b.w / k - EDGE - x
+    for (n, title, long, rgb, act) in [(0u64, "Focus", "25 min", ORANGE, float.panel.DayAct.Focus), (1, "Break", "5 min", GREEN, .Start(300)), (2, "Deep work", "45 min", VIOLET, .Start(2700))] {
+        let y = BODY + n.to_f32() * 39.0
+        a.views[ISLE].frame.fill(float.paint.area(put(b.x, k, x), put(b.y, k, y), w * k, 34.0 * k), 17.0 * k, a.isle.fore, 0.08 * o)
+        a.views[ISLE].frame.dot(put(b.x, k, x + 17.0), put(b.y, k, y + 17.0), 10.0 * k, rgb, o)
+        let _ = a.isle_text(.Strong, put(b.x, k, x + 36.0), put(b.y, k, y + 22.0), 90.0 * k, title, rgb, o)
+        a.isle_end(.Small, put(b.x, k, x + w - 14.0), put(b.y, k, y + 21.0), long, WHITE, 0.6 * o)
+        a.isle_hit(x, y, w, 34.0, .Day(act), 17.0)
+    }
+}

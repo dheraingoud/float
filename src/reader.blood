@@ -1,0 +1,53 @@
+/// Text in pictures, read by Windows itself on this computer.
+namespace float.reader
+
+const STREAM: float.shell.Guid = float.shell.Guid { a: 0x905a0fe1, b: 0xbc53, c: 0x11df, d: [0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda] }
+const DECODER: float.shell.Guid = float.shell.Guid { a: 0x438ccb26, b: 0xbcef, c: 0x4e95, d: [0xba, 0xd6, 0x23, 0xa8, 0x22, 0xe5, 0x8d, 0x01] }
+const SOFT: float.shell.Guid = float.shell.Guid { a: 0xfe287c9a, b: 0x420c, c: 0x4963, d: [0x87, 0xad, 0x69, 0x14, 0x36, 0xe0, 0x83, 0x83] }
+const ENGINE: float.shell.Guid = float.shell.Guid { a: 0x5bffa85a, b: 0x3384, c: 0x3540, d: [0x99, 0x40, 0x69, 0x91, 0x20, 0xd4, 0x28, 0xa8] }
+
+pub fn words(file: str) -> str needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let stream: u64 = 0
+    if float.win.Win.stream_on(float.win.wide(file), 0, STREAM, mut stream) < 0 || stream == 0 { return "" }
+    let out = read(stream)
+    float.shell.drop_(stream)
+    out
+}
+
+fn read(stream: u64) -> str needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let maker = float.shell.runtime("Windows.Graphics.Imaging.BitmapDecoder", DECODER)
+    if maker == 0 { return "" }
+    let work: u64 = 0
+    let _ = float.shell.Call.poke(float.shell.slot(maker, 14), maker, stream.to_i64(), mut work)
+    float.shell.drop_(maker)
+    let decoder = float.shell.settle(work)
+    if decoder == 0 { return "" }
+    let frame: u64 = 0
+    let _ = float.shell.Call.query(float.shell.slot(decoder, 0), decoder, SOFT, mut frame)
+    float.shell.drop_(decoder)
+    if frame == 0 { return "" }
+    let work: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(frame, 6), frame, mut work)
+    float.shell.drop_(frame)
+    let picture = float.shell.settle(work)
+    if picture == 0 { return "" }
+    let engines = float.shell.runtime("Windows.Media.Ocr.OcrEngine", ENGINE)
+    let engine: u64 = 0
+    if engines != 0 { let _ = float.shell.Call.take(float.shell.slot(engines, 10), engines, mut engine) }
+    float.shell.drop_(engines)
+    let out = ""
+    if engine != 0 {
+        let work: u64 = 0
+        let _ = float.shell.Call.poke(float.shell.slot(engine, 6), engine, picture.to_i64(), mut work)
+        let result = float.shell.settle(work)
+        if result != 0 {
+            let text: u64 = 0
+            let _ = float.shell.Call.take(float.shell.slot(result, 8), result, mut text)
+            out = float.shell.words(text)
+            float.shell.drop_(result)
+        }
+        float.shell.drop_(engine)
+    }
+    float.shell.drop_(picture)
+    out
+}

@@ -1,0 +1,369 @@
+/// The clock's card: time, music, timers, three lists (copied, to do, news), and a week that unfolds to a month above the day's plan.
+namespace float.panel
+
+@derive(Copy, Eq)
+pub enum DayAct { Tab(u8), Start(i64), Focus, Watch, Pause(u64), Stop(u64), Check(u64), Forget(u64), Cancel(u64), Join(u64), Pick(i64), Turn(i64), News(u64), Hush(u64), Clear, Go, Unfold }
+
+@derive(Copy, Eq)
+pub enum ClipAct { Use(u64), Copy(u64), Pin(u64), Drop(u64), Pick(u64), Only(u8), All, Open(u64), Code(u64), Read(u64), Show(u64) }
+
+pub struct Note { app: str = "", title: str = "", body: str = "", at: i64 = 0, id: i64 = 0, link: str = "", rings: bool = false }
+
+pub struct Home { hello: str, weekday: str, date: str, time: str, month: str, now: i64, day: i64, week: u8, song: bool, tab: u8, from_: u64, timers: Vec<(str, i64, i64, bool, u8)>, tasks: Vec<float.day.Task>, events: Vec<float.day.Event>, kept: Vec<float.kept.Item>, news: Vec<Note>, writing: u8, draft: str, whole: bool, later: u64, room: f32 }
+
+const HOME: f32 = 400.0
+const INNER: f32 = 372.0
+const LINE: f32 = 42.0
+const PLAN: f32 = 38.0
+
+pub struct Fit { list: u64, plan: u64 }
+
+pub fn fit_day(room: f32, fixed: f32, wants_list: u64, wants_plan: u64) -> Fit {
+    let f = Fit { list: 1, plan: 1 }
+    let left = room - fixed - LINE - PLAN
+    let moved = true
+    while moved {
+        moved = false
+        if f.list < wants_list && left >= LINE { f.list += 1; left -= LINE; moved = true }
+        if f.plan < wants_plan && left >= PLAN { f.plan += 1; left -= PLAN; moved = true }
+    }
+    f
+}
+
+test "the lists of the day share the room there is" {
+    let f = fit_day(700.0, 454.0, 4, 3)
+    assert f.list == 3 && f.plan == 3
+    assert fit_day(300.0, 454.0, 4, 3).list == 1
+    assert fit_day(2000.0, 454.0, 4, 2).plan == 2
+}
+
+fn there(e: float.day.Event, day: i64) -> bool { e.at / 1440 == day || (e.whole && e.at / 1440 < day && (e.at + e.long - 1) / 1440 >= day) }
+
+pub fn home(h: Home, faces: Map<str, float.paint.Canvas>, track: float.media.Track, cover: float.paint.Canvas, at: i64, tint: u32, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let running = h.timers.len()
+    let y0: f32 = if h.song { 210.0 } else { 88.0 }
+    let y1 = y0 + 52.0 + running.to_f32() * 44.0
+    let y2 = y1 + 46.0
+    let (year, month, _) = float.day.date_of(h.day)
+    let first_day = float.day.date_number(year, month, 1)
+    let start: i64 = match h.week { 1 => 0, 2 => 6, _ => 1 }
+    let lead = (float.day.weekday_of(first_day) - start + 7) % 7
+    let rows: i64 = if h.whole { (lead + days_in(year.to_u16(), month.to_u16()).to_i64() + 6) / 7 } else { 1 }
+    let cell: f32 = if h.whole { 34.0 } else { 40.0 }
+    let calendar = 58.0 + rows.to_f32() * cell + 8.0
+    let planned: u64 = 0
+    for e in h.events { if there(e, h.day) { planned += 1 } }
+    let most = std.num.max(std.num.max(h.kept.len(), h.tasks.len() + 1), h.news.len())
+    let f = fit_day(h.room, y2 + 10.0 + calendar + 52.0, std.num.max(std.num.min(most, 4), 2), std.num.max(std.num.min(planned, 3), 1))
+    let y3 = y2 + f.list.to_f32() * LINE + 10.0
+    let y4 = y3 + calendar
+    let p = blank(HOME, y4 + f.plan.to_f32() * PLAN + 52.0, k)
+    let _ = t.draw(mut p.canvas, .Title, 18.0 * k, 37.0 * k, 216.0 * k, h.hello, ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Body, 18.0 * k, 57.0 * k, 216.0 * k, "${h.weekday}, ${h.date}", ink.text, 0.68)
+    let _ = ending(mut p, .Hero, HOME - 50.0, 53.0, 150.0, h.time, ink.text, 1.0, mut t, k)
+    corner(mut p, HOME - EDGE - 32.0, 25.0, "\u{E713}", .Edit, ink, mut t, k)
+    horizon(mut p, 18.0, 76.0, HOME - 36.0, (h.now % 1440).to_f32() / 1440.0, ink, k)
+    if h.song { song(mut p, track, cover, at, tint, float.paint.area(EDGE, 88.0, INNER, 114.0), ink, mut t, k) }
+    timer_starts(mut p, h, y0, ink, mut t, k)
+    for i in 0..running { timer_row(mut p, i, h.timers[i], y0 + 52.0 + i.to_f32() * 44.0, ink, mut t, k) }
+    let open: u64 = 0
+    for one in h.tasks { if !one.done { open += 1 } }
+    let tabs: [(str, u64); 3] = [("Copied", 0), ("To do", open), ("News", h.news.len())]
+    p.canvas.fill(float.paint.area(EDGE * k, y1 * k, INNER * k, 36.0 * k), 12.0 * k, ink.text, 0.07)
+    let wide = (INNER - 6.0) / 3.0
+    for i in 0..3 {
+        let on = h.tab == i.to_u8()
+        let x = EDGE + 3.0 + i.to_f32() * wide
+        if on { p.canvas.fill(float.paint.area(x * k, (y1 + 3.0) * k, wide * k, 30.0 * k), 10.0 * k, ink.accent, 0.34) }
+        let full = t.width(if on { .Strong } else { .Body }, tabs[i].0) / k
+        let extra: f32 = if tabs[i].1 > 0 { 16.0 } else { 0.0 }
+        middle(mut p, if on { .Strong } else { .Body }, x + (wide - extra) * 0.5, y1 + 23.0, wide, tabs[i].0, ink.text, if on { 1.0 } else { 0.72 }, mut t, k)
+        if tabs[i].1 > 0 { middle(mut p, .Small, x + (wide + full) * 0.5 + 4.0, y1 + 22.5, 26.0, "${tabs[i].1}", if on { ink.text } else { ink.accent }, 1.0, mut t, k) }
+        p.hits.push(Hit { place: float.paint.area(x, y1 + 3.0, wide, 30.0), act: .Day(.Tab(i.to_u8())), round: 10.0 })
+    }
+    match h.tab {
+        1 => to_do(mut p, h, f.list, y2, ink, mut t, k)
+        2 => news(mut p, h, f.list, faces, y2, ink, mut t, k)
+        _ => copied(mut p, h, f.list, faces, y2, ink, mut t, k)
+    }
+    let first = if h.whole { first_day - lead } else { h.day - (float.day.weekday_of(h.day) - start + 7) % 7 }
+    days(mut p, h, first, rows, cell, month, y3, ink, mut t, k)
+    plan(mut p, h, f.plan, y4, ink, mut t, k)
+    p
+}
+
+fn line_in(mut p: Page, b: float.paint.Box2, icon: str, empty: str, on: bool, draft: str, field: float.prefs.Field, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    if on { p.canvas.rim(float.paint.area(b.x * k, b.y * k, b.w * k, b.h * k), 12.0 * k, ink.accent, 0.9) }
+    let mid = b.y + b.h * 0.5
+    middle(mut p, .Icon, b.x + 21.0, mid + 6.0, 26.0, icon, ink.text, if on { 1.0 } else { 0.8 }, mut t, k)
+    let words = if on { draft.clone() } else { "" }
+    let none = words.is_empty()
+    let end = t.draw(mut p.canvas, .Body, (b.x + 41.0) * k, (mid + 5.0) * k, (b.w - 50.0) * k, if none { empty } else { words }, ink.text, if none { 0.5 } else { 1.0 })
+    if on { p.canvas.fill(float.paint.area(if none { (b.x + 39.0) * k } else { end + 1.0 * k }, (mid - 9.0) * k, 1.5 * k, 18.0 * k), 0.7 * k, ink.accent, 1.0) }
+    p.hits.push(Hit { place: b, act: .Write(field), round: if on { 0.0 } else { 12.0 } })
+}
+
+fn timer_starts(mut p: Page, h: Home, y: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    plate(mut p, EDGE, y, INNER, 44.0, ink, k)
+    let names: [(str, f32, DayAct); 3] = [("5 min", 54.0, .Start(300)), ("15 min", 58.0, .Start(900)), ("Focus 25", 80.0, .Focus)]
+    let x = HOME - EDGE - 5.0 - 200.0
+    line_in(mut p, float.paint.area(EDGE + 2.0, y + 3.0, x - EDGE - 42.0, 38.0), "\u{E823}", "1h 30m tea", h.writing == 2, h.draft, .Clock, ink, mut t, k)
+    corner(mut p, x - 36.0, y + 6.0, "\u{E916}", .Day(.Watch), ink, mut t, k)
+    for i in 0..3 {
+        let (name, w, act) = names[i].clone()
+        p.canvas.fill(float.paint.area(x * k, (y + 5.0) * k, w * k, 34.0 * k), 11.0 * k, if i == 2 { ink.accent } else { ink.text }, if i == 2 { 1.0 } else { 0.12 })
+        middle(mut p, .Strong, x + w * 0.5, y + 27.0, w, name, if i == 2 { ink.fill_text } else { ink.text }, 1.0, mut t, k)
+        p.hits.push(Hit { place: float.paint.area(x, y + 5.0, w, 34.0), act: .Day(act), round: 11.0 })
+        x += w + 4.0
+    }
+}
+
+fn timer_row(mut p: Page, i: u64, one: (str, i64, i64, bool, u8), y: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let (name, left, total, going, kind) = one.clone()
+    plate(mut p, EDGE, y, HOME - 28.0, 38.0, ink, k)
+    p.canvas.ring((EDGE + 20.0) * k, (y + 19.0) * k, 9.0 * k, 3.6 * k, if total == 0 { 1.0 } else { left.to_f32() / total.to_f32() }, ink.accent, ink.text, 1.0)
+    let end = t.draw(mut p.canvas, .Strong, (EDGE + 40.0) * k, (y + 24.0) * k, 90.0 * k, float.day.span_words(left), ink.text, 1.0)
+    let words = if !name.is_empty() { name } else { match kind { 1 => "Focus", 2 => "Break", 3 => "Stopwatch", _ => "Timer" } }
+    let _ = t.draw(mut p.canvas, .Small, end + 10.0 * k, (y + 23.5) * k, 130.0 * k, words, ink.text, 0.7)
+    corner(mut p, HOME - EDGE - 70.0, y + 3.0, if going { "\u{E769}" } else { "\u{E768}" }, .Day(.Pause(i)), ink, mut t, k)
+    corner(mut p, HOME - EDGE - 36.0, y + 3.0, "\u{E711}", .Day(.Stop(i)), ink, mut t, k)
+}
+
+fn days(mut p: Page, h: Home, first: i64, rows: i64, cell: f32, month: i64, y0: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let end = t.draw(mut p.canvas, .Strong, 18.0 * k, (y0 + 20.0) * k, 220.0 * k, h.month, ink.text, 1.0) / k
+    middle(mut p, .Tiny, end + 15.0, y0 + 19.0, 20.0, if h.whole { "\u{E70E}" } else { "\u{E70D}" }, ink.text, 0.7, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(EDGE - 4.0, y0, end + 14.0, 30.0), act: .Day(.Unfold), round: 10.0 })
+    corner(mut p, HOME - EDGE - 66.0, y0 - 1.0, "\u{E76B}", .Day(.Turn(-1)), ink, mut t, k)
+    corner(mut p, HOME - EDGE - 32.0, y0 - 1.0, "\u{E76C}", .Day(.Turn(1)), ink, mut t, k)
+    let step = INNER / 7.0
+    let names: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let today = h.now / 1440
+    for i in 0..7 { middle(mut p, .Small, EDGE + step * (i.to_f32() + 0.5), y0 + 49.0, 46.0, names[float.day.weekday_of(first + i.to_i64()).to_u64()], ink.text, 0.55, mut t, k) }
+    for n in 0..rows * 7 {
+        let number = first + n
+        let (_, m, d) = float.day.date_of(number)
+        let x = EDGE + step * ((n % 7).to_f32() + 0.5)
+        let y = y0 + 58.0 + (n / 7).to_f32() * cell
+        let b = float.paint.area(x - 19.0, y, 38.0, cell - 2.0)
+        let at = float.paint.area(b.x * k, b.y * k, b.w * k, b.h * k)
+        let on = number == today
+        if on { p.canvas.fill(at, 11.0 * k, ink.accent, 1.0) } else if number == h.day { p.canvas.fill(at, 11.0 * k, ink.accent, 0.24) }
+        let many: u64 = 0
+        for e in h.events { if there(e, number) { many += 1 } }
+        let up: f32 = if many > 0 { 3.0 } else { 5.0 }
+        let wd = float.day.weekday_of(number)
+        middle(mut p, .Strong, x, y + (cell - 2.0) * 0.5 + up, 34.0, "$d", if on { ink.fill_text } else { ink.text }, if m != month && h.whole { 0.3 } else if on || (wd != 0 && wd != 6) { 1.0 } else { 0.62 }, mut t, k)
+        let dots = std.num.min(many, 3)
+        for i in 0..dots { p.canvas.dot((x + (i.to_f32() - (dots - 1).to_f32() * 0.5) * 5.0) * k, (y + cell - 7.5) * k, 1.6 * k, if on { ink.fill_text } else { ink.accent }, 1.0) }
+        p.hits.push(Hit { place: b, act: .Day(.Pick(number)), round: 11.0 })
+    }
+}
+
+fn plan(mut p: Page, h: Home, most: u64, y0: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let today = h.now / 1440
+    let y = y0
+    let n: u64 = 0
+    let shown: u64 = 0
+    for i in 0..h.events.len() {
+        let e = h.events[i].clone()
+        if !there(e, h.day) { continue }
+        n += 1
+        if n <= h.later || shown == most { continue }
+        shown += 1
+        let past = !e.whole && e.at + e.long < h.now
+        plate(mut p, EDGE, y, INNER, 34.0, ink, k)
+        p.canvas.fill(float.paint.area((EDGE + 7.0) * k, (y + 8.0) * k, 3.0 * k, 18.0 * k), 1.5 * k, ink.accent, if past { 0.4 } else { 1.0 })
+        let _ = t.draw(mut p.canvas, .Small, (EDGE + 19.0) * k, (y + 21.5) * k, 48.0 * k, if e.whole { "All day" } else { float.day.clock_words(e.at) }, ink.text, 0.75)
+        let join = !e.link.is_empty()
+        let end = t.draw(mut p.canvas, .Strong, (EDGE + 72.0) * k, (y + 22.0) * k, (if join { 190.0 } else { 246.0 }) * k, e.title, ink.text, if past { 0.5 } else { 1.0 })
+        if !join && !e.place.is_empty() { let _ = t.draw(mut p.canvas, .Small, end + 8.0 * k, (y + 21.5) * k, std.num.max((HOME - EDGE - 40.0) * k - end, 0.0), e.place, ink.text, 0.55) }
+        if join { choice(mut p, "Join", HOME - EDGE - 92.0, y + 1.0, 54.0, true, .Day(.Join(i)), ink, mut t, k) }
+        if e.mine { row_end(mut p, y, .Day(.Cancel(i)), ink, mut t, k) }
+        y += PLAN
+    }
+    if n == 0 { let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y0 + 22.0) * k, INNER * k, if h.day == today { "Nothing planned today" } else { "Nothing planned this day" }, ink.text, 0.55) }
+    let low = p.h - 50.0
+    plate(mut p, EDGE, low, INNER, 38.0, ink, k)
+    let (_, _, d) = float.day.date_of(h.day)
+    line_in(mut p, float.paint.area(EDGE, low, INNER, 38.0), "\u{E710}", if h.day == today { "Add to today: lunch 13:00" } else { "Add to day $d: lunch 13:00" }, h.writing == 3, h.draft, .Plan, ink, mut t, k)
+}
+
+fn row_end(mut p: Page, y: f32, act: Act, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    middle(mut p, .Tiny, HOME - EDGE - 17.0, y + 20.5, 20.0, "\u{E8BB}", ink.text, 0.55, mut t, k)
+    p.hits.push(Hit { place: float.paint.area(HOME - EDGE - 30.0, y + 4.0, 26.0, 26.0), act, round: 8.0 })
+}
+
+fn to_do(mut p: Page, h: Home, most: u64, y0: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let room = most - 1
+    for n in 0..room {
+        let i = h.from_ + n
+        if i >= h.tasks.len() { break }
+        let y = y0 + n.to_f32() * LINE + 2.0
+        let done = h.tasks[i].done
+        let b = float.paint.area((EDGE + 7.0) * k, (y + 9.0) * k, 18.0 * k, 18.0 * k)
+        if done { p.canvas.fill(b, 6.0 * k, ink.accent, 1.0); middle(mut p, .Tiny, EDGE + 16.0, y + 21.5, 18.0, "\u{E73E}", ink.fill_text, 1.0, mut t, k) } else { p.canvas.rim(b, 6.0 * k, ink.text, 0.5) }
+        let end = t.draw(mut p.canvas, .Body, (EDGE + 38.0) * k, (y + 22.5) * k, 286.0 * k, h.tasks[i].words, ink.text, if done { 0.5 } else { 1.0 })
+        if done { p.canvas.fill(float.paint.area((EDGE + 38.0) * k, (y + 18.0) * k, end - (EDGE + 38.0) * k, 1.0 * k), 0.0, ink.text, 0.5) }
+        p.hits.push(Hit { place: float.paint.area(EDGE, y, INNER - 36.0, 36.0), act: .Day(.Check(i)), round: 10.0 })
+        row_end(mut p, y + 1.0, .Day(.Forget(i)), ink, mut t, k)
+    }
+    let low = y0 + std.num.min(room, h.tasks.len()).to_f32() * LINE + 1.0
+    plate(mut p, EDGE, low, INNER, 38.0, ink, k)
+    line_in(mut p, float.paint.area(EDGE, low, INNER, 38.0), "\u{E710}", "Add a to-do", h.writing == 1, h.draft, .Add, ink, mut t, k)
+}
+
+pub fn sign_of(i: float.kept.Item) -> str { match i.kind { .Link => "\u{E71B}", .Picture => "\u{E8B9}", .Files => "\u{E8A5}", .Colour => "", _ => if i.code { "\u{E8D7}" } else { "\u{E8D2}" } } }
+
+pub fn name_of(i: float.kept.Item) -> str {
+    match i.kind {
+        .Files => {
+            let all = i.text.split("\n")
+            let one = float.desk.file_name(all[0])
+            if all.len() > 1 { "$one and ${all.len() - 1} more" } else { one }
+        }
+        .Link => i.text.trim().replace("https://", "").replace("http://", "").replace("www.", "")
+        _ => { let line = i.text.trim().replace("\r", "").replace("\n", " ").replace("\t", " "); if line.len() > 200 { let n: u64 = 200; while !line.is_char_boundary(n) { n -= 1 }; line[0..n].clone() } else { line } }
+    }
+}
+
+pub fn thumb_of(mut p: Page, i: float.kept.Item, faces: Map<str, float.paint.Canvas>, x: f32, y: f32, s: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let b = float.paint.area(x * k, y * k, s * k, s * k)
+    if i.kind is .Colour { p.canvas.fill(b, s * 0.28 * k, float.kept.colour(i.text), 1.0); p.canvas.rim(b, s * 0.28 * k, ink.text, 0.25); return }
+    let key = if i.kind is .Picture { i.file.clone() } else if i.kind is .Files { i.text.split("\n")[0].clone() } else { "" }
+    if !key.is_empty() { if (faces.lookup(key) ?? float.paint.Canvas {}).w > 0 { let face = faces.lookup(key) ?? float.paint.Canvas {}; if i.kind is .Picture { p.canvas.tile(face, b, s * 0.28 * k, 1.0) } else { face_in(mut p.canvas, face, b.x, b.y, b.w) }; return } }
+    p.canvas.fill(b, s * 0.28 * k, ink.text, 0.1)
+    middle(mut p, .Icon, x + s * 0.5, y + s * 0.5 + 6.0, s, sign_of(i), ink.text, 0.9, mut t, k)
+}
+
+fn copied(mut p: Page, h: Home, most: u64, faces: Map<str, float.paint.Canvas>, y0: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    if h.kept.is_empty() { middle(mut p, .Body, HOME * 0.5, y0 + most.to_f32() * LINE * 0.5 + 4.0, 300.0, "What you copy waits here", ink.text, 0.6, mut t, k); return }
+    let more = h.kept.len() > most && most > 1
+    let room = if more { most - 1 } else { most }
+    for n in 0..std.num.min(h.kept.len(), room) {
+        let y = y0 + n.to_f32() * LINE
+        p.hits.push(Hit { place: float.paint.area(EDGE, y, INNER, 40.0), act: .Clip(.Use(n)), round: 11.0 })
+        thumb_of(mut p, h.kept[n], faces, EDGE + 5.0, y + 4.0, 32.0, ink, mut t, k)
+        let w = ending(mut p, .Small, HOME - EDGE - 34.0, y + 24.5, 60.0, float.kept.age(h.now - h.kept[n].at), ink.text, 0.55, mut t, k)
+        let _ = t.draw(mut p.canvas, if h.kept[n].code { .Strong } else { .Body }, (EDGE + 48.0) * k, (y + 25.0) * k, (INNER - 94.0 - w) * k, name_of(h.kept[n]), ink.text, 1.0)
+        row_end(mut p, y + 3.0, .Clip(.Drop(n)), ink, mut t, k)
+    }
+    if more { choice(mut p, "See everything", EDGE, y0 + room.to_f32() * LINE + 4.0, INNER, false, .Clip(.All), ink, mut t, k) }
+}
+
+fn news(mut p: Page, h: Home, most: u64, faces: Map<str, float.paint.Canvas>, y0: f32, ink: Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    if h.news.is_empty() { middle(mut p, .Body, HOME * 0.5, y0 + most.to_f32() * LINE * 0.5 + 4.0, 300.0, "Nothing new", ink.text, 0.6, mut t, k); return }
+    let room = if most > 1 { most - 1 } else { 1 }
+    for i in 0..room {
+        let n = h.from_ + i
+        if n >= h.news.len() { break }
+        let y = y0 + i.to_f32() * LINE
+        p.hits.push(Hit { place: float.paint.area(EDGE, y, INNER, 40.0), act: .Day(.News(n)), round: 11.0 })
+        face_or_shape(mut p.canvas, faces, h.news[n].app, (EDGE + 6.0) * k, (y + 6.0) * k, 28.0 * k, ink, mut t)
+        let w = ending(mut p, .Small, HOME - EDGE - 34.0, y + 17.5, 60.0, float.kept.age(h.now - h.news[n].at), ink.text, 0.55, mut t, k)
+        let _ = t.draw(mut p.canvas, .Strong, (EDGE + 46.0) * k, (y + 17.5) * k, (INNER - 92.0 - w) * k, h.news[n].title, ink.text, 1.0)
+        let _ = t.draw(mut p.canvas, .Small, (EDGE + 46.0) * k, (y + 33.0) * k, 280.0 * k, h.news[n].body, ink.text, 0.7)
+        row_end(mut p, y + 3.0, .Day(.Hush(n)), ink, mut t, k)
+    }
+    if most > 1 { choice(mut p, "Clear all", EDGE, y0 + room.to_f32() * LINE + 4.0, INNER, false, .Day(.Clear), ink, mut t, k) }
+}
+
+pub struct Shelf { all: Vec<float.kept.Item>, order: Vec<u64>, pick: u64, from_: u64, only: u8, query: str, now: i64, code: bool }
+
+pub const SHELF_ROWS: u64 = 8
+
+pub fn shelf(s: Shelf, faces: Map<str, float.paint.Canvas>, big: float.paint.Canvas, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let p = blank(680.0, 446.0, k)
+    let low: f32 = 400.0
+    plate(mut p, EDGE, low, 360.0, 40.0, ink, k)
+    let _ = t.draw(mut p.canvas, .Icon, 28.0 * k, (low + 26.0) * k, 20.0 * k, "\u{E721}", ink.accent, 1.0)
+    let empty = s.query.is_empty()
+    let end = t.draw(mut p.canvas, .Body, 56.0 * k, (low + 25.0) * k, 300.0 * k, if empty { "Search what you copied" } else { s.query }, ink.text, if empty { 0.5 } else { 1.0 })
+    p.canvas.fill(float.paint.area(if empty { 54.0 * k } else { end + 1.0 * k }, (low + 11.0) * k, 1.5 * k, 18.0 * k), 0.7 * k, ink.accent, 1.0)
+    let names: [str; 4] = ["All", "Pictures", "Texts", "Files"]
+    plate(mut p, 382.0, low, 284.0, 40.0, ink, k)
+    for i in 0..4 {
+        let x = 385.0 + i.to_f32() * 69.5
+        let on = s.only == i.to_u8()
+        if on { p.canvas.fill(float.paint.area(x * k, (low + 3.0) * k, 69.5 * k, 34.0 * k), 9.0 * k, ink.accent, 1.0) }
+        middle(mut p, if on { .Strong } else { .Body }, x + 34.75, low + 25.0, 68.0, names[i], if on { ink.fill_text } else { ink.text }, 1.0, mut t, k)
+        p.hits.push(Hit { place: float.paint.area(x, low + 3.0, 69.5, 34.0), act: .Clip(.Only(i.to_u8())), round: 9.0 })
+    }
+    if s.order.is_empty() { middle(mut p, .Body, 194.0, 200.0, 340.0, if empty { "What you copy waits here" } else { "Nothing matches" }, ink.text, 0.6, mut t, k) }
+    for n in 0..SHELF_ROWS {
+        let i = s.from_ + n
+        if i >= s.order.len() { break }
+        let one = s.all[s.order[i]].clone()
+        let y = 14.0 + n.to_f32() * 47.5
+        if i == s.pick { p.plate_in(EDGE, y, 360.0, 45.0, ink.accent, 0.24, ink, k) }
+        p.hits.push(Hit { place: float.paint.area(EDGE, y, 360.0, 45.0), act: .Clip(.Pick(i)), round: 12.0 })
+        thumb_of(mut p, one, faces, 20.0, y + 5.5, 34.0, ink, mut t, k)
+        let _ = t.draw(mut p.canvas, .Strong, 64.0 * k, (y + 20.0) * k, 276.0 * k, name_of(one), ink.text, 1.0)
+        let note = if one.code { "Login code" } else if one.kind is .Picture { "${one.w} by ${one.h}" } else if one.kind is .Text { "${one.text.len()} characters" } else { "" }
+        let _ = t.draw(mut p.canvas, .Small, 64.0 * k, (y + 36.0) * k, 270.0 * k, if note.is_empty() { float.kept.age(s.now - one.at) } else { "${float.kept.age(s.now - one.at)}, $note" }, ink.text, 0.6)
+        if one.pinned { middle(mut p, .Icon, 354.0, y + 28.0, 20.0, "\u{E840}", ink.accent, 1.0, mut t, k) }
+    }
+    plate(mut p, 382.0, EDGE, 284.0, 376.0, ink, k)
+    if s.pick >= s.order.len() { return p }
+    let one = s.all[s.order[s.pick]].clone()
+    let seen = float.paint.area(392.0, 24.0, 264.0, 300.0)
+    if s.code && one.kind is .Text | .Link {
+        if float.qr.make(one.text.trim()) is .Some(q) {
+            let side = 236.0 / (q.side + 8).to_f32()
+            p.canvas.fill(float.paint.area(406.0 * k, 56.0 * k, 236.0 * k, 236.0 * k), 10.0 * k, 0xFFFFFF, 1.0)
+            for y in 0..q.side { for x in 0..q.side { if q.dark[y * q.side + x] { p.canvas.block(((406.0 + (x + 4).to_f32() * side) * k), (56.0 + (y + 4).to_f32() * side) * k, side * k, 0x101216) } } }
+        } else { middle(mut p, .Body, 524.0, 170.0, 250.0, "Too long for a QR code", ink.text, 0.7, mut t, k) }
+    } else if one.kind is .Picture && big.w > 0 {
+        let (w, h) = fit(big.w.to_f32(), big.h.to_f32(), seen.w * k, seen.h * k)
+        let b = float.paint.area((seen.x + seen.w * 0.5) * k - w * 0.5, (seen.y + seen.h * 0.5) * k - h * 0.5, w, h)
+        p.canvas.tile(big, b, 10.0 * k, 1.0)
+    } else if one.kind is .Colour {
+        let rgb = float.kept.colour(one.text)
+        p.canvas.fill(float.paint.area(392.0 * k, 24.0 * k, 264.0 * k, 210.0 * k), 12.0 * k, rgb, 1.0)
+        middle(mut p, .Title, 524.0, 270.0, 250.0, one.text.trim(), ink.text, 1.0, mut t, k)
+        middle(mut p, .Small, 524.0, 292.0, 250.0, "rgb ${rgb >> 16}, ${(rgb >> 8) & 255}, ${rgb & 255}", ink.text, 0.7, mut t, k)
+    } else {
+        let y: f32 = 44.0
+        for line in wrap(one.text, 252.0 * k, 15, mut t) { let _ = t.draw(mut p.canvas, .Body, 398.0 * k, y * k, 256.0 * k, line, ink.text, 0.95); y += 19.5 }
+    }
+    let i = s.pick
+    choice(mut p, "Paste", 392.0, 346.0, 94.0, true, .Clip(.Use(i)), ink, mut t, k)
+    let keys: Vec<(str, Act)> = [("\u{E8C8}", .Clip(.Copy(i)))]
+    if one.kind is .Link | .Picture | .Files { keys.push(("\u{E8A7}", .Clip(.Open(i)))) }
+    if one.kind is .Text | .Link { keys.push(("\u{ED14}", .Clip(.Code(i)))) }
+    if one.kind is .Picture { keys.push(("\u{E8D3}", .Clip(.Read(i)))) }
+    keys.push((if one.pinned { "\u{E77A}" } else { "\u{E718}" }, .Clip(.Pin(i))))
+    keys.push(("\u{E74D}", .Clip(.Drop(i))))
+    for n in 0..keys.len() { let (icon, act) = keys[n].clone(); corner(mut p, 494.0 + n.to_f32() * 33.0, 346.0, icon, act, ink, mut t, k) }
+    p
+}
+
+pub fn wrap(text: str, wide: f32, most: u64, mut t: float.text.Type) -> Vec<str> needs { float.win.Win } {
+    let out: Vec<str> = []
+    for row in text.replace("\r", "").replace("\t", "    ").split("\n") {
+        let line = ""
+        for word in row.split(" ") {
+            let next = if line.is_empty() { word.clone() } else { "$line $word" }
+            if t.width(.Body, next) <= wide || line.is_empty() { line = next } else { out.push(line.clone()); line = word.clone() }
+            if out.len() >= most { return out }
+        }
+        out.push(line)
+        if out.len() >= most { return out }
+    }
+    out
+}
+
+pub struct Bubble { icon: str = "", face: str = "", title: str = "", body: str = "", button: str = "", act: Act = .Done, rgb: u32 = 0, share: f32 = -1.0 }
+
+pub fn bubble(b: Bubble, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
+    let left: f32 = if b.icon.is_empty() && b.face.is_empty() { 18.0 } else { 58.0 }
+    let text = std.num.min(std.num.max(t.width(.Strong, b.title), t.width(.Small, b.body)) / k, 330.0)
+    let extra: f32 = if b.button.is_empty() { 0.0 } else { t.width(.Body, b.button) / k + 40.0 }
+    let w = left + text + 20.0 + extra
+    let p = blank(w, if b.body.is_empty() { 48.0 } else { 60.0 }, k)
+    let mid: f32 = if b.body.is_empty() { 30.0 } else { 36.0 }
+    if !b.face.is_empty() { face_or_shape(mut p.canvas, faces, b.face, 16.0 * k, (mid - 16.0) * k, 32.0 * k, ink, mut t) } else if !b.icon.is_empty() { chip(mut p, 16.0, mid - 16.0, b.icon, true, ink, mut t, k) }
+    let _ = t.draw(mut p.canvas, .Strong, left * k, (if b.body.is_empty() { 35.0 } else { 33.0 }) * k, (text + 2.0) * k, b.title, ink.text, 1.0)
+    if !b.body.is_empty() { let _ = t.draw(mut p.canvas, .Small, left * k, 50.0 * k, (text + 2.0) * k, b.body, ink.text, 0.75) }
+    if !b.button.is_empty() { choice(mut p, b.button, w - extra + 6.0, mid - 16.0, extra - 20.0, true, b.act, ink, mut t, k) }
+    p
+}

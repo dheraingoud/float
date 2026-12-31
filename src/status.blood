@@ -1,0 +1,92 @@
+/// The small facts on the right of the bar: time, date, battery and network.
+namespace float.status
+
+pub fn clock(seconds: bool, hours: u8) -> str needs { float.win.Win } {
+    let out: [u16; 40] = [0; 40]
+    let n = if hours == 2 { float.win.Win.time_as(0, 0, 0, float.win.wide(if seconds { "h:mm:ss tt" } else { "h:mm tt" }), mut out, 40) } else if hours == 1 { float.win.Win.time_as(0, 0, 0, float.win.wide(if seconds { "HH:mm:ss" } else { "HH:mm" }), mut out, 40) } else { float.win.Win.time_text(0, if seconds { 0 } else { 2 }, 0, 0, mut out, 40) }
+    float.win.text(out, n - 1)
+}
+
+pub fn first_name() -> str needs { float.win.Win } {
+    let out: [u16; 128] = [0; 128]
+    let n: u32 = 128
+    if float.win.Win.my_name(3, mut out, mut n) == 0 { return "" }
+    for part in float.win.text(out, n.to_i32()).split(" ") { return part.clone() }
+    ""
+}
+
+const PLACES: [str; 11] = ["", "", "de-DE", "es-ES", "fr-FR", "pt-BR", "hi-IN", "ja-JP", "zh-CN", "ar-EG", "he-IL"]
+
+pub fn day(form: u8, tongue: u8) -> str needs { float.win.Win } {
+    if form == 3 { return "" }
+    day_as(match form { 1 => "ddd d", 2 => "d MMM yyyy", _ => "ddd d MMM" }, tongue)
+}
+
+pub fn battery() -> (u32, bool) needs { float.win.Win } {
+    let p = float.win.Power {}
+    let _ = float.win.Win.power(mut p)
+    (if p.flag & 128 != 0 { 255 } else { p.percent.to_u32() }, p.plugged == 1)
+}
+
+pub fn time_left() -> str needs { float.win.Win } {
+    let p = float.win.Power {}
+    if float.win.Win.power(mut p) == 0 || p.plugged == 1 || p.left == 0 || p.left > 172_800 { "" } else { float.limits.for_how_long(p.left.to_i64()) }
+}
+
+pub fn saving() -> bool needs { float.win.Win } {
+    let p = float.win.Power {}
+    float.win.Win.power(mut p) != 0 && p.saver == 1
+}
+
+pub fn strong_contrast() -> bool needs { float.win.Win } {
+    let out: [u32; 4] = [16, 0, 0, 0]
+    float.win.Win.contrast(0x42, 16, mut out, 0) != 0 && out[1] & 1 != 0
+}
+
+pub fn text_scale() -> f32 needs { float.win.Win } {
+    let value: u32 = 100
+    let size: u32 = 4
+    let ok = float.win.Win.registry(0xFFFF_FFFF_8000_0001, float.win.wide("Software\\Microsoft\\Accessibility"), float.win.wide("TextScaleFactor"), 0x10, 0, mut value, mut size)
+    if ok == 0 && value >= 100 && value <= 225 { value.to_f32() / 100.0 } else { 1.0 }
+}
+
+pub fn online() -> bool needs { float.win.Win } {
+    let flags: u32 = 0
+    float.win.Win.online(mut flags, 0) != 0
+}
+
+pub fn net_icon(on: bool) -> str { if on { "\u{E701}" } else { "\u{EB55}" } }
+
+pub fn battery_icon(level: u32, charging: bool) -> str {
+    let full: [str; 11] = ["\u{E850}", "\u{E851}", "\u{E852}", "\u{E853}", "\u{E854}", "\u{E855}", "\u{E856}", "\u{E857}", "\u{E858}", "\u{E859}", "\u{E83F}"]
+    let live: [str; 11] = ["\u{E85A}", "\u{E85B}", "\u{E85C}", "\u{E85D}", "\u{E85E}", "\u{E85F}", "\u{E860}", "\u{E861}", "\u{E862}", "\u{E83E}", "\u{EA93}"]
+    let i = (if level > 100 { 100 } else { level }).to_u64() / 10
+    if charging { live[i].clone() } else { full[i].clone() }
+}
+
+pub fn day_as(form: str, tongue: u8) -> str needs { float.win.Win } {
+    let out: [u16; 60] = [0; 60]
+    let place = PLACES[std.num.min(tongue, 10).to_u64()].clone()
+    let n = if place.is_empty() { float.win.Win.date_text(0, 0, 0, float.win.wide(form), mut out, 60, 0) } else { float.win.Win.date_in(float.win.wide(place), 0, 0, float.win.wide(form), mut out, 60, 0) }
+    float.win.text(out, n - 1)
+}
+
+pub fn month_of(year: i64, month: i64) -> str {
+    let names: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    "${names[(month - 1).to_u64()]} $year"
+}
+
+pub fn month_as(year: i64, month: i64, tongue: u8) -> str needs { float.win.Win } {
+    let place = PLACES[std.num.min(tongue, 10).to_u64()].clone()
+    if place.is_empty() { return month_of(year, month) }
+    let out: [u16; 60] = [0; 60]
+    let n = float.win.Win.month_in(float.win.wide(place), 0, .{ year: year.to_u16(), month: month.to_u16(), day: 1 }, float.win.wide("MMMM yyyy"), mut out, 60, 0)
+    float.win.text(out, n - 1)
+}
+
+pub fn light_theme() -> bool needs { float.win.Win } {
+    let value: u32 = 0
+    let size: u32 = 4
+    let ok = float.win.Win.registry(0xFFFF_FFFF_8000_0001, float.win.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), float.win.wide("SystemUsesLightTheme"), 0x10, 0, mut value, mut size)
+    ok == 0 && value == 1
+}

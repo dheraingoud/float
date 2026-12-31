@@ -1,0 +1,72 @@
+/// A local named pipe: hooks send one JSON note per connection and get back one byte.
+namespace float.pipe
+
+pub struct Heard { note: float.world.Note, reply: u64 }
+
+const DUPLEX: u32 = 3
+const FIRST_INSTANCE: u32 = 0x0008_0000
+const MESSAGE_LOCAL_ONLY: u32 = 0xE
+const LIMIT: u32 = 262_144
+const INVALID: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+pub fn address() -> Vec<u16> needs { std.sys.Env } {
+    float.win.wide("\\\\.\\pipe\\float-${std.sys.Env.var("USERNAME") ?? "local"}")
+}
+
+fn instance(name: [u16], first: bool) -> u64 needs { float.win.Win } {
+    float.win.Win.create_pipe(name, DUPLEX | (if first { FIRST_INSTANCE } else { 0 }), MESSAGE_LOCAL_ONLY, 255, 16, 4096, 0, 0)
+}
+
+pub fn open() -> Option<u64> needs { float.win.Win, std.sys.Env } {
+    let pipe = instance(address(), true)
+    if pipe == INVALID { .None } else { .Some(pipe) }
+}
+
+fn read_note(pipe: u64) -> Option<float.world.Note> needs { float.win.Win } {
+    let buffer: Vec<u8> = Vec.filled(LIMIT.to_u64(), 0)
+    let count: u32 = 0
+    if float.win.Win.read_file(pipe, mut buffer, LIMIT, mut count, 0) == 0 { return .None }
+    let text = std.text.from_utf8_slice(buffer.view_of()[0..count.to_u64()]) catch { _ => return .None }
+    let note = std.json.decode<float.world.Note>(text) catch { _ => return .None }
+    .Some(note)
+}
+
+pub fn answer(pipe: u64, byte: u8) needs { float.win.Win } {
+    let sent: u32 = 0
+    let _ = float.win.Win.write_file(pipe, [byte], 1, mut sent, 0)
+    let _ = float.win.Win.flush_pipe(pipe)
+    let _ = float.win.Win.close_handle(pipe)
+}
+
+pub fn is_open(pipe: u64) -> bool needs { float.win.Win } { float.win.Win.peek_pipe(pipe, 0, 0, 0, 0, 0) != 0 }
+
+pub fn listen(first: u64, name: [u16], hwnd: u64, out: std.sync.Sink<Heard>) needs { float.win.Win } {
+    let pipe = first
+    while pipe != INVALID {
+        let _ = float.win.Win.connect_pipe(pipe, 0)
+        let heard = read_note(pipe)
+        let next = instance(name, false)
+        if heard is .Some(note) {
+            let waits = note.kind is .Ask
+            let _ = out.send(Heard { note, reply: if waits { pipe } else { 0 } })
+            let _ = float.win.Win.post(hwnd, float.win.WAKE, 0, 0)
+            if !waits { answer(pipe, 'k') }
+        } else {
+            let _ = float.win.Win.close_handle(pipe)
+        }
+        pipe = next
+    }
+}
+
+pub fn send(note: float.world.Note) -> u8 needs { float.win.Win, std.sys.Env } {
+    let text = std.json.encode(note)
+    let reply: [u8; 1] = [0]
+    let count: u32 = 0
+    let ok = float.win.Win.call_pipe(address(), text, text.len().to_u32(), mut reply, 1, mut count, 500)
+    if ok != 0 && count == 1 { reply[0] } else { 0 }
+}
+
+test "a spend note from another program is understood" {
+    let note = std.json.decode<float.world.Note>(r#"{"kind":"Spend","tokens":120,"micros":4500}"#)?
+    assert note.kind is .Spend && note.tokens == 120 && note.micros == 4500 && note.session.is_empty()
+}

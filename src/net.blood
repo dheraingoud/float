@@ -1,0 +1,63 @@
+/// Fetches a page over https and nothing else. Only used by pieces somebody switched on.
+namespace float.net
+
+const MOST: u64 = 20_000_000
+
+pub fn escape(text: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for b in std.bytes.of_str(text) {
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 { std.text.push_char(mut out, std.text.Char(b.to_u32())) } else {
+            let hi = (b >> 4).to_u64()
+            let lo = (b & 15).to_u64()
+            out.push("%${hex[hi..hi + 1]}${hex[lo..lo + 1]}")
+        }
+    }
+    out
+}
+
+pub fn split(url: str) -> Option<(str, str)> {
+    if !url.starts_with("https://") { return .None }
+    let rest = url[8..url.len()].clone()
+    let slash = rest.find("/") catch { _ => rest.len() }
+    if slash == 0 { return .None }
+    .Some((rest[0..slash].clone(), if slash == rest.len() { "/" } else { rest[slash..rest.len()].clone() }))
+}
+
+pub fn get(url: str) -> Option<str> needs { float.win.Win } { .Some(std.text.from_utf8_lossy(bytes(url)?)) }
+
+pub fn bytes(url: str) -> Option<Vec<u8>> needs { float.win.Win } {
+    let .Some((host, path)) = split(url) else { return .None }
+    let session = float.win.Win.http_open(float.win.wide("Float"), 4, 0, 0, 0)
+    let _ = float.win.Win.http_patience(session, 5_000, 5_000, 8_000, 12_000)
+    let line = float.win.Win.http_connect(session, float.win.wide(host), 443, 0)
+    let request = float.win.Win.http_request(line, float.win.wide("GET"), float.win.wide(path), 0, 0, 0, 0x0080_0000)
+    defer {
+        let _ = float.win.Win.http_close(request)
+        let _ = float.win.Win.http_close(line)
+        let _ = float.win.Win.http_close(session)
+    }
+    let none: [u8; 0] = []
+    if float.win.Win.http_send(request, float.win.wide(""), 0, none, 0, 0, 0) == 0 || float.win.Win.http_receive(request, 0) == 0 { return .None }
+    let status: u32 = 0
+    let width: u32 = 4
+    let _ = float.win.Win.http_status(request, 0x2000_0013, 0, mut status, mut width, 0)
+    if status != 200 { return .None }
+    let whole: Vec<u8> = []
+    let buffer: Vec<u8> = Vec.filled(16_384, 0)
+    while whole.len() < MOST {
+        let count: u32 = 0
+        if float.win.Win.http_available(request, mut count) == 0 || count == 0 { break }
+        if count > 16_384 { count = 16_384 }
+        if float.win.Win.http_read(request, mut buffer, count, mut count) == 0 || count == 0 { break }
+        whole.push_bytes(buffer.view_of()[0..count.to_u64()])
+    }
+    .Some(whole)
+}
+
+test "addresses are split and only https is spoken" {
+    assert split("https://a.b/c?d=1") == .Some(("a.b", "/c?d=1"))
+    assert split("https://a.b") == .Some(("a.b", "/"))
+    assert split("http://a.b/c") is .None
+    assert escape("São Paulo") == "S%C3%A3o%20Paulo"
+}

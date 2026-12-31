@@ -1,0 +1,121 @@
+/// Where the time goes, how the code grows, and the second calendar beside your own.
+namespace float.habits
+
+@derive(std.Json)
+pub struct Use { path: str = "", name: str = "", seconds: i64 = 0 }
+
+@derive(std.Json)
+pub struct Day { day: i64 = 0, apps: Vec<Use> = [] }
+
+@derive(std.Json)
+pub struct Screen { days: Vec<Day> = [] }
+
+@derive(std.Json)
+pub struct Flow { day: i64 = 0, down: f32 = 0.0, up: f32 = 0.0 }
+
+pub fn count(mut all: Vec<Flow>, day: i64, down: f32, up: f32) {
+    if all.is_empty() || all[all.len() - 1].day != day { all.push(Flow { day }) }
+    while all.len() > 7 { let _ = all.remove(0) catch { _ => return } }
+    let n = all.len() - 1
+    all[n].down += down
+    all[n].up += up
+}
+
+pub fn Screen.add(mut s: Screen, day: i64, path: str, seconds: i64) {
+    if s.days.is_empty() || s.days[s.days.len() - 1].day != day { s.days.push(Day { day }) }
+    while s.days.len() > 7 { let _ = s.days.remove(0) catch { _ => return } }
+    let d = s.days.len() - 1
+    if s.days[d].apps.find_index({ a => a.path == path }) is .Some(i) { s.days[d].apps[i].seconds += seconds; return }
+    let file = float.desk.file_name(path)
+    s.days[d].apps.push(Use { path: path.clone(), name: if file.lower().ends_with(".exe") { file[0..file.len() - 4].clone() } else { file }, seconds })
+}
+
+pub fn Screen.total(s: Screen, day: i64) -> i64 {
+    let n: i64 = 0
+    for d in s.days { if d.day == day { for a in d.apps { n += a.seconds } } }
+    n
+}
+
+pub fn Screen.top(s: Screen, day: i64, most: u64) -> Vec<Use> {
+    let out: Vec<Use> = []
+    for d in s.days { if d.day == day { for a in d.apps { out.push(a.clone()) } } }
+    out.sort_by_key({ a => -a.seconds })
+    while out.len() > most { let _ = out.pop() catch { _ => return out } }
+    out
+}
+
+pub fn words(seconds: i64) -> str { let m = seconds / 60; if m < 60 { "$m min" } else { "${m / 60} h ${m % 60} min" } }
+
+pub struct Square { day: str, level: u8, count: u64 }
+
+pub fn squares(page: str) -> Vec<Square> {
+    let out: Vec<Square> = []
+    let counts: Map<str, u64> = Map.new()
+    for tip in page.split("<tool-tip") {
+        let cut = tip.split("for=\"")
+        if cut.len() < 2 { continue }
+        let id = cut[1].split("\"")[0].clone()
+        let body = tip.split(">")
+        if body.len() < 2 { continue }
+        counts.insert(id, (float.day.number(body[1].trim().split(" ")[0].replace(",", "")) ?? 0).to_u64())
+    }
+    for cell in page.split("<td") {
+        let date = attribute(cell, "data-date")
+        if date.len() != 10 { continue }
+        let level = (float.day.number(attribute(cell, "data-level")) ?? 0).to_u8()
+        out.push(Square { day: date, level, count: counts.lookup(attribute(cell, "id")) ?? 0 })
+    }
+    out.sort_by_key({ s => s.day.clone() })
+    out
+}
+
+fn attribute(cell: str, name: str) -> str {
+    let cut = cell.split("$name=\"")
+    if cut.len() < 2 { "" } else { cut[1].split("\"")[0].clone() }
+}
+
+pub fn dated(which: u8) -> str needs { float.win.Win, float.shell.Call } {
+    if which == 0 { return "" }
+    let (place, form) = [("en_US@calendar=persian", "d MMMM y"), ("en_US@calendar=islamic-umalqura", "d MMMM y"), ("en_US@calendar=hebrew", "d MMMM y"), ("zh_CN@calendar=chinese", "MMMMd"), ("ko_KR@calendar=dangi", "MMMMd"), ("vi_VN@calendar=chinese", "'ngày' d 'tháng' M")][std.num.min(which - 1, 5).to_u64()].clone()
+    let library = float.win.Win.library(float.win.wide("icu.dll"))
+    if library == 0 { return "" }
+    let status: i32 = 0
+    let locale: Vec<u8> = std.bytes.of_str(place)
+    locale.push(0)
+    let open = address(library, "udat_open")
+    let write = address(library, "udat_format")
+    let shut = address(library, "udat_close")
+    if open == 0 || write == 0 || shut == 0 { return "" }
+    let format = float.shell.Call.date_open(open, -2, -2, locale, 0, -1, float.win.wide(form), -1, mut status)
+    if format == 0 || status > 0 { return "" }
+    let out: Vec<u16> = Vec.filled(80, 0)
+    let now = (float.app.unix_now() * 1000).to_f64()
+    let n = float.shell.Call.date_write(write, format, now, mut out, 80, 0, mut status)
+    float.shell.Call.date_shut(shut, format)
+    if status > 0 { "" } else { float.win.text(out, n) }
+}
+
+fn address(library: u64, name: str) -> u64 needs { float.win.Win } {
+    let bytes: Vec<u8> = std.bytes.of_str(name)
+    bytes.push(0)
+    float.win.Win.address(library, bytes)
+}
+
+test "time adds up by app, and only a week is kept" {
+    let s = Screen {}
+    for d in 0i64..9 { s.add(d, "C:\\x\\Code.exe", 60) }
+    s.add(8, "C:\\y\\b.exe", 120)
+    s.add(8, "C:\\x\\Code.exe", 30)
+    assert s.days.len() == 7
+    assert s.total(8) == 210
+    assert s.top(8, 1)[0].name == "b"
+    assert words(3900) == "1 h 5 min"
+}
+
+test "the contribution page is read" {
+    let page = "<table><tr><td tabindex=\"0\" data-date=\"2026-12-29\" id=\"c-1\" data-level=\"2\" class=\"x\"></td><td data-date=\"2026-12-28\" id=\"c-0\" data-level=\"0\"></td></tr></table><tool-tip id=\"t\" for=\"c-1\" class=\"y\">7 contributions on December 29th.</tool-tip><tool-tip for=\"c-0\">No contributions on December 28th.</tool-tip>"
+    let s = squares(page)
+    assert s.len() == 2
+    assert s[0].day == "2026-12-28" && s[0].count == 0
+    assert s[1].level == 2 && s[1].count == 7
+}

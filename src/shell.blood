@@ -1,0 +1,194 @@
+/// The Windows shell through COM: crisp app icons, shortcut targets and app identities.
+namespace float.shell
+
+@repr(C) @derive(Copy)
+pub struct Guid { a: u32, b: u16, c: u16, d: [u8; 8] }
+
+@repr(C) @derive(Copy)
+pub struct Key { set: Guid, id: u32 }
+
+@repr(C) @derive(Copy)
+struct Variant { kind: u16 = 0, a: u16 = 0, b: u16 = 0, c: u16 = 0, value: u64 = 0, more: u64 = 0 }
+
+const ITEM: Guid = Guid { a: 0x7e9fb0d3, b: 0x919f, c: 0x4307, d: [0xab, 0x2e, 0x9b, 0x18, 0x60, 0x31, 0x0c, 0x93] }
+const PICTURE: Guid = Guid { a: 0xbcc18b79, b: 0xba16, c: 0x442f, d: [0x80, 0xc4, 0x8a, 0x59, 0xc3, 0x0c, 0x46, 0x3b] }
+const STORE: Guid = Guid { a: 0x886d8eeb, b: 0x8cf2, c: 0x4446, d: [0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99] }
+const TARGET: Key = Key { set: Guid { a: 0xb9b4b3fc, b: 0x2b51, c: 0x4a42, d: [0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25] }, id: 2 }
+const ABOUT: Key = Key { set: Guid { a: 0x0cef7d53, b: 0xfa64, c: 0x11d1, d: [0xa2, 0x03, 0x00, 0x00, 0xf8, 0x1f, 0xed, 0xee] }, id: 3 }
+const IDENTITY: Key = Key { set: Guid { a: 0x9f4c2855, b: 0x9f79, c: 0x4b39, d: [0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3] }, id: 5 }
+
+pub shareable extern service Ole {
+    fn init(reserved: u64, kind: u32) -> i32 = "CoInitializeEx"
+    fn create(class: Guid, outer: u64, context: u32, id: Guid, mut out: u64) -> i32 = "CoCreateInstance"
+    fn free(memory: u64) = "CoTaskMemFree"
+    fn item(@ptr name: [u16], bind: u64, id: Guid, mut out: u64) -> i32 = "SHCreateItemFromParsingName"
+    fn window_store(hwnd: u64, id: Guid, mut out: u64) -> i32 = "SHGetPropertyStoreForWindow"
+    fn peek(mut out: u64, from_: u64, bytes: u64) = "RtlMoveMemory"
+    fn text_new(@ptr text: [u16], count: u32, mut out: u64) -> i32 = "WindowsCreateString"
+    fn text_free(text: u64) -> i32 = "WindowsDeleteString"
+    fn text_at(text: u64, mut count: u32) -> u64 = "WindowsGetStringRawBuffer"
+    fn factory(name: u64, id: Guid, mut out: u64) -> i32 = "RoGetActivationFactory"
+    fn stream_over(source: u64, id: Guid, mut out: u64) -> i32 = "CreateStreamOverRandomAccessStream"
+    fn copy_text(@ptr mut out: [u16], from_: u64, room: i32) -> u64 = "lstrcpynW"
+}
+
+pub shareable extern service Call {
+    @indirect fn release(at: u64, me: u64) -> u32
+    @indirect fn image(at: u64, me: u64, size: u64, flags: u32, mut out: u64) -> i32
+    @indirect fn text(at: u64, me: u64, key: Key, mut out: u64) -> i32
+    @indirect fn display(at: u64, me: u64, form: u32, mut out: u64) -> i32
+    @indirect fn endpoint(at: u64, me: u64, flow: u32, role: u32, mut out: u64) -> i32
+    @indirect fn activate(at: u64, me: u64, id: Guid, context: u32, params: u64, mut out: u64) -> i32
+    @indirect fn get_f32(at: u64, me: u64, mut out: f32) -> i32
+    @indirect fn set_f32(at: u64, me: u64, v: f32, context: u64) -> i32
+    @indirect fn get_i32(at: u64, me: u64, mut out: i32) -> i32
+    @indirect fn set_i32(at: u64, me: u64, v: i32, context: u64) -> i32
+    @indirect fn take(at: u64, me: u64, mut out: u64) -> i32
+    @indirect fn poke(at: u64, me: u64, v: i64, mut out: u64) -> i32
+    @indirect fn long(at: u64, me: u64, mut out: i64) -> i32
+    @indirect fn open_stream(at: u64, me: u64, stream: u64, vendor: u64, options: u32, mut out: u64) -> i32
+    @indirect fn nth(at: u64, me: u64, n: u32, mut out: u64) -> i32
+    @indirect fn convert(at: u64, me: u64, source: u64, format: Guid, dither: u32, palette: u64, threshold: f64, kind: u32) -> i32
+    @indirect fn scale(at: u64, me: u64, source: u64, w: u32, h: u32, how: u32) -> i32
+    @indirect fn pixels(at: u64, me: u64, area: u64, stride: u32, size: u32, @ptr mut out: [u32]) -> i32
+    @indirect fn size(at: u64, me: u64, mut w: u32, mut h: u32) -> i32
+    @indirect fn enter(at: u64, me: u64, context: u64, what: Guid, id: Guid, mut out: u64) -> i32
+    @indirect fn next(at: u64, me: u64, count: u32, mut item: u64, mut got: u32) -> i32
+    @indirect fn query(at: u64, me: u64, id: Guid, mut out: u64) -> i32
+    @indirect fn elect(at: u64, me: u64, @ptr id: [u16], role: u32) -> i32
+    @indirect fn pick_list(at: u64, me: u64, kind: u32, most: u32, id: Guid, mut out: u64) -> i32
+    @indirect fn pick_one(at: u64, me: u64, n: u32, id: Guid, mut out: u64) -> i32
+    @indirect fn date_open(at: u64, time: i32, date: i32, @ptr locale: [u8], zone: u64, zone_size: i32, @ptr form: [u16], form_size: i32, mut status: i32) -> u64
+    @indirect fn date_write(at: u64, form: u64, when_: f64, @ptr mut out: [u16], room: i32, place: u64, mut status: i32) -> i32
+    @indirect fn date_shut(at: u64, form: u64)
+    @indirect fn power_get(at: u64, mut mode: Guid) -> u32
+    @indirect fn power_set(at: u64, mode: Guid) -> u32
+    @indirect fn value(at: u64, me: u64, key: Key, mut out: Variant) -> i32
+}
+
+pub fn slot(me: u64, n: u64) -> u64 needs { Ole } {
+    let table: u64 = 0
+    Ole.peek(mut table, me, 8)
+    let f: u64 = 0
+    Ole.peek(mut f, table + n * 8, 8)
+    f
+}
+
+pub fn drop_(me: u64) needs { Ole, Call } { if me != 0 { let _ = Call.release(slot(me, 2), me) } }
+
+pub fn key(set: Guid, id: u32) -> Key { Key { set, id } }
+
+pub fn stored(store: u64, key: Key) -> str needs { Ole, Call } {
+    if store == 0 { return "" }
+    let v = Variant {}
+    let _ = Call.value(slot(store, 5), store, key, mut v)
+    if v.kind == 31 { taken(v.value) } else { "" }
+}
+
+pub fn taken(at: u64) -> str needs { Ole } {
+    if at == 0 { return "" }
+    let units: Vec<u16> = Vec.filled(520, 0)
+    let _ = Ole.copy_text(mut units, at, 520)
+    Ole.free(at)
+    let n = units.find_index({ u => u == 0 }) ?? 0
+    float.win.text(units, n.to_i32())
+}
+
+pub fn icon(name: str, size: u64) -> float.paint.Canvas needs { Ole, Call, float.win.Win } { picture(name, size, size, 0x4) }
+
+pub fn picture(name: str, w: u64, h: u64, flags: u32) -> float.paint.Canvas needs { Ole, Call, float.win.Win } {
+    let item: u64 = 0
+    if Ole.item(float.win.wide(name), 0, PICTURE, mut item) < 0 || item == 0 { return .{} }
+    let bitmap: u64 = 0
+    let got = Call.image(slot(item, 3), item, w | (h << 32), flags, mut bitmap)
+    drop_(item)
+    if got < 0 || bitmap == 0 { return .{} }
+    let about: Vec<u8> = Vec.filled(32, 0)
+    let _ = float.win.Win.object(bitmap, 32, mut about)
+    let real_w = about[4].to_u64() | (about[5].to_u64() << 8)
+    let real_h = about[8].to_u64() | (about[9].to_u64() << 8)
+    let info = float.win.BitmapInfo { width: real_w.to_i32(), height: -real_h.to_i32() }
+    let c = float.paint.Canvas { w: real_w, h: real_h, px: Vec.filled(real_w * real_h, 0) }
+    let dc = float.win.Win.get_dc(0)
+    let _ = float.win.Win.dib_bits(dc, bitmap, 0, real_h.to_u32(), mut c.px, mut info, 0)
+    let _ = float.win.Win.release_dc(0, dc)
+    let _ = float.win.Win.delete(bitmap)
+    c
+}
+
+pub fn name(source: str) -> str needs { Ole, Call } {
+    let item: u64 = 0
+    if Ole.item(float.win.wide(source), 0, ITEM, mut item) < 0 || item == 0 { return "" }
+    let text: u64 = 0
+    let about = if source.lower().ends_with(".exe") { Call.text(slot(item, 17), item, ABOUT, mut text) } else { -1 }
+    if about < 0 { let _ = Call.display(slot(item, 5), item, 0, mut text) }
+    drop_(item)
+    let out = taken(text)
+    if out.lower().ends_with(".lnk") || out.lower().ends_with(".exe") { out[0..out.len() - 4].clone() } else { out }
+}
+
+pub fn shown(item: u64, form: u32) -> str needs { Ole, Call } {
+    let text: u64 = 0
+    let _ = Call.display(slot(item, 5), item, form, mut text)
+    taken(text)
+}
+
+pub fn link(path: str) -> (str, str) needs { Ole, Call } {
+    let item: u64 = 0
+    if Ole.item(float.win.wide(path), 0, ITEM, mut item) < 0 || item == 0 { return ("", "") }
+    let target: u64 = 0
+    let _ = Call.text(slot(item, 17), item, TARGET, mut target)
+    let app: u64 = 0
+    let _ = Call.text(slot(item, 17), item, IDENTITY, mut app)
+    drop_(item)
+    (taken(target), taken(app))
+}
+
+pub fn identity(hwnd: u64) -> str needs { Ole, Call } {
+    let store: u64 = 0
+    if Ole.window_store(hwnd, STORE, mut store) < 0 || store == 0 { return "" }
+    let v = Variant {}
+    let _ = Call.value(slot(store, 5), store, IDENTITY, mut v)
+    drop_(store)
+    if v.kind == 31 { taken(v.value) } else { "" }
+}
+
+pub fn words(text: u64) -> str needs { Ole } {
+    if text == 0 { return "" }
+    let n: u32 = 0
+    let at = Ole.text_at(text, mut n)
+    let room = std.num.min(n, 20_000).to_u64() + 1
+    let units: Vec<u16> = Vec.filled(room, 0)
+    let _ = Ole.copy_text(mut units, at, room.to_i32())
+    let _ = Ole.text_free(text)
+    float.win.text(units, (room - 1).to_i32())
+}
+
+pub fn string(words: str) -> u64 needs { Ole } {
+    let units = float.win.wide(words)
+    let text: u64 = 0
+    let _ = Ole.text_new(units, (units.len() - 1).to_u32(), mut text)
+    text
+}
+
+pub fn runtime(name: str, id: Guid) -> u64 needs { Ole } {
+    let text = string(name)
+    let out: u64 = 0
+    let _ = Ole.factory(text, id, mut out)
+    let _ = Ole.text_free(text)
+    out
+}
+
+pub fn settle(work: u64) -> u64 needs { Ole, Call, float.win.Win } {
+    if work == 0 { return 0 }
+    let out: u64 = 0
+    for _ in 0..200 {
+        let got = Call.take(slot(work, 8), work, mut out)
+        if got >= 0 { break }
+        out = 0
+        if got != -2147483634 { break }
+        float.win.Win.sleep(5)
+    }
+    drop_(work)
+    out
+}

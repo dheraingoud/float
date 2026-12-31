@@ -1,0 +1,179 @@
+/// Connects Float to an agent's hooks and takes it out again, leaving everything else as it was.
+namespace float.plug
+
+fn find(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v.get_view(key) is .Some(found) { .Some(found.to_owned()) } else { .None }
+}
+
+fn with_key(move v: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    match move v {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == key {
+                    values[i] = move value
+                    return .Object { keys: move keys, values: move values }
+                }
+            }
+            std.buf.push(mut keys, key.clone())
+            std.buf.push(mut values, move value)
+            .Object { keys: move keys, values: move values }
+        }
+        other => other
+    }
+}
+
+fn ours(entry: std.json.Value) -> bool { entry.encode().contains("float.exe") }
+
+fn strip(entries: std.json.Value) -> std.json.Value {
+    let kept: buf<std.json.Value> = std.buf.new()
+    if entries is .List { items } {
+        for i in 0..items.len() { if !ours(items[i]) { std.buf.push(mut kept, items[i].clone()) } }
+    }
+    .List { items: move kept }
+}
+
+pub fn edit(app: float.apps.App, text: str, exe: str, on: bool) -> str fails { std.json.Bad } {
+    let blank = if app is .Cursor | .Copilot { "{\"version\":1}" } else { "{}" }
+    let settings = std.json.Value.parse(if text.trim().is_empty() { blank } else { text })?
+    if !settings.is_object() { let _ = std.json.Value.parse("settings must be an object")? }
+    let hooks = find(settings, "hooks") ?? std.json.Value.parse("{}")?
+    let names = app.events()
+    if hooks is .Object { keys, .. } { for i in 0..keys.len() { if !names.contains(keys[i]) { names.push(keys[i].clone()) } } }
+    let wanted = app.events()
+    for name in names {
+        let before = find(hooks, name)
+        let list = strip(before ?? .Null)
+        if on && wanted.contains(name) && list is .List { items } {
+            let grown = items.clone()
+            std.buf.push(mut grown, std.json.Value.parse(app.handler(exe, name))?)
+            list = .List { items: move grown }
+        }
+        if list.len() > 0 || before is .Some(_) { hooks = with_key(move hooks, name, move list) }
+    }
+    std.json.format_pretty(with_key(move settings, "hooks", move hooks).encode())?
+}
+
+fn path(home: str, app: float.apps.App) -> str { "$home\\${app.file()}" }
+
+fn read(file: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(file)? } catch { _ => "" } }
+
+pub fn installed(home: str, app: float.apps.App) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("$home\\${app.home()}") ?? false }
+
+pub fn plugged(home: str, app: float.apps.App) -> bool needs { std.sys.Fs } {
+    let text = read(path(home, app))
+    text.contains("float.exe") || text.contains("Float plugin for opencode")
+}
+
+fn home_exe(home: str) -> str { "$home\\.float\\float.exe" }
+
+pub fn settle_exe(root: str, exe: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let home = home_exe(root)
+    if exe == home { return home }
+    let mine = std.sys.Fs.read(exe)?
+    let theirs = std.sys.Fs.read(home) catch { _ => [] }
+    if mine == theirs { return home }
+    std.sys.Fs.make_dir_all("$root\\.float")?
+    std.sys.Fs.write(home, mine)?
+    home
+}
+
+pub fn freshen(home: str, exe: str) needs { std.sys.Fs } {
+    if std.sys.Fs.exists(home_exe(home)) ?? false { let _ = settle_exe(home, exe) catch { _ => home_exe(home) } }
+}
+
+pub fn set(home: str, app: float.apps.App, from_: str, on: bool) -> Option<str> needs { std.sys.Fs } {
+    let file = path(home, app)
+    let exe = settle_exe(home, from_) catch { _ => return .Some("Could not copy Float to ${home_exe(home)}") }
+    let failed = "Could not write ${app.label()}'s hooks at $file"
+    if !app.shared_file() {
+        return try {
+            if !on { std.sys.Fs.remove(file)?; return .None }
+            std.sys.Fs.make_dir_all(std.path.parent(file.replace("\\", "/")) ?? home.clone())?
+            let text = if app is .OpenCode { float.apps.OPENCODE_PLUGIN.clone() } else { edit(app, "", exe, true)? }
+            std.sys.Fs.write_atomic(file, text)?
+            .None
+        } catch { _ => .Some(failed) }
+    }
+    let text = ""
+    if std.sys.Fs.exists(file) ?? true { text = try { std.sys.Fs.read_text(file)? } catch { _ => return .Some("Could not read $file") } }
+    let next = edit(app, text, exe, on) catch { _ => return .Some("${app.label()}'s settings are not plain JSON, so nothing was changed.") }
+    try {
+        if !text.is_empty() && !text.contains("float.exe") { std.sys.Fs.write_atomic("$file.before-float", text)? }
+        std.sys.Fs.write_atomic(file, next)?
+        .None
+    } catch { _ => .Some(failed) }
+}
+
+pub fn listens(home: str) -> bool needs { std.sys.Fs } { status_line(read("$home\\.claude\\settings.json")).contains("float.exe") }
+
+fn status_line(text: str) -> str {
+    let v = std.json.Value.parse(text) catch { _ => return "" }
+    if v.get_view("statusLine") is .Some(s) && s.get_view("command") is .Some(c) && c.as_str_view() is .Some(w) { w.to_owned() } else { "" }
+}
+
+pub fn tuned(text: str, exe: str, on: bool) -> str fails { std.json.Bad } {
+    let settings = std.json.Value.parse(if text.trim().is_empty() { "{}" } else { text })?
+    let now = status_line(text)
+    let head = "\"${exe.replace("\\", "/")}\" status"
+    let next = if on { if now.contains("float.exe") { now.clone() } else if now.is_empty() { head } else { "$head through | $now" } } else {
+        let cut = now.split(" status through | ")
+        if cut.len() > 1 { now[cut[0].len() + 18..now.len()].clone() } else if now.contains("float.exe") { "" } else { now.clone() }
+    }
+    let line = find(settings, "statusLine") ?? std.json.Value.parse("{\"type\":\"command\"}")?
+    let line = with_key(move line, "command", std.json.Value.parse(std.json.encode(next.clone()))?)
+    std.json.format_pretty(with_key(move settings, "statusLine", if next.is_empty() { .Null } else { move line }).encode())?
+}
+
+pub fn listen(home: str, from_: str, on: bool) -> Option<str> needs { std.sys.Fs } {
+    let file = "$home\\.claude\\settings.json"
+    let exe = settle_exe(home, from_) catch { _ => return .Some("Could not copy Float to ${home_exe(home)}") }
+    let text = read(file)
+    let next = tuned(text, exe, on) catch { _ => return .Some("Claude's settings are not plain JSON, so nothing was changed.") }
+    try {
+        if on && !text.is_empty() { std.sys.Fs.write_atomic("$file.before-float-limits", text)? }
+        std.sys.Fs.write_atomic(file, next)?
+        .None
+    } catch { _ => .Some("Could not write $file") }
+}
+
+test "a status line that is there keeps working, and comes back as it was" {
+    let mine = "{\"model\":\"opus\",\"statusLine\":{\"type\":\"command\",\"command\":\"node my-line.js\",\"padding\":0}}"
+    let on = tuned(mine, "C:\\Apps\\float.exe", true)?
+    assert status_line(on) == "\"C:/Apps/float.exe\" status through | node my-line.js"
+    assert tuned(on, "C:\\Apps\\float.exe", true)? == on
+    let off = tuned(on, "C:\\Apps\\float.exe", false)?
+    assert status_line(off) == "node my-line.js"
+    assert off.contains("\"padding\": 0") && off.contains("opus")
+    let empty = tuned("", "C:\\Apps\\float.exe", true)?
+    assert status_line(empty) == "\"C:/Apps/float.exe\" status"
+    assert status_line(tuned(empty, "x", false)?).is_empty()
+}
+
+const EXE: str = "C:\\Apps\\float.exe"
+
+test "plugging in keeps other settings and hooks, goes last, and is repeatable" {
+    let before = r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}],"PreToolUse":[]}}"#
+    let once = edit(.Claude, before, EXE, true)?
+    assert edit(.Claude, once, EXE, true)? == once
+    let v = std.json.Value.parse(once)?
+    let hooks = v.get("hooks")?
+    assert hooks.get("Stop")?.len() == 2 && hooks.get("Stop")?.at(0)?.encode().contains("mine")
+    assert hooks.get("PermissionRequest")?.encode().contains("\"timeout\":90") && !hooks.get("PermissionRequest")?.encode().contains("async")
+    assert hooks.get("SessionEnd")?.encode().contains("\"async\":true") && v.get("model")?.encode() == "\"opus\""
+}
+
+test "every agent gets valid hooks, and unplugging removes only Float" {
+    for app in float.apps.ALL {
+        if app is .OpenCode { continue }
+        let mine = r#"{"hooks":{"Stop":[{"command":"mine"}],"Other":[{"command":"also mine"}]}}"#
+        let on = std.json.Value.parse(edit(app, mine, EXE, true)?)?
+        for name in app.events() { assert on.get("hooks")?.get(name)?.encode().contains("float.exe") }
+        let off = edit(app, on.encode(), EXE, false)?
+        assert !off.contains("float") && off.contains("also mine") && std.json.Value.parse(off)?.get("hooks")?.get("Stop")?.len() == 1
+    }
+}
+
+test "empty files work and broken ones are refused" {
+    assert edit(.Codex, "", EXE, true)?.contains("PermissionRequest") && edit(.Cursor, " ", EXE, true)?.contains("version")
+    assert (try { edit(.Claude, "{oops", EXE, true)? } catch { _ => "refused" }) == "refused"
+}

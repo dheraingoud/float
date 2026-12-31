@@ -1,0 +1,77 @@
+/// Start in the running app: the menu of a cell, places, and the short commands.
+namespace float.app
+
+fn App.start_menu(mut a: App) {
+    if a.open != .Piece(.Start) { return }
+    let .Some(h) = a.over_hit else { return }
+    if h >= a.live.page.hits.len() { return }
+    let .Found(i) = a.live.page.hits[h].act else { return }
+    let .Some(f) = a.start.chosen(i) else { return }
+    let kind: float.start.What = match f.kind { .App => .App, .File => .File, .Folder => .Folder, _ => return }
+    a.start.menu = .Some(float.start.Cell { kind, name: f.name.clone(), id: f.target.clone() })
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.keep_in_sight(mut a: App) {
+    if !a.start.query.is_empty() { return }
+    let (y, h) = a.start.seat()
+    let room = a.live.page.window.h
+    if y < a.slip.to { a.slip.to = y } else if y + h > a.slip.to + room { a.slip.to = std.num.min(y + h - room, a.live.page.slack()) }
+}
+
+fn App.start_act(mut a: App, act: float.panel.StartAct) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.page_stale = true
+    a.stale = true
+    if act is .Place(n) { a.before = 0; a.shut(); a.open_thing(float.finder.folder(if n == 0 { "Personal" } else { "{374DE290-123F-4565-9164-39C4925E467B}" })); return }
+    if act == .Back { if a.start.menu is .Some(_) { a.start.menu = .None } else { a.start.inside = .None; a.start.pick = 0; a.slip = REST }; a.ask_start(); return }
+    if act is .Letter(n) { for (one, y) in a.start.letters() { if one == n { a.slip.to = std.num.min(y, a.live.page.slack()); a.ask_start() } }; return }
+    if act == .Powers { a.start.powers = !a.start.powers; a.start.armed = 0; return }
+    let c = a.start.subject() ?? return
+    if act == .Open { let kind: float.search.Kind = match c.kind { .App => .App, .File => .File, .Folder => .Folder }; a.open_found(float.search.Found { kind, name: c.name.clone(), note: "", target: c.id.clone() }); return }
+    let whole = "shell:AppsFolder\\${c.id}"
+    match act {
+        .Pin => if a.start.pinned(c.id) { a.start.unpin(c.id) } else { a.start.pin(c.id, .None) }
+        .Folder(n) => a.start.pin(c.id, .Some(n))
+        .Apart => {
+            let n = std.num.parse_u64(c.id) catch { _ => return }
+            if n < a.start.slots.len() { let was = a.start.slots.remove(n) catch { _ => return }; for id in was.ids { a.start.pin(id, .None) } }
+        }
+        .Rename => { a.write(.Folder); return }
+        .Bar => {
+            let (path, app) = float.shell.link(whole)
+            a.dock.add_pin(float.dock.Pin { name: c.name.clone(), path, app: if app.is_empty() { c.id.clone() } else { app } })
+        }
+        .Admin => { a.before = 0; a.shut(); let _ = float.win.Win.open_program(a.main_window(), float.win.wide("runas"), float.win.wide(whole), float.win.wide(""), 0, 1); return }
+        .Where => {
+            let path = if c.kind is .File { c.id.clone() } else { let (p, _) = float.shell.link(whole); p }
+            a.before = 0
+            a.shut()
+            if path.is_empty() { a.open_thing("shell:AppsFolder") } else { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide("explorer.exe"), float.win.wide("/select,\"$path\""), 0, 1) }
+            return
+        }
+        .Uninstall => { a.before = 0; a.shut(); a.open_thing(if c.id.contains("!") { "ms-settings:appsfeatures-app?${c.id.split("!")[0]}" } else { "ms-settings:appsfeatures" }); return }
+        _ => {}
+    }
+    a.start.menu = .None
+    a.changed = true
+    a.ask_start()
+}
+
+fn App.command(mut a: App, what: str) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if what.lower().starts_with("timer ") { if float.day.understand(what, minutes_now()) is .Timer { seconds, name } { a.start_timer(seconds, name, 0) }; return }
+    match what {
+        "lock" => a.power(0)
+        "sleep" => a.run_hidden("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0")
+        "restart" | "off" => { a.toggle_start(); a.power(if what == "off" { 3 } else { 2 }) }
+        "dark" => a.flip_dark()
+        "mute" => a.act(.Mute)
+        "colour" => a.begin_picking()
+        "shot" => a.open_thing("ms-screenclip:")
+        "kept" => a.open_kept()
+        "settings" => a.begin_edit()
+        "focus" => a.start_timer(1500, "", 1)
+        "bin" => { let _ = float.win.Win.bin_empty(a.main_window(), 0, 0) }
+        _ => {}
+    }
+}

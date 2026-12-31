@@ -1,0 +1,448 @@
+/// Start: what was typed, what matches, your pins and folders, and how the panel looks.
+namespace float.start
+
+const MOST: u64 = 6
+const SIDE: f32 = 248.0
+const ALL: str = "All apps"
+
+@derive(std.Json)
+pub struct Slot { name: str = "", ids: Vec<str> = [] }
+
+@derive(Copy, Eq)
+pub enum What { App, Folder, File }
+
+pub struct Cell { kind: What, name: str, id: str }
+
+pub struct Row { title: str = "", cells: Vec<Cell> = [], lines: bool = false }
+
+fn Row.tall(r: Row) -> f32 { if r.cells.is_empty() { 34.0 } else if r.lines { 46.0 } else { 90.0 } }
+
+pub struct Start {
+    apps: Vec<float.search.App> = []
+    games: Vec<float.search.App> = []
+    files: Vec<float.finder.File> = []
+    latest: Vec<float.finder.File> = []
+    windows: Vec<(str, u64)> = []
+    slots: Vec<Slot> = []
+    recent: Vec<str> = []
+    query: str = ""
+    high: u16 = 0
+    pick: u64 = 0
+    found: Vec<float.search.Found> = []
+    asked: bool = false
+    armed: u8 = 0
+    powers: bool = false
+    walked: bool = false
+    across: u64 = 6
+    list: bool = false
+    engine: u8 = 0
+    now: i64 = 0
+    inside: Option<u64> = .None
+    menu: Option<Cell> = .None
+}
+
+pub fn Start.reset(mut s: Start) { s.query = ""; s.pick = 0; s.found.clear(); s.armed = 0; s.powers = false; s.walked = false; s.inside = .None; s.menu = .None }
+
+pub fn Start.name_of(s: Start, id: str) -> str {
+    for a in s.apps { if a.id == id { return a.name.clone() } }
+    ""
+}
+
+fn Start.app(s: Start, id: str) -> Option<Cell> { let name = s.name_of(id); if name.is_empty() { .None } else { .Some(Cell { kind: .App, name, id: id.clone() }) } }
+
+fn lay(mut out: Vec<Row>, title: str, move cells: Vec<Cell>, across: u64, lines: bool) {
+    if cells.is_empty() { return }
+    out.push(Row { title: title.clone() })
+    let line: Vec<Cell> = []
+    for c in cells { line.push(c.clone()); if line.len() == across { out.push(Row { cells: line, lines }); line = [] } }
+    if !line.is_empty() { out.push(Row { cells: line, lines }) }
+}
+
+pub fn Start.rows(s: Start) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let cells: Vec<Cell> = []
+    if s.inside is .Some(n) && n < s.slots.len() {
+        for id in s.slots[n].ids { if s.app(id) is .Some(c) { cells.push(c.clone()) } }
+        lay(mut out, s.slots[n].name, cells, s.across, false)
+        return out
+    }
+    for i in 0..s.slots.len() { if !s.slots[i].name.is_empty() { cells.push(Cell { kind: .Folder, name: s.slots[i].name.clone(), id: "$i" }) } else if !s.slots[i].ids.is_empty() { if s.app(s.slots[i].ids[0]) is .Some(c) { cells.push(c.clone()) } } }
+    let title = if cells.is_empty() { "Used lately" } else { "Pinned" }
+    if cells.is_empty() { for id in s.recent { if cells.len() < s.across { if s.app(id) is .Some(c) { cells.push(c.clone()) } } } }
+    lay(mut out, title, cells, s.across, false)
+    let cells: Vec<Cell> = []
+    for f in s.latest { if cells.len() < 4 { cells.push(Cell { kind: .File, name: f.name.clone(), id: f.path.clone() }) } }
+    lay(mut out, "Opened lately", cells, 2, true)
+    let cells: Vec<Cell> = []
+    for a in s.apps { cells.push(Cell { kind: .App, name: a.name.clone(), id: a.id.clone() }) }
+    lay(mut out, ALL, cells, if s.list { 2 } else { s.across }, s.list)
+    out
+}
+
+pub fn Start.cells(s: Start) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    for r in s.rows() { for c in r.cells { out.push(c.clone()) } }
+    out
+}
+
+fn Start.look(mut s: Start) {
+    s.pick = 0
+    s.menu = .None
+    s.found = float.search.find(s.apps, s.games, s.files, s.windows, s.recent, s.query, MOST, s.engine, s.now)
+}
+
+pub fn Start.typed(mut s: Start, unit: u16) {
+    if unit == 8 {
+        let last: u64 = 0
+        for i in 0..s.query.len() { if s.query.is_char_boundary(i) { last = i } }
+        s.query = s.query[0..last].clone()
+    } else if unit == 127 { s.query = "" } else if unit >= 0xD800 && unit < 0xDC00 { s.high = unit; return } else if unit >= 32 {
+        let units: Vec<u16> = if unit >= 0xDC00 && unit < 0xE000 { [s.high, unit] } else { [unit] }
+        s.query.push(std.utf16.utf16_to_utf8_lossy(units))
+    } else { return }
+    s.look()
+}
+
+pub fn Start.paste(mut s: Start, text: str) { s.query.push(text); s.look() }
+
+fn Start.place(s: Start, rows: [Row], pick: u64) -> (u64, u64) {
+    let left = pick
+    for i in 0..rows.len() { if left < rows[i].cells.len() { return (i, left) }; left -= rows[i].cells.len() }
+    (0, 0)
+}
+
+pub fn Start.move_by(mut s: Start, vk: u32) {
+    s.walked = true
+    if !s.query.is_empty() {
+        if vk == 40 || vk == 39 { if s.pick + 1 < s.found.len() { s.pick += 1 } } else if s.pick > 0 { s.pick -= 1 }
+        return
+    }
+    let rows = s.rows()
+    let n = s.cells().len()
+    if n == 0 { return }
+    if vk == 39 { if s.pick + 1 < n { s.pick += 1 }; return }
+    if vk == 37 { if s.pick > 0 { s.pick -= 1 }; return }
+    if s.pick >= n { s.pick = 0 }
+    let (at, col) = s.place(rows, s.pick)
+    let first = s.pick - col
+    if vk == 40 {
+        let next = first + rows[at].cells.len()
+        for i in at + 1..rows.len() { if !rows[i].cells.is_empty() { s.pick = next + std.num.min(col, rows[i].cells.len() - 1); return } }
+        return
+    }
+    let i = at
+    while i > 0 {
+        i -= 1
+        let long = rows[i].cells.len()
+        if long > 0 { s.pick = first - long + std.num.min(col, long - 1); return }
+    }
+}
+
+pub fn Start.seat(s: Start) -> (f32, f32) {
+    let rows = s.rows()
+    let (at, _) = s.place(rows, s.pick)
+    let y: f32 = 0.0
+    for i in 0..at { y += rows[i].tall() }
+    if at > 0 && rows[at - 1].cells.is_empty() { (y - 34.0, 34.0 + rows[at].tall()) } else { (y, rows[at].tall()) }
+}
+
+fn first_letter(name: str) -> u8 {
+    for c in name.lower().chars() { if c >= 'a' && c <= 'z' { let n: u32 = c; return (n - 96).to_u8() }; return 0 }
+    0
+}
+
+pub fn Start.letters(s: Start) -> Vec<(u8, f32)> {
+    let out: Vec<(u8, f32)> = []
+    let y: f32 = 0.0
+    let all = false
+    for r in s.rows() {
+        if r.cells.is_empty() { all = r.title == ALL }
+        if all { for c in r.cells { let n = first_letter(c.name); if out.is_empty() || out[out.len() - 1].0 != n { if out.find_index({ o => o.0 == n }) is .None { out.push((n, y)) } } } }
+        y += r.tall()
+    }
+    out
+}
+
+pub fn Start.chosen(s: Start, i: u64) -> Option<float.search.Found> {
+    if !s.query.is_empty() { return if i < s.found.len() { .Some(s.found[i].clone()) } else { .None } }
+    let all = s.cells()
+    if i >= all.len() { return .None }
+    .Some(float.search.Found { kind: match all[i].kind { .App => .App, .Folder => .Folder, .File => .File }, name: all[i].name.clone(), note: "", target: all[i].id.clone() })
+}
+
+pub fn Start.used(mut s: Start, id: str) {
+    let now: Vec<str> = [id.clone()]
+    for r in s.recent { if r != id && now.len() < 12 { now.push(r.clone()) } }
+    s.recent = move now
+}
+
+pub fn Start.pinned(s: Start, id: str) -> bool { s.slots.find_index({ x => x.ids.contains(id) }) is .Some(_) }
+
+pub fn Start.pin(mut s: Start, id: str, folder: Option<u64>) {
+    for i in 0..s.slots.len() { s.slots[i].ids.retain({ x => x != id }) }
+    if folder is .Some(n) { if n < s.slots.len() { s.slots[n].ids.push(id.clone()) } else { s.slots.push(Slot { name: "Folder", ids: [id.clone()] }) } } else { s.slots.push(Slot { ids: [id.clone()] }) }
+    s.sweep()
+}
+
+pub fn Start.unpin(mut s: Start, id: str) { for i in 0..s.slots.len() { s.slots[i].ids.retain({ x => x != id }) }; s.sweep() }
+
+fn Start.sweep(mut s: Start) { s.slots.retain({ x => !x.ids.is_empty() }) }
+
+pub fn Start.icons(s: Start, from_: f32) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    if s.query.is_empty() {
+        let y: f32 = 0.0
+        for r in s.rows() {
+            if y > from_ + 1100.0 { break }
+            y += r.tall()
+            if y < from_ - 500.0 { continue }
+            for c in r.cells { match c.kind { .App => out.push((c.id.clone(), false)), .File => out.push((c.id.clone(), true)), .Folder => { let n = std.num.parse_u64(c.id) catch { _ => continue }; for id in s.slots[n].ids { out.push((id.clone(), false)) } } } }
+        }
+    } else { for f in s.found { if f.kind is .App { out.push((f.target.clone(), false)) } else if f.kind is .File { out.push((f.target.clone(), true)) } else if f.kind is .Tool && f.target.ends_with(".exe") && !f.target.contains("\\") { out.push((f.target.clone(), true)) } } }
+    out
+}
+
+pub fn Start.subject(s: Start) -> Option<Cell> {
+    if s.menu is .Some(c) { return .Some(c.clone()) }
+    if s.query.is_empty() || s.pick >= s.found.len() { return .None }
+    let f = s.found[s.pick].clone()
+    match f.kind { .App => .Some(Cell { kind: .App, name: f.name, id: f.target }), .File => .Some(Cell { kind: .File, name: f.name, id: f.target }), _ => .None }
+}
+
+pub fn Start.page(s: Start, hello: str, who: str, faces: Map<str, float.paint.Canvas>, tall: f32, renaming: bool, ink: float.panel.Ink, mut t: float.text.Type, k: f32) -> float.panel.Page needs { float.win.Win } {
+    let wide = 44.0 + s.across.to_f32() * 100.0
+    let subject = s.subject()
+    let empty = s.query.is_empty()
+    let p = float.panel.blank(if subject is .Some(_) || !empty { wide + SIDE } else { wide }, tall, k)
+    let field = float.paint.area(18.0 * k, 18.0 * k, (wide - 36.0) * k, 48.0 * k)
+    p.canvas.fill(field, 14.0 * k, ink.text, 0.09)
+    p.canvas.fill(float.paint.area(34.0 * k, 64.0 * k, (if empty { 0.0 } else { wide - 68.0 }) * k, 2.0 * k), 1.0 * k, ink.accent, 0.9)
+    float.panel.middle(mut p, .Icon, 42.0, 49.0, 30.0, "\u{E721}", if empty { ink.text } else { ink.accent }, 0.9, mut t, k)
+    let end = t.draw(mut p.canvas, .Body, 64.0 * k, 47.0 * k, (wide - 110.0) * k, if empty { "Search apps, files and the web, or type a sum" } else { s.query }, ink.text, if empty { 0.5 } else { 1.0 })
+    if !renaming { p.canvas.fill(float.paint.area(if empty { 62.0 * k } else { end + 1.0 * k }, 33.0 * k, 1.5 * k, 19.0 * k), 0.7 * k, ink.accent, 1.0) }
+    let window = float.paint.area(18.0, 76.0, wide - 52.0, tall - 76.0 - 66.0)
+    if empty { s.shelf(mut p, window, faces, ink, mut t, k) } else { s.results(mut p, wide, faces, ink, mut t, k) }
+    if empty && s.inside is .None { s.rail(mut p, window, wide, ink, mut t, k) }
+    s.foot(mut p, wide, tall, hello, who, ink, mut t, k)
+    if subject is .Some(c) { s.side(mut p, c, wide, tall, faces, renaming, ink, mut t, k) } else if !empty { s.plain_side(mut p, wide, tall, ink, mut t, k) }
+    p
+}
+
+fn Start.icon(s: Start, mut p: float.panel.Page, c: Cell, faces: Map<str, float.paint.Canvas>, x: f32, y: f32, size: f32, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    if c.kind is .Folder {
+        p.canvas.fill(float.paint.area((x - 2.0) * k, (y - 2.0) * k, (size + 4.0) * k, (size + 4.0) * k), 12.0 * k, ink.text, 0.12)
+        let n = std.num.parse_u64(c.id) catch { _ => return }
+        if n >= s.slots.len() { return }
+        for i in 0..std.num.min(s.slots[n].ids.len(), 4) { float.panel.face_or_shape(mut p.canvas, faces, s.slots[n].ids[i], (x + 3.0 + (i % 2).to_f32() * (size * 0.5 - 1.0)) * k, (y + 3.0 + (i / 2).to_f32() * (size * 0.5 - 1.0)) * k, (size * 0.5 - 5.0) * k, ink, mut t) }
+        return
+    }
+    float.panel.face_or_shape(mut p.canvas, faces, c.id, x * k, y * k, size * k, ink, mut t)
+}
+
+fn Start.shelf(s: Start, mut p: float.panel.Page, window: float.paint.Box2, faces: Map<str, float.paint.Canvas>, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let rows = s.rows()
+    let all: f32 = 8.0
+    for r in rows { all += r.tall() }
+    let q = float.panel.blank(window.w, all, k)
+    let i: u64 = 0
+    let y: f32 = 0.0
+    for r in rows {
+        if r.cells.is_empty() {
+            let back = s.inside is .Some(_)
+            if back { float.panel.middle(mut q, .Tiny, 13.0, y + 20.5, 20.0, "\u{E76B}", ink.text, 0.9, mut t, k); q.hits.push(float.panel.Hit { place: float.paint.area(0.0, y + 2.0, 200.0, 28.0), act: .Begin(.Back), round: 9.0 }) }
+            let _ = t.draw(mut q.canvas, .Strong, (if back { 28.0 } else { 8.0 }) * k, (y + 21.0) * k, 400.0 * k, r.title, ink.text, 0.74)
+        }
+        let wide = window.w / (if r.lines { 2.0 } else { s.across.to_f32() })
+        for n in 0..r.cells.len() {
+            let x = n.to_f32() * wide
+            let b = float.paint.area(x + 1.0, y, wide - 2.0, r.tall() - 2.0)
+            if i == s.pick && s.walked { q.canvas.fill(float.paint.area(b.x * k, b.y * k, b.w * k, b.h * k), 12.0 * k, ink.text, 0.07) }
+            q.hits.push(float.panel.Hit { place: b, act: .Found(i), round: 12.0 })
+            if r.lines {
+                s.icon(mut q, r.cells[n], faces, x + 10.0, y + 8.0, 28.0, ink, mut t, k)
+                let _ = t.draw(mut q.canvas, .Body, (x + 50.0) * k, (y + 27.0) * k, (wide - 60.0) * k, r.cells[n].name, ink.text, 0.95)
+            } else {
+                s.icon(mut q, r.cells[n], faces, x + wide * 0.5 - 20.0, y + 10.0, 40.0, ink, mut t, k)
+                float.panel.middle(mut q, .Small, x + wide * 0.5, y + 71.0, wide - 10.0, r.cells[n].name, ink.text, 0.95, mut t, k)
+            }
+            i += 1
+        }
+        y += r.tall()
+    }
+    p.nest(move q, window)
+}
+
+fn Start.rail(s: Start, mut p: float.panel.Page, window: float.paint.Box2, wide: f32, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let all = s.letters()
+    if all.len() < 4 { return }
+    let step = std.num.min(window.h / all.len().to_f32(), 19.0)
+    let from_ = window.y + (window.h - step * all.len().to_f32()) * 0.5
+    let names = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for i in 0..all.len() {
+        let n = all[i].0.to_u64()
+        let y = from_ + i.to_f32() * step
+        float.panel.middle(mut p, .Small, wide - 16.0, y + step * 0.5 + 4.5, 16.0, names[n..n + 1].clone(), ink.text, 0.5, mut t, k)
+        p.hits.push(float.panel.Hit { place: float.paint.area(wide - 26.0, y, 20.0, step), act: .Begin(.Letter(all[i].0)), round: 6.0 })
+    }
+}
+
+fn Start.foot(s: Start, mut p: float.panel.Page, wide: f32, tall: f32, hello: str, who: str, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    let y = tall - 54.0
+    p.canvas.fill(float.paint.area(18.0 * k, ((y - 8.0) * k).floor(), (wide - 36.0) * k, 1.0), 0.0, ink.text, 0.07)
+    if !s.query.is_empty() {
+        let x: f32 = 22.0
+        for (key, words) in [("Enter", "Open"), ("↑ ↓", "Choose"), ("Esc", "Close")] {
+            let w = t.width(.Small, key) / k + 14.0
+            p.canvas.fill(float.paint.area(x * k, (y + 9.0) * k, w * k, 21.0 * k), 6.0 * k, ink.text, 0.11)
+            float.panel.middle(mut p, .Small, x + w * 0.5, y + 24.0, w, key, ink.text, 0.9, mut t, k)
+            let end = t.draw(mut p.canvas, .Small, (x + w + 8.0) * k, (y + 24.0) * k, 90.0 * k, words, ink.text, 0.6)
+            x = end / k + 18.0
+        }
+        return
+    }
+    if s.powers {
+        let names: [(str, str); 3] = [("\u{E708}", "Sleep"), ("\u{E777}", "Restart"), ("\u{E7E8}", "Shut down")]
+        float.panel.corner(mut p, 18.0, y + 3.0, "\u{E72B}", .Begin(.Powers), ink, mut t, k)
+        let w = (wide - 36.0 - 40.0) / 3.0
+        for i in 0..3 {
+            let x = 58.0 + i.to_f32() * w
+            let armed = s.armed == i.to_u8() + 2
+            p.canvas.fill(float.paint.area(x * k, (y + 1.0) * k, (w - 6.0) * k, 36.0 * k), 11.0 * k, if armed { ink.accent } else { ink.text }, if armed { 1.0 } else { 0.1 })
+            let words = t.width(.Strong, names[i].1) / k + 26.0
+            let at = x + (w - 6.0 - words) * 0.5
+            let rgb = if armed { ink.fill_text } else { ink.text }
+            let _ = t.draw(mut p.canvas, .Icon, at * k, (y + 25.5) * k, 24.0 * k, names[i].0, rgb, 1.0)
+            let _ = t.draw(mut p.canvas, .Strong, (at + 26.0) * k, (y + 24.0) * k, w * k, names[i].1, rgb, 1.0)
+            p.hits.push(float.panel.Hit { place: float.paint.area(x, y + 1.0, w - 6.0, 36.0), act: .Power(i.to_u8() + 1), round: 11.0 })
+        }
+        return
+    }
+    let first = if who.is_empty() { "F" } else { let out = ""; for c in who.upper().chars() { std.text.push_char(mut out, c); break }; out }
+    p.canvas.fill(float.paint.area(20.0 * k, (y + 3.0) * k, 32.0 * k, 32.0 * k), 11.0 * k, ink.accent, 1.0)
+    float.panel.middle(mut p, .Strong, 36.0, y + 24.0, 30.0, first, ink.fill_text, 1.0, mut t, k)
+    let _ = t.draw(mut p.canvas, .Strong, 62.0 * k, (y + 24.0) * k, (wide - 62.0 - 210.0) * k, hello, ink.text, 1.0)
+    let ends: [(str, float.panel.Act); 5] = [("\u{E8A5}", .Begin(.Place(0))), ("\u{E896}", .Begin(.Place(1))), ("\u{E713}", .Edit), ("\u{E72E}", .Power(0)), ("\u{E7E8}", .Begin(.Powers))]
+    for i in 0..5 { let (icon, act) = ends[i].clone(); float.panel.corner(mut p, wide - 18.0 - (5 - i).to_f32() * 38.0, y + 3.0, icon, act, ink, mut t, k) }
+}
+
+fn sign_of(kind: float.search.Kind) -> (str, str) { match kind { .App => ("\u{ECAA}", "App"), .File => ("\u{E8A5}", "File"), .Page => ("\u{E713}", "Setting"), .Sum => ("\u{E8EF}", "Answer"), .Web => ("\u{E774}", "Web"), .Window => ("\u{E737}", "Open window"), .Tool => ("\u{E90F}", "Tool"), .Game => ("\u{E7FC}", "Game"), .Command => ("\u{E756}", "Command"), .Folder => ("\u{E8B7}", "Folder") } }
+
+fn Start.results(s: Start, mut p: float.panel.Page, wide: f32, faces: Map<str, float.paint.Canvas>, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    for i in 0..s.found.len() {
+        let y = 78.0 + i.to_f32() * 56.0
+        let b = float.paint.area(18.0 * k, y * k, (wide - 36.0) * k, 52.0 * k)
+        if i == s.pick { p.canvas.fill(b, 13.0 * k, ink.accent, 0.2); p.canvas.fill(float.paint.area(18.0 * k, (y + 17.0) * k, 3.0 * k, 18.0 * k), 1.5 * k, ink.accent, 1.0) }
+        p.hits.push(float.panel.Hit { place: float.paint.area(18.0, y, wide - 36.0, 52.0), act: .Found(i), round: 13.0 })
+        let f = s.found[i].clone()
+        let (icon, kind) = sign_of(f.kind)
+        if f.kind is .App | .File || (faces.lookup(f.target) ?? float.paint.Canvas {}).w > 0 { float.panel.face_or_shape(mut p.canvas, faces, f.target, 32.0 * k, (y + 10.0) * k, 32.0 * k, ink, mut t) } else { float.panel.chip(mut p, 32.0, y + 10.0, icon, i == s.pick, ink, mut t, k) }
+        let w = float.panel.ending(mut p, .Small, wide - 34.0, y + 31.0, 110.0, kind, ink.text, 0.5, mut t, k)
+        let two = !f.note.is_empty() && f.note != kind
+        let _ = t.draw(mut p.canvas, if f.kind is .Sum { .Title } else { .Strong }, 78.0 * k, (y + (if two { 23.0 } else { 31.0 })) * k, (wide - 130.0 - w) * k, f.name, ink.text, 1.0)
+        if two { let _ = t.draw(mut p.canvas, .Small, 78.0 * k, (y + 40.0) * k, (wide - 130.0 - w) * k, f.note, ink.text, 0.55) }
+    }
+}
+
+fn side_card(mut p: float.panel.Page, x: f32, tall: f32, ink: float.panel.Ink, k: f32) { p.canvas.fill(float.paint.area(x * k, 18.0 * k, (SIDE - 18.0) * k, (tall - 36.0) * k), 16.0 * k, ink.text, 0.06) }
+
+fn lead(mut p: float.panel.Page, words: str, x: f32, y: f32, w: f32, act: float.panel.Act, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    p.canvas.fill(float.paint.area(x * k, y * k, w * k, 38.0 * k), 12.0 * k, ink.accent, 1.0)
+    float.panel.middle(mut p, .Strong, x + w * 0.5, y + 24.0, w, words, ink.fill_text, 1.0, mut t, k)
+    p.hits.push(float.panel.Hit { place: float.paint.area(x, y, w, 38.0), act, round: 12.0 })
+}
+
+fn Start.plain_side(s: Start, mut p: float.panel.Page, wide: f32, tall: f32, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    side_card(mut p, wide, tall, ink, k)
+    let mid = wide + (SIDE - 18.0) * 0.5
+    if s.pick >= s.found.len() { float.panel.middle(mut p, .Body, mid, tall * 0.5, SIDE - 40.0, "Nothing found", ink.text, 0.6, mut t, k); return }
+    let (icon, kind) = sign_of(s.found[s.pick].kind)
+    p.canvas.fill(float.paint.area((mid - 28.0) * k, 44.0 * k, 56.0 * k, 56.0 * k), 17.0 * k, ink.accent, 0.26)
+    float.panel.middle(mut p, .Icon, mid, 78.0, 40.0, icon, ink.text, 1.0, mut t, k)
+    float.panel.middle(mut p, .Strong, mid, 126.0, SIDE - 50.0, s.found[s.pick].name, ink.text, 1.0, mut t, k)
+    float.panel.middle(mut p, .Small, mid, 145.0, SIDE - 50.0, kind, ink.text, 0.55, mut t, k)
+    lead(mut p, if s.found[s.pick].kind is .Sum { "Copy the answer" } else { "Open" }, wide + 14.0, 162.0, SIDE - 46.0, .Found(s.pick), ink, mut t, k)
+}
+
+fn Start.side(s: Start, mut p: float.panel.Page, c: Cell, wide: f32, tall: f32, faces: Map<str, float.paint.Canvas>, renaming: bool, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
+    side_card(mut p, wide, tall, ink, k)
+    let mid = wide + (SIDE - 18.0) * 0.5
+    if s.menu is .Some(_) { float.panel.corner(mut p, wide + SIDE - 54.0, 22.0, "\u{E711}", .Begin(.Back), ink, mut t, k) }
+    s.icon(mut p, c, faces, mid - 28.0, 44.0, 56.0, ink, mut t, k)
+    float.panel.middle(mut p, .Strong, mid, 126.0, SIDE - 50.0, c.name, ink.text, 1.0, mut t, k)
+    if renaming { p.canvas.fill(float.paint.area((mid - 60.0) * k, 132.0 * k, 120.0 * k, 2.0 * k), 1.0 * k, ink.accent, 1.0) } else { float.panel.middle(mut p, .Small, mid, 145.0, SIDE - 50.0, match c.kind { .App => "App", .File => "File", .Folder => "Folder" }, ink.text, 0.55, mut t, k) }
+    lead(mut p, "Open", wide + 14.0, 162.0, SIDE - 46.0, .Begin(.Open), ink, mut t, k)
+    let rows: Vec<(str, str, float.panel.StartAct)> = []
+    if c.kind is .Folder { rows.push(("\u{E70F}", "Rename, then Enter", .Rename)); rows.push(("\u{E74D}", "Take it apart", .Apart)) } else {
+        if c.kind is .App {
+            rows.push(("\u{E7EF}", "Run as administrator", .Admin))
+            rows.push((if s.pinned(c.id) { "\u{E77A}" } else { "\u{E718}" }, if s.pinned(c.id) { "Unpin from Start" } else { "Pin to Start" }, .Pin))
+            rows.push(("\u{E840}", "Pin to the bar", .Bar))
+        }
+        rows.push(("\u{E838}", "Show in its folder", .Where))
+        if c.kind is .App { rows.push(("\u{E74D}", "Uninstall", .Uninstall)) }
+    }
+    let y: f32 = 210.0
+    for (icon, words, act) in rows {
+        let _ = t.draw(mut p.canvas, .Icon, (wide + 24.0) * k, (y + 23.0) * k, 24.0 * k, icon, ink.text, 0.9)
+        let _ = t.draw(mut p.canvas, .Body, (wide + 52.0) * k, (y + 22.0) * k, (SIDE - 80.0) * k, words, ink.text, 1.0)
+        p.hits.push(float.panel.Hit { place: float.paint.area(wide + 10.0, y, SIDE - 38.0, 34.0), act: .Begin(act), round: 10.0 })
+        y += 36.0
+    }
+    if !(c.kind is .App) || s.menu is .None { return }
+    let _ = t.draw(mut p.canvas, .Small, (wide + 24.0) * k, (y + 22.0) * k, 160.0 * k, "Put it in a folder", ink.text, 0.6)
+    y += 30.0
+    for i in 0..s.slots.len() + 1 {
+        if i < s.slots.len() && s.slots[i].name.is_empty() { continue }
+        if y > tall - 60.0 { break }
+        float.panel.choice(mut p, if i < s.slots.len() { s.slots[i].name } else { "New folder" }, wide + 14.0, y, SIDE - 46.0, false, .Begin(.Folder(i)), ink, mut t, k)
+        y += 38.0
+    }
+}
+
+fn sample() -> Start { Start { apps: [float.search.App { name: "Calculator", id: "c" }, float.search.App { name: "Calendar", id: "d" }, float.search.App { name: "Paint", id: "p" }] } }
+
+test "typing narrows the list, and arrows move inside it" {
+    let s = sample()
+    s.typed('c')
+    s.typed('a')
+    s.typed('l')
+    assert s.query == "cal"
+    assert s.found.len() >= 3
+    s.move_by(40)
+    assert s.pick == 1
+    s.typed(8)
+    assert s.query == "ca"
+    assert s.pick == 0
+}
+
+test "what was opened last comes first" {
+    let s = sample()
+    s.used("p")
+    s.used("d")
+    s.used("p")
+    assert s.recent.len() == 2
+    assert s.cells()[0].id == "p"
+}
+
+test "pins, folders and moving between rows" {
+    let s = sample()
+    s.pin("p", .None)
+    assert s.letters()[0].0 == 3 && s.letters().len() == 2
+    assert s.seat().0 == 0.0
+    assert s.cells()[0].id == "p"
+    s.pin("c", .Some(9))
+    s.pin("p", .Some(1))
+    assert s.slots.len() == 1
+    assert s.slots[0].ids.len() == 2
+    assert s.cells()[0].kind is .Folder
+    s.move_by(40)
+    assert s.pick == 1
+    s.move_by(38)
+    assert s.pick == 0
+    s.inside = .Some(0)
+    assert s.cells().len() == 2
+    s.inside = .None
+    s.unpin("c")
+    s.unpin("p")
+    assert s.slots.is_empty()
+}

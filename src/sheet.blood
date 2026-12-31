@@ -1,0 +1,377 @@
+/// The card that carries whatever is open: a window of its own above the bar, so that opening it moves nothing else.
+/// Also the islands that fill up when the sound or the brightness changes, and a piece on its way from hand to bar.
+namespace float.app
+
+const SHEET: u64 = 3
+const LEVELS: u64 = 4
+const LIFT: f32 = 22.0
+const AIR: f32 = 10.0
+const MARGIN: f32 = 40.0
+const LEVEL_MS: u64 = 1_500
+
+@derive(Copy)
+pub struct Sheet { x: motion.Value = REST, y: motion.Value = REST, w: motion.Value = REST, h: motion.Value = REST, rise: motion.Value = REST, ready: bool = false, stale: bool = false, slid: bool = false, moved: bool = false }
+
+@derive(Copy)
+pub struct Level { until: u64 = 0, rise: motion.Value = REST, fill: motion.Value = REST, x: motion.Value = REST }
+
+fn App.opened(a: App) -> bool { a.edit || a.open != .Nothing }
+
+fn App.anchor(a: App) -> (f32, bool) {
+    let i = a.home(a.open) ?? return (a.far() * 0.5, false)
+    let piece: Option<float.layout.Piece> = match a.open { .Piece(p) => .Some(p), .App(_) | .AppMenu(_) => .Some(.Apps), .Kept => .Some(.Clock), .Tools => .Some(.Start), .Notice => .Some(.Controls), _ => .None }
+    let mid = a.panes[i].x.to + a.panes[i].w.to * 0.5
+    if piece is .Some(p) && a.panes[i].pieces.contains(p) {
+        let s = a.slots[p.index()]
+        mid = s.x + s.w.x * 0.5
+        if a.open is .App(j) | .AppMenu(j) && j < a.dock.items.len() { mid = s.x + 4.0 * a.k() + a.dock.items[j].x.x }
+    }
+    (mid, a.panes[i].top)
+}
+
+fn App.sheet_box(a: App) -> float.paint.Box2 {
+    let k = a.k()
+    let (w, h) = (a.live.page.w * k, a.live.page.h * k)
+    if a.edit { return float.paint.area(((a.wide - w) * 0.5).floor(), ((a.floor - h) * 0.42).floor(), w, h) }
+    let (long, thick) = a.along(w, h)
+    let (mid, top) = a.anchor()
+    let edge = (a.look.edge + a.look.high + AIR) * k
+    let least = a.look.edge * k
+    let x = std.num.max(std.num.min(mid - long * 0.5, a.far() - least - long), least).floor()
+    a.turned(float.paint.area(x, if a.starts(top) { edge } else { a.deep_() - edge - thick }, long, thick))
+}
+
+fn App.on_sheet(a: App, x: f32, y: f32) -> bool {
+    if !a.opened() || a.live.page.w == 0.0 { return false }
+    let b = a.sheet_box()
+    if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h { return true }
+    if a.edit { return false }
+    let (u, v) = a.along(x, y)
+    let flat = a.turned(b)
+    let (_, top) = a.anchor()
+    let gap = (AIR + 1.0) * a.k()
+    u >= flat.x && u < flat.x + flat.w && (if a.starts(top) { v < flat.y && v >= flat.y - gap } else { v >= flat.y + flat.h && v < flat.y + flat.h + gap })
+}
+
+fn App.on_page(a: App, x: f32, y: f32) -> (f32, f32) {
+    let b = a.sheet_box()
+    ((x - b.x) / a.k(), (y - b.y) / a.k())
+}
+
+fn App.step_sheet(mut a: App, dt: f32) -> bool needs { float.win.Win } {
+    let there = a.opened() && a.live.page.w > 0.0
+    if there {
+        let b = a.sheet_box()
+        if a.sheet.ready && ((b.x + b.w * 0.5) - (a.sheet.x.to + a.sheet.w.to * 0.5)).abs() > 420.0 * a.k() { a.sheet.ready = false; a.sheet.rise = REST; a.old = .{}; a.free_old() }
+        if !a.sheet.ready {
+            a.sheet.ready = true
+            a.sheet.stale = true
+            a.sheet.x = motion.rest(b.x)
+            a.sheet.y = motion.rest(b.y)
+            a.sheet.w = motion.rest(b.w)
+            a.sheet.h = motion.rest(b.h)
+            a.live.fade = motion.rest(1.0)
+        }
+        a.sheet.x.to = b.x
+        a.sheet.y.to = b.y
+        a.sheet.w.to = b.w
+        a.sheet.h.to = b.h
+    }
+    a.sheet.rise.to = if there { 1.0 } else { 0.0 }
+    let alive = false
+    if go(mut a.sheet.x, MOVE, dt) { alive = true }
+    if go(mut a.sheet.y, MOVE, dt) { alive = true }
+    if go(mut a.sheet.w, MOVE, dt) { alive = true }
+    if go(mut a.sheet.h, MOVE, dt) { alive = true }
+    if go(mut a.live.fade, FADE, dt) { alive = true }
+    a.old.fade.to = 0.0
+    if go(mut a.old.fade, FADE, dt) { alive = true } else if a.old.page.w > 0.0 { a.old = .{}; a.free_old() }
+    if alive { a.sheet.stale = true }
+    let sliding = go(mut a.slip, FOLLOW, dt)
+    a.live.page.shift = a.slip.x
+    if sliding { a.sheet.slid = true }
+    a.sheet.moved = go(mut a.sheet.rise, if there { RISE } else { SINK }, dt)
+    if !there && a.sheet.ready && a.sheet.rise.x < 0.02 {
+        a.sheet = .{}
+        a.live = .{}
+        a.old = .{}
+        a.retire()
+        a.free_old()
+        a.hide_view(SHEET)
+        a.ground = .{}
+        a.bare = .{}
+    }
+    alive || sliding || a.sheet.moved
+}
+
+fn App.veil_of(a: App, more: f32) -> f32 {
+    let base: f32 = if a.paper() { 0.6 } else { 0.5 }
+    float.paint.clamp01(base + more + (a.look.tint - 50.0) / 50.0 * 0.34)
+}
+
+fn App.body(mut a: App, v: u64, b: float.paint.Box2, r: f32, o: f32, slot: u64) {
+    let ink = a.ink()
+    if !a.clear { a.views[v].frame.slate(b, r, ink.high, ink.low, o, a.wall, float.paint.at(a.views[v].x, a.views[v].y)); return }
+    a.views[v].frame.veil(b, r, ink.high, ink.low, a.veil_of(0.0) * o)
+    a.panes_of[slot] = .{ b: float.paint.area(b.x + a.views[v].x, b.y + a.views[v].y, b.w, b.h), r, o }
+}
+
+pub fn App.pour_glass(mut a: App) needs { float.frost.Glass, float.shell.Call, float.shell.Ole, float.win.Win } {
+    let want = a.look.surface is .Windows && !a.firm
+    if want && a.frost.hwnd == 0 && !a.no_glass { a.no_glass = !a.frost.under(a.screen) }
+    let clear = want && !a.no_glass
+    if clear != a.clear { a.clear = clear; a.page_stale = true; a.stale = true; a.sheet.stale = true; if !clear { for n in 0..20 { a.panes_of[n].o = 0.0 } } }
+    if a.frost.hwnd == 0 || a.no_glass { return }
+    let any = false
+    for n in 0..20 { if a.panes_of[n].o > 0.004 { any = true }; if a.panes_of[n].o > 0.0 || n < a.frost.sheets.len() { a.frost.lay(n, a.panes_of[n].b, a.panes_of[n].r, a.panes_of[n].o) } }
+    if any == a.frost.shown { return }
+    a.frost.shown = any
+    let _ = float.win.Win.show(a.frost.hwnd, if any { 4 } else { 0 })
+    if any { a.sink_glass() }
+}
+
+fn App.sink_glass(a: App) needs { float.win.Win } {
+    if !a.frost.shown { return }
+    for n in [0u64, 1, SHEET, LEVELS, LEVELS + 1, ISLE, 2] { if a.views[n].shown { let _ = float.win.Win.place(a.frost.hwnd, a.views[n].surface.hwnd.to_i64(), 0, 0, 0, 0, 0x13); return } }
+}
+
+fn App.hide_view(mut a: App, v: u64) needs { float.win.Win } {
+    a.panes_of[match v { 0 | 1 => 19, 2 => 17, 3 => 14, n => n + 11 }].o = 0.0
+    if !a.views[v].shown { return }
+    a.views[v].shown = false
+    let _ = float.win.Win.show(a.views[v].surface.hwnd, 0)
+    a.views[v].drop_frame()
+}
+
+fn App.show_view(mut a: App, v: u64) needs { float.win.Win } {
+    if a.views[v].shown { return }
+    a.views[v].shown = true
+    let _ = float.win.Win.show(a.views[v].surface.hwnd, 4)
+    let _ = float.win.Win.place(a.views[v].surface.hwnd, -1, 0, 0, 0, 0, 0x13)
+}
+
+fn App.draw_sheet(mut a: App) needs { float.win.Win } {
+    if !a.sheet.ready || a.live.page.w == 0.0 { return }
+    let k = a.k()
+    let ink = a.ink()
+    let pad = MARGIN * k
+    let left = (a.sheet.x.x - pad).floor()
+    let top = (a.sheet.y.x - pad).floor()
+    let b = float.paint.area(a.sheet.x.x - left, a.sheet.y.x - top, a.sheet.w.x, a.sheet.h.x)
+    let whole = a.sheet.stale || a.views[SHEET].frame.w == 0
+    if whole { a.sheet.stale = false; a.paint_base(b, left, top) }
+    if whole || a.sheet.slid {
+        a.sheet.slid = false
+        let nested = a.live.page.inner.w > 0
+        let first = if nested && !whole { (b.y + a.live.page.window.y * k).to_u64() } else { 0 }
+        let past = if nested && !whole { (b.y + (a.live.page.window.y + a.live.page.window.h) * k + 1.0).to_u64() } else { a.ground.h }
+        a.views[SHEET].frame.take_rows(a.ground, if a.hovered_out { 0 } else { first }, if a.hovered_out { a.ground.h } else { past })
+        a.hovered_out = false
+        a.paint_hover(b)
+        a.views[SHEET].stamp_inner(a.live.page, b, a.live.fade.x, k)
+        a.draw_thumb(b)
+        a.views[SHEET].fresh = true
+    }
+    let away = (1.0 - a.sheet.rise.x) * LIFT * k
+    let (_, up) = a.anchor()
+    let (dx, dy): (f32, f32) = if a.edit { (0.0, away) } else { a.along(0.0, if a.starts(up) { -away } else { away }) }
+    a.views[SHEET].x = left + dx
+    a.views[SHEET].y = top + dy
+    let seen = float.paint.ease(0.0, 0.7, a.sheet.rise.x)
+    a.panes_of[14] = .{ b: float.paint.area(a.sheet.x.x + dx, a.sheet.y.x + dy, a.sheet.w.x, a.sheet.h.x), r: a.sheet_round(), o: seen }
+    a.views[SHEET].present_faint(seen)
+    a.show_view(SHEET)
+    a.set_glass(pad, seen)
+}
+
+fn App.paint_base(mut a: App, b: float.paint.Box2, left: f32, top: f32) {
+    let k = a.k()
+    let ink = a.ink()
+    let pad = MARGIN * k
+    let r = a.sheet_round()
+    let of: [f32; 9] = [b.w, b.h, left, top, r, ink.accent.to_f32(), ink.high.to_f32() + ink.low.to_f32() * 0.5, a.veil_of(0.2) + a.look.shadow, if a.clear { 1.0 } else { 0.0 }]
+    let same = a.bare.w > 0 && a.edit && of == a.bare_of
+    if same { a.ground.take_rows(a.bare, 0, a.bare.h) } else {
+        a.ground.reset((b.w + pad * 2.0 + 1.0).to_u64(), (b.h + pad * 2.0 + 1.0).to_u64())
+        a.ground.shadow(float.paint.area(b.x, b.y + 9.0 * k, b.w, b.h), r, 30.0 * k, 0.0088 * a.look.shadow)
+        if a.clear { a.ground.veil(b, r, ink.high, ink.low, a.veil_of(0.2)) } else { a.ground.slate(b, r, ink.high, ink.low, 1.0, a.dusk, float.paint.at(left, top)) }
+        if !a.edit { a.light_sheet(b, r, left, top) }
+        a.ground.lit_rim(b, r, ink.rim, ink.rim_power)
+        if a.edit && b.w == a.sheet.w.to && b.h == a.sheet.h.to { a.bare = a.ground.clone(); a.bare_of = of } else if a.bare.w > 0 { a.bare = .{} }
+    }
+    if a.old.page.w > 0.0 { a.ground.stamp_in(a.old.page.canvas, b.x.to_i64(), b.y.to_i64(), a.old.fade.x, b) }
+    a.ground.stamp_in(a.live.page.canvas, b.x.to_i64(), b.y.to_i64(), a.live.fade.x, b)
+}
+
+fn App.paint_hover(mut a: App, b: float.paint.Box2) {
+    let k = a.k()
+    let h = a.over_hit ?? return
+    if h >= a.live.page.hits.len() || a.live.page.hits[h].round <= 0.0 { return }
+    let q = a.live.page.place(h)
+    let window = a.live.page.window
+    if a.live.page.hits[h].inner { let low = std.num.min(q.y + q.h, window.y + window.h); q.y = std.num.max(q.y, window.y); q.h = std.num.max(low - q.y, 0.0) } else { a.hovered_out = true }
+    let at = float.paint.area(b.x + q.x * k, b.y + q.y * k, q.w * k, q.h * k)
+    a.views[SHEET].frame.fill(at, a.live.page.hits[h].round * k, a.ink().text, 0.07)
+    if a.hand != 0 { a.views[SHEET].frame.rim(at, a.live.page.hits[h].round * k, a.ink().accent, 1.0) }
+}
+
+fn View.stamp_inner(mut v: View, p: float.panel.Page, b: float.paint.Box2, fade: f32, k: f32) {
+    if p.inner.w == 0 { return }
+    let clip = float.paint.area(b.x + p.window.x * k, b.y + p.window.y * k, p.window.w * k, std.num.min(p.window.h * k, b.h - p.window.y * k))
+    v.frame.stamp_soft(p.inner, clip.x.to_i64(), (clip.y - p.shift * k).round().to_i64(), fade, clip, std.num.min(p.shift * k, 18.0 * k), std.num.min((p.slack() - p.shift) * k, 18.0 * k))
+}
+
+fn App.draw_thumb(mut a: App, b: float.paint.Box2) {
+    let k = a.k()
+    let slack = a.live.page.slack()
+    if slack < 1.0 { return }
+    let w = a.live.page.window
+    let long = std.num.max(w.h * w.h / a.live.page.tall, 28.0)
+    let at = w.y + (w.h - long) * a.live.page.shift / slack
+    a.views[SHEET].frame.fill(float.paint.area(b.x + (w.x + w.w + 4.0) * k, b.y + at * k, 3.0 * k, long * k), 1.5 * k, a.ink().text, 0.22)
+}
+
+fn App.scroll_by(mut a: App, by: f32) {
+    a.slip.to = std.num.clamp(a.slip.to + by, 0.0, a.live.page.slack())
+    a.over_hit = .None
+    a.shifting = true
+    if a.open == .Piece(.Start) { a.ask_start() }
+}
+
+fn App.settle_scroll(mut a: App) {
+    let most = a.live.page.slack()
+    if a.slip.to > most { a.slip.to = most }
+    if a.slip.x > most { a.slip.x = most }
+    a.live.page.shift = a.slip.x
+}
+
+fn App.sheet_round(a: App) -> f32 { std.num.min(a.round.x + 4.0, 26.0) * a.k() }
+
+fn App.light_sheet(mut a: App, b: float.paint.Box2, r: f32, left: f32, top: f32) {
+    let (mid, up) = a.anchor()
+    let side = a.stands()
+    let first = a.starts(up)
+    let floor = if side { if first { b.x } else { b.x + b.w } } else if first { b.y } else { b.y + b.h }
+    let rgb = if a.open is .App(i) | .AppMenu(i) && i < a.dock.items.len() { a.dock.items[i].tint } else { a.ink().accent }
+    a.ground.glow_at(side, mid - (if side { top } else { left }), floor, !first, 74.0 * a.k(), rgb, 0.42 * a.ink().light, b, r)
+}
+
+fn App.set_glass(a: App, pad: f32, seen: f32) needs { float.win.Win } {
+    let k = a.k()
+    for g in a.live.page.glasses {
+        let x = (pad + g.place.x * k).to_i32()
+        let y = (pad + g.place.y * k).to_i32()
+        float.glass.set(g.thumb, .{ left: x, top: y, right: x + (g.place.w * k).to_i32(), bottom: y + (g.place.h * k).to_i32() }, .None, seen * float.paint.clamp01(a.live.fade.x))
+    }
+}
+
+fn App.show_level(mut a: App, bright: bool) {
+    if !a.look.bars { return }
+    let n: u64 = if bright { 1 } else { 0 }
+    let v = if bright { a.bright ?? 0.0 } else if a.quiet { 0.0 } else { a.volume }
+    a.levels[n].until = a.now + LEVEL_MS
+    if a.levels[n].rise.x < 0.05 { a.levels[n].fill = motion.rest(v); a.levels[n].x = motion.rest(a.level_place(n)) }
+    a.levels[n].fill.to = v
+    a.levels_stale = true
+}
+
+fn App.level_place(a: App, n: u64) -> f32 {
+    let both = a.levels[0].until > a.now && a.levels[1].until > a.now
+    a.wide * 0.5 + (if !both { 0.0 } else if n == 0 { -126.0 } else { 126.0 }) * a.k()
+}
+
+fn App.step_levels(mut a: App, dt: f32) -> bool needs { float.win.Win } {
+    let alive = false
+    for n in 0..2 {
+        let on = a.levels[n].until > a.now
+        a.levels[n].rise.to = if on { 1.0 } else { 0.0 }
+        a.levels[n].x.to = a.level_place(n)
+        if go(mut a.levels[n].x, MOVE, dt) { alive = true }
+        if go(mut a.levels[n].fill, FOLLOW, dt) { alive = true }
+        if go(mut a.levels[n].rise, if on { RISE } else { SINK }, dt) { alive = true }
+        if !on && a.levels[n].rise.x < 0.02 { a.levels[n].until = 0; a.hide_view(LEVELS + n) }
+    }
+    alive
+}
+
+fn App.level_waits(a: App) -> bool { a.levels[0].until != 0 || a.levels[1].until != 0 }
+
+fn App.draw_levels(mut a: App) needs { float.win.Win } {
+    if a.has_isle() && !a.hidden { for n in 0u64..2 { a.hide_view(LEVELS + n) }; return }
+    let k = a.k()
+    let ink = a.ink()
+    let pad = MARGIN * k
+    for n in 0..2 {
+        if a.levels[n].until == 0 { continue }
+        let v = LEVELS + n
+        let (w, h) = (240.0 * k, 44.0 * k)
+        let b = float.paint.area(pad, pad, w, h)
+        let r = h * 0.5
+        let mid = b.y + r
+        a.views[v].frame.reset((w + pad * 2.0).to_u64(), (h + pad * 2.0).to_u64())
+        a.views[v].frame.shadow(float.paint.area(b.x, b.y + 7.0 * k, w, h), r, 24.0 * k, 0.4)
+        a.views[v].x = (a.levels[n].x.x - w * 0.5 - pad).floor()
+        a.body(v, b, r, 1.0, 15 + n)
+        a.views[v].frame.lit_rim(b, r, ink.rim, ink.rim_power)
+        let share = float.paint.clamp01(a.levels[n].fill.x)
+        let icon = if n == 1 { "\u{E706}" } else { float.sound.icon(a.volume, a.quiet) }
+        a.centred(v, .Icon, b.x + 25.0 * k, mid + 6.0 * k, icon, ink.text, 1.0)
+        let rail = float.paint.area(b.x + 46.0 * k, mid - 3.0 * k, 134.0 * k, 6.0 * k)
+        a.views[v].frame.fill(rail, 3.0 * k, ink.text, 0.17)
+        if share > 0.004 { a.views[v].frame.fill(float.paint.area(rail.x, rail.y, std.num.max(rail.w * share, rail.h), rail.h), 3.0 * k, ink.accent, 1.0) }
+        let words = "${(share * 100.0 + 0.5).to_u64()}%"
+        a.centred(v, .Strong, b.x + 209.0 * k, mid + 5.0 * k, words, ink.text, 1.0)
+        let lift = (1.0 - a.levels[n].rise.x) * 14.0 * k
+        let floor = a.floor - (if a.shown.bottom.is_empty() || a.stands() || a.hidden || a.up.to < 0.5 { 26.0 } else { a.look.edge + a.look.high + 16.0 }) * k
+        a.views[v].x = (a.levels[n].x.x - w * 0.5 - pad).floor()
+        a.views[v].y = (floor - h - pad + lift).floor()
+        a.views[v].fresh = true
+        let seen = float.paint.ease(0.0, 0.7, a.levels[n].rise.x)
+        a.panes_of[15 + n] = .{ b: float.paint.area(a.views[v].x + pad, a.views[v].y + pad, w, h), r, o: seen }
+        a.views[v].present_faint(seen)
+        a.show_view(v)
+    }
+}
+
+fn App.draw_carried(mut a: App) needs { float.win.Win } {
+    let held = a.carry
+    let p = held ?? a.flying ?? return
+    let k = a.k()
+    let s = p.index()
+    if held is .None && a.slots[s].dx.x.abs() < 1.0 && a.slots[s].dy.x.abs() < 1.0 { a.slots[s].dx = REST; a.slots[s].dy = REST; a.flying = .None; a.hide_view(2); a.stale = true; return }
+    let (u, v) = if held is .Some(_) { (a.carried.x, a.carried.y) } else { (a.slots[s].x + a.slots[s].dx.x, a.row_of(p) + a.slots[s].dy.x) }
+    let pad = MARGIN * k
+    let ink = a.ink()
+    let flat = float.paint.area(pad, pad, a.slots[s].w.x + 8.0 * k, a.high.x * k)
+    let b = a.turned(flat)
+    let r = std.num.min(a.round.x * k, std.num.min(b.w, b.h) * 0.5)
+    let (x, y) = a.along(u - 4.0 * k - pad, v - pad)
+    a.views[2].x = x.floor()
+    a.views[2].y = y.floor()
+    a.views[2].frame.reset((b.w + pad * 2.0).to_u64(), (b.h + pad * 2.0).to_u64())
+    a.views[2].frame.shadow(float.paint.area(b.x, b.y + 12.0 * k, b.w, b.h), r, 26.0 * k, 0.42)
+    a.body(2, b, r, 1.0, 17)
+    a.views[2].frame.lit_rim(b, r, ink.rim, ink.rim_power)
+    let kept = a.slots[s]
+    a.slots[s].x = flat.x + 4.0 * k
+    a.slots[s].dx = REST
+    a.slots[s].dy = REST
+    a.slots[s].o = motion.rest(1.0)
+    a.draw_piece(2, p, flat.y, 1.0)
+    a.slots[s] = kept
+    a.views[2].present()
+    a.show_view(2)
+}
+
+fn App.draw_seams(mut a: App, v: u64, top: bool) {
+    let k = a.k()
+    let ink = a.ink()
+    for m in a.seams() {
+        if m.top != top { continue }
+        let on = a.over_seam is .Some(o) && o.top == m.top && o.pane == m.pane && o.at == m.at && o.join == m.join
+        let mid = m.y - a.inset(v) + a.high.x * k * 0.5
+        let tall = (if on { 15.0 } else { 10.0 }) * k
+        let line = a.turned(if m.join { float.paint.area(m.x - 5.0 * k, mid - 1.0 * k, 10.0 * k, 2.0 * k) } else { float.paint.area(m.x - 1.0 * k, mid - tall, 2.0 * k, tall * 2.0) })
+        a.views[v].frame.fill(line, 1.0 * k, if m.join { 0xFFFFFF } else { ink.text }, if on { 1.0 } else if m.join { 0.6 } else { 0.32 })
+    }
+}

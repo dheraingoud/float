@@ -1,0 +1,29 @@
+/// Plain text on the Windows clipboard.
+namespace float.clipboard
+
+const UNICODE: u32 = 13
+
+pub fn put(hwnd: u64, text: str) needs { float.win.Win } {
+    if float.win.Win.clipboard_open(hwnd) == 0 { return }
+    let units = float.win.wide(text)
+    let memory = float.win.Win.memory_new(2, units.len() * 2)
+    if memory != 0 {
+        let _ = float.win.Win.text_to(float.win.Win.memory_lock(memory), units)
+        let _ = float.win.Win.memory_unlock(memory)
+        let _ = float.win.Win.clipboard_empty()
+        let _ = float.win.Win.clipboard_set(UNICODE, memory)
+    }
+    let _ = float.win.Win.clipboard_close()
+}
+
+pub fn get(hwnd: u64) -> str needs { float.win.Win } {
+    if float.win.Win.clipboard_open(hwnd) == 0 { return "" }
+    defer { let _ = float.win.Win.clipboard_close() }
+    let memory = float.win.Win.clipboard_get(UNICODE)
+    if memory == 0 { return "" }
+    let units: Vec<u16> = Vec.filled(4096, 0)
+    let _ = float.win.Win.text_from(mut units, float.win.Win.memory_lock(memory), 4096)
+    let _ = float.win.Win.memory_unlock(memory)
+    let end = units.find_index({ u => u == 0 }) ?? 0
+    std.utf16.utf16_to_utf8_lossy(units.view_of()[0..end]).replace("\r\n", " ").replace("\n", " ")
+}

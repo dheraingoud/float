@@ -1,0 +1,212 @@
+/// What search knows beyond apps: files, games, Windows tools, open windows, units, dates and short commands.
+namespace float.finder
+
+pub struct File { name: str, low: str, path: str }
+
+const FOLDERS: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"
+
+pub fn folder(name: str) -> str needs { float.win.Win } {
+    let units: Vec<u8> = Vec.filled(1040, 0)
+    let size: u32 = 1040
+    if float.win.Win.registry_raw(0xFFFF_FFFF_8000_0001, float.win.wide(FOLDERS), float.win.wide(name), 0x2, 0, mut units, mut size) != 0 { return "" }
+    let wide: Vec<u16> = []
+    for i in 0..size.to_u64() / 2 { let u = units[i * 2].to_u16() | (units[i * 2 + 1].to_u16() << 8); if u != 0 { wide.push(u) } }
+    float.win.text(wide, wide.len().to_i32())
+}
+
+pub fn places() -> Vec<str> needs { float.win.Win } {
+    let out: Vec<str> = []
+    for n in ["Desktop", "Personal", "{374DE290-123F-4565-9164-39C4925E467B}", "My Pictures", "My Video", "My Music"] { let f = folder(n); if !f.is_empty() && !out.contains(f) { out.push(f) } }
+    out
+}
+
+fn skipped(name: str) -> bool { name.starts_with(".") || name.starts_with("~$") || ["node_modules", "target", "__pycache__", "dist", "build", "venv", "desktop.ini", "thumbs.db"].find_index({ s => s == name.lower() }) is .Some(_) }
+
+pub fn walk(roots: [str], most: u64) -> Vec<File> needs { std.sys.Fs } {
+    let out: Vec<File> = []
+    let queue: Vec<(str, u64)> = []
+    for r in roots { queue.push((r.clone(), 0)) }
+    let at: u64 = 0
+    while at < queue.len() && out.len() < most {
+        let (dir, deep) = queue[at].clone()
+        at += 1
+        let all = std.sys.Fs.list(dir) catch { _ => continue }
+        for f in all {
+            if skipped(f.name) || out.len() >= most { continue }
+            let path = "$dir\\${f.name}"
+            if f.kind is .Dir { if deep < 5 && roots.find_index({ r => r == path }) is .None { queue.push((path.clone(), deep + 1)) } }
+            out.push(File { name: f.name.clone(), low: f.name.lower(), path })
+        }
+    }
+    out
+}
+
+fn quoted(line: str) -> (str, str) {
+    let parts = line.split("\"")
+    if parts.len() >= 4 { (parts[1].clone(), parts[3].clone()) } else { ("", "") }
+}
+
+pub fn game(text: str) -> Option<(str, str)> {
+    let id = ""
+    let name = ""
+    for line in text.split("\n") {
+        let (k, v) = quoted(line)
+        if k == "appid" { id = v } else if k == "name" { name = v }
+    }
+    if id.is_empty() || name.is_empty() || name.contains("Steamworks") || name.contains("Proton") { .None } else { .Some((name, id)) }
+}
+
+fn json_text(text: str, key: str) -> str {
+    let cut = text.split("\"$key\":")
+    if cut.len() < 2 { return "" }
+    let parts = cut[1].split("\"")
+    if parts.len() > 1 { parts[1].clone() } else { "" }
+}
+
+pub fn games() -> Vec<float.search.App> needs { std.sys.Fs, float.win.Win } {
+    let out: Vec<float.search.App> = []
+    let units: Vec<u8> = Vec.filled(1040, 0)
+    let size: u32 = 1040
+    if float.win.Win.registry_raw(0xFFFF_FFFF_8000_0001, float.win.wide("Software\\Valve\\Steam"), float.win.wide("SteamPath"), 0x2, 0, mut units, mut size) == 0 {
+        let wide: Vec<u16> = []
+        for i in 0..size.to_u64() / 2 { let u = units[i * 2].to_u16() | (units[i * 2 + 1].to_u16() << 8); if u != 0 { wide.push(u) } }
+        let steam = float.win.text(wide, wide.len().to_i32())
+        let homes: Vec<str> = [steam.clone()]
+        for line in (std.sys.Fs.read_text("$steam/steamapps/libraryfolders.vdf") catch { _ => "" }).split("\n") { let (k, v) = quoted(line); if k == "path" { homes.push(v.replace("\\\\", "\\")) } }
+        for h in homes {
+            let all = std.sys.Fs.list("$h/steamapps") catch { _ => continue }
+            for f in all { if f.name.starts_with("appmanifest_") && game(std.sys.Fs.read_text("$h/steamapps/${f.name}") catch { _ => "" }) is .Some((name, id)) { if out.find_index({ g => g.name == name }) is .None { out.push(float.search.App { name, id: "steam://rungameid/$id" }) } } }
+        }
+    }
+    let epic = "C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests"
+    let all = std.sys.Fs.list(epic) catch { _ => return out }
+    for f in all {
+        let text = std.sys.Fs.read_text("$epic\\${f.name}") catch { _ => continue }
+        let name = json_text(text, "DisplayName")
+        let id = json_text(text, "AppName")
+        if !name.is_empty() && !id.is_empty() { out.push(float.search.App { name, id: "com.epicgames.launcher://apps/$id?action=launch&silent=true" }) }
+    }
+    out
+}
+
+pub const TOOLS: [(str, str, str); 20] = [
+    ("Task Manager", "taskmgr.exe", "processes cpu"), ("Device Manager", "devmgmt.msc", "drivers hardware"), ("Disk Management", "diskmgmt.msc", "partitions"), ("Services", "services.msc", ""), ("Registry Editor", "regedit.exe", "regedit"),
+    ("Event Viewer", "eventvwr.msc", "logs"), ("Control Panel", "control.exe", ""), ("Computer Management", "compmgmt.msc", ""), ("System Information", "msinfo32.exe", "specs"), ("Resource Monitor", "resmon.exe", ""),
+    ("Task Scheduler", "taskschd.msc", "cron"), ("Environment variables", "rundll32.exe sysdm.cpl,EditEnvironmentVariables", "path env"), ("Network connections", "ncpa.cpl", "adapters"), ("Programs and Features", "appwiz.cpl", "uninstall"), ("Firewall", "firewall.cpl", "defender"),
+    ("Disk Cleanup", "cleanmgr.exe", ""), ("System Configuration", "msconfig.exe", "boot"), ("Character Map", "charmap.exe", "symbols"), ("Remote Desktop", "mstsc.exe", "rdp"), ("DirectX Diagnostic", "dxdiag.exe", "graphics"),
+]
+
+pub const COMMANDS: [(str, str, str); 12] = [
+    ("Lock", "lock", "away"), ("Sleep", "sleep", "suspend"), ("Restart", "restart", "reboot"), ("Shut down", "off", "power off shutdown"), ("Dark or light", "dark", "theme mode"), ("Mute or unmute", "mute", "sound silence"),
+    ("Pick a colour", "colour", "color picker"), ("Take a screenshot", "shot", "snip capture"), ("Copied things", "kept", "clipboard history"), ("Float settings", "settings", "options preferences"), ("Focus for 25 minutes", "focus", "pomodoro"), ("Empty the recycle bin", "bin", "trash"),
+]
+
+const UNITS: [(str, str, f64); 44] = [
+    ("mm", "m", 0.001), ("cm", "m", 0.01), ("m", "m", 1.0), ("km", "m", 1000.0), ("in", "m", 0.0254), ("inch", "m", 0.0254), ("inches", "m", 0.0254), ("ft", "m", 0.3048), ("feet", "m", 0.3048), ("yd", "m", 0.9144), ("mi", "m", 1609.344), ("mile", "m", 1609.344), ("miles", "m", 1609.344),
+    ("mg", "g", 0.001), ("g", "g", 1.0), ("kg", "g", 1000.0), ("t", "g", 1000000.0), ("oz", "g", 28.349523125), ("lb", "g", 453.59237), ("lbs", "g", 453.59237), ("pounds", "g", 453.59237), ("st", "g", 6350.29318),
+    ("ml", "l", 0.001), ("l", "l", 1.0), ("litres", "l", 1.0), ("gal", "l", 3.785411784), ("cup", "l", 0.2365882365), ("cups", "l", 0.2365882365), ("pt", "l", 0.473176473),
+    ("kb", "b", 1000.0), ("mb", "b", 1000000.0), ("gb", "b", 1000000000.0), ("tb", "b", 1000000000000.0), ("kib", "b", 1024.0), ("mib", "b", 1048576.0), ("gib", "b", 1073741824.0),
+    ("km/h", "s", 0.2777777777777778), ("kmh", "s", 0.2777777777777778), ("mph", "s", 0.44704), ("m/s", "s", 1.0), ("kn", "s", 0.5144444444444445), ("min", "z", 60.0), ("h", "z", 3600.0), ("days", "z", 86400.0),
+]
+
+fn unit(name: str) -> Option<(str, f64)> { for (n, kind, size) in UNITS { if n == name { return .Some((kind.clone(), size)) } }; .None }
+
+pub fn tidy(v: f64) -> str {
+    let digits: f64 = if v.abs() >= 100.0 { 100.0 } else if v.abs() >= 1.0 { 1000.0 } else { 1000000.0 }
+    float.search.sum("${(v.abs() * digits + 0.5).floor().to_u64()}/${digits.to_u64()}") ?? ""
+}
+
+pub fn convert(text: str) -> Option<str> {
+    let words: Vec<str> = []
+    for w in text.lower().replace("°", "").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.is_empty() { return .None }
+    let n: u64 = 0
+    for c in words[0].chars() { if (c >= '0' && c <= '9') || c == '.' || c == '-' { n += 1 } else { break } }
+    if n == 0 { return .None }
+    let value = std.json.decode<f64>(words[0][0..n]) catch { _ => return .None }
+    let rest = words[0][n..words[0].len()].clone()
+    let all: Vec<str> = []
+    if !rest.is_empty() { all.push(rest) }
+    for i in 1..words.len() { all.push(words[i].clone()) }
+    if all.len() != 3 || !(all[1] == "in" || all[1] == "to" || all[1] == "as") { return .None }
+    let a = all[0].clone()
+    let b = all[2].clone()
+    let c1 = a == "c" || a == "celsius"
+    let f1 = a == "f" || a == "fahrenheit"
+    let c2 = b == "c" || b == "celsius"
+    let f2 = b == "f" || b == "fahrenheit"
+    if c1 && f2 { return .Some("${signed(value * 1.8 + 32.0)} °F") }
+    if f1 && c2 { return .Some("${signed((value - 32.0) / 1.8)} °C") }
+    let (k1, s1) = unit(a) ?? return .None
+    let (k2, s2) = unit(b) ?? return .None
+    if k1 != k2 { return .None }
+    .Some("${signed(value * s1 / s2)} $b")
+}
+
+fn signed(v: f64) -> str { if v < 0.0 && tidy(v) != "0" { "-${tidy(v)}" } else { tidy(v) } }
+
+fn plural(n: i64) -> str { if n == 1 { "1 day" } else { "$n days" } }
+
+pub fn dates(text: str, now: i64) -> Option<str> {
+    let t = text.lower().trim()
+    let today = now / 1440
+    for start in ["days until ", "days to ", "how long until "] {
+        if !t.starts_with(start) { continue }
+        if float.day.understand("x ${t[start.len()..t.len()]}", now) is .Event(e) { return .Some(plural(e.at / 1440 - today)) }
+    }
+    let words: Vec<str> = []
+    for w in t.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.len() == 3 && float.day.number(words[0]) is .Some(n) && n < 100_000 && (words[1] == "days" || words[1] == "weeks") && (words[2] == "ago" || words[2] == "ahead") {
+        let step = n * (if words[1] == "weeks" { 7 } else { 1 })
+        return .Some(date_words(if words[2] == "ago" { today - step } else { today + step }))
+    }
+    if words.len() == 3 && words[0] == "in" && float.day.number(words[1]) is .Some(n) && n < 100_000 && (words[2] == "days" || words[2] == "weeks") { return .Some(date_words(today + n * (if words[2] == "weeks" { 7 } else { 1 }))) }
+    if words.len() <= 3 && float.day.understand("x $t", now) is .Event(e) && e.whole && e.title == "x" { return .Some(date_words(e.at / 1440)) }
+    .None
+}
+
+pub fn date_words(n: i64) -> str {
+    let (y, m, d) = float.day.date_of(n)
+    let names: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    let month = float.status.month_of(y, m).split(" ")[0].clone()
+    "${names[float.day.weekday_of(n).to_u64()]}, $d $month $y"
+}
+
+test "units are turned into each other, and nonsense is refused" {
+    assert convert("10 km in mi") == .Some("6.214 mi")
+    assert convert("72f to c") == .Some("22.222 °C")
+    assert convert("5kg in lb") == .Some("11.023 lb")
+    assert convert("-10 c to f") == .Some("14 °F")
+    assert convert("5 kg in km") is .None
+    assert convert("lunch in town") is .None
+}
+
+test "questions about dates" {
+    let now = 20817 * 1440 + 600
+    assert dates("days until 14 march", now) == .Some("74 days")
+    assert dates("in 10 days", now) == .Some("Saturday, 9 January 2027")
+    assert dates("2 weeks ago", now) == .Some("Wednesday, 16 December 2026")
+    assert dates("1 january", now) == .Some("Friday, 1 January 2027")
+    assert dates("chrome", now) is .None
+}
+
+test "a game is read from its manifest" {
+    let (name, id) = game("\"AppState\"\n{\n\t\"appid\"\t\t\"620\"\n\t\"name\"\t\t\"Portal 2\"\n}") ?? ("", "")
+    assert name == "Portal 2"
+    assert id == "620"
+}
+
+pub fn latest(folder: str) -> Vec<File> needs { std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
+    let found: Vec<(i64, str)> = []
+    let all = std.sys.Fs.list(folder) catch { _ => return [] }
+    for f in all { if f.name.lower().ends_with(".lnk") { found.push((-(float.app.changed_at("$folder\\${f.name}") / 10_000_000).to_i64(), f.name.clone())) } }
+    found.sort_by_key({ x => x.0 })
+    let out: Vec<File> = []
+    for (_, name) in found {
+        if out.len() == 8 { break }
+        let (path, _) = float.shell.link("$folder\\$name")
+        if path.is_empty() || !path.contains(".") || float.app.changed_at(path) == 0 || float.desk.file_name(path).split(".").len() < 2 { continue }
+        out.push(File { name: float.desk.file_name(path), low: "", path })
+    }
+    out
+}

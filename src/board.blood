@@ -1,0 +1,60 @@
+/// Listens to the keyboard through the keys library, on a thread of its own so typing never waits for Float.
+namespace float.board
+
+pub const OWNS_WIN: i64 = 256
+pub const OWNS_LETTERS: i64 = 512
+pub const OWNS_SWITCH: i64 = 1024
+pub const OWNS_SOUND: i64 = 2048
+pub const OWNS_BUBBLES: i64 = 4096
+
+pub fn open() -> u64 needs { float.win.Win } {
+    float.win.Win.create_window(0, float.win.wide("#32770"), float.win.wide("Float keys"), 0, 0, 0, 1, 1, 0, 0, 0, 0)
+}
+
+pub fn own(home: u64, bits: i64) needs { float.win.Win } {
+    let _ = float.win.Win.set_style(home, 16, bits)
+}
+
+fn packed() -> Vec<u8> needs { float.win.Win } {
+    let found = float.win.Win.resource(0, 1, 10)
+    if found == 0 { return [] }
+    let raw: Vec<u8> = Vec.filled(float.win.Win.resource_size(0, found).to_u64(), 0)
+    let n = raw.len()
+    let at = float.win.Win.resource_at(float.win.Win.resource_open(0, found))
+    if at == 0 || n == 0 { return [] }
+    float.win.Win.read_bytes(mut raw, at, n)
+    raw
+}
+
+pub fn unpack(beside: str, home: str) -> str needs { std.sys.Fs, float.win.Win } {
+    let whole = packed()
+    if whole.is_empty() { return "$beside\\keys.dll" }
+    let folder = "$home\\library"
+    let file = "$folder\\keys-${float.updates.sum(whole)[0..12]}.dll"
+    if (std.sys.Fs.read(file) catch { _ => [] }) == whole { return file }
+    for old in std.sys.Fs.list(folder) catch { _ => [] } { std.sys.Fs.remove("$folder\\${old.name}") catch { _ => {} } }
+    std.sys.Fs.make_dir_all(folder) catch { _ => {} }
+    std.sys.Fs.write(file, whole) catch { _ => {} }
+    file
+}
+
+pub fn serve(file: str) needs { float.win.Win } {
+    let library = float.win.Win.library(float.win.wide(file))
+    if library == 0 { return }
+    let name = "float_key"
+    let bytes: Vec<u8> = std.bytes.of_str(name)
+    bytes.push(0)
+    let at = float.win.Win.address(library, bytes)
+    if at == 0 { return }
+    let watch: Vec<u8> = std.bytes.of_str("float_shown")
+    watch.push(0)
+    let seen = float.win.Win.address(library, watch)
+    let shell: u32 = 0
+    let _ = float.win.Win.owner_process(float.tray.real(), mut shell)
+    if seen != 0 && shell != 0 { let _ = float.win.Win.hear_shows(0x8002, 0x8002, 0, seen, shell, 0, 0) }
+    let _ = float.win.Win.hurry(-2, 15)
+    let hook = float.win.Win.hook(13, at, library, 0)
+    let m = float.win.Message {}
+    while float.win.Win.get_message(mut m, 0, 0, 0) > 0 { let _ = float.win.Win.dispatch(m) }
+    let _ = float.win.Win.unhook(hook)
+}

@@ -1,0 +1,2270 @@
+/// Float itself: panes that stretch, split and merge on springs, the light in them, and what each click does.
+namespace float.app
+
+const LIGHT: f32 = 25.0
+const BEAM: f32 = 44.0
+const MOVE: motion.Spring = motion.Spring { duration: 0.38, bounce: 0.0 }
+const GROW: motion.Spring = motion.Spring { duration: 0.38, bounce: 0.0 }
+const SHUT: motion.Spring = motion.Spring { duration: 0.32, bounce: 0.0 }
+const RISE: motion.Spring = motion.Spring { duration: 0.34, bounce: 0.0 }
+const SINK: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+const FOLLOW: motion.Spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+const FADE: motion.Spring = motion.Spring { duration: 0.24, bounce: 0.0 }
+const PEEK_MS: u64 = 380
+const SWITCH_MS: u64 = 60
+const LINGER_MS: u64 = 280
+const DOWN_MS: u64 = 450
+const TEAR: f32 = 74.0
+
+const REST: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+
+@derive(Copy, Eq)
+pub enum Open { Nothing, Piece(float.layout.Piece), App(u64), AppMenu(u64), Menu(u64), Notice, Kept, Tools }
+
+@derive(Copy, Eq)
+pub enum Spot { Nothing, Isle, App(u64), Piece(float.layout.Piece), Page, Pane }
+
+struct Pane {
+    id: u64
+    pieces: Vec<float.layout.Piece>
+    top: bool
+    x: motion.Value
+    w: motion.Value
+    o: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
+    dead: bool = false
+}
+
+@derive(Copy)
+struct Pool { b: float.paint.Box2 = float.paint.Box2 { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, r: f32 = 0.0, o: f32 = 0.0 }
+
+@derive(Copy)
+struct Slot { x: f32 = 0.0, w: motion.Value = REST, o: motion.Value = REST, dx: motion.Value = REST, dy: motion.Value = REST }
+
+struct Live { page: float.panel.Page = .{}, fade: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 1.0 } }
+
+pub struct View { surface: float.surface.Surface, frame: float.paint.Canvas = .{}, x: f32 = 0.0, y: f32 = 0.0, ox: i32 = 0, oy: i32 = 0, shown: bool = false, fresh: bool = true }
+
+pub struct App {
+    views: Vec<View>
+    type_: float.text.Type
+    layout: float.layout.Layout = .{}
+    look: float.prefs.Look = .{}
+    dock: float.dock.Dock = .{}
+    panes: Vec<Pane> = []
+    slots: [Slot; 24] = [Slot {}; 24]
+    glow: [motion.Value; 24] = [REST; 24]
+    round: motion.Value = motion.Value { x: 11.0, v: 0.0, to: 11.0 }
+    gap: motion.Value = motion.Value { x: 8.0, v: 0.0, to: 8.0 }
+    high: motion.Value = motion.Value { x: 46.0, v: 0.0, to: 46.0 }
+    up: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
+    next_id: u64 = 1
+    pitch: f32 = 44.0
+    wide: f32 = 0.0
+    floor: f32 = 0.0
+    wall: float.paint.Canvas = .{}
+    frost: float.frost.Frost = .{}
+    pub clear: bool = false
+    no_glass: bool = false
+    panes_of: [Pool; 20] = [Pool {}; 20]
+    dusk: float.paint.Canvas = .{}
+    wall_facts: [u8; 36] = [0; 36]
+    accent: u32 = 0
+    faces: Map<str, float.paint.Canvas> = Map.new()
+    open: Open = .Nothing
+    live: Live = .{}
+    old: Live = .{}
+    previews: Vec<float.panel.Preview> = []
+    old_thumbs: Vec<u64> = []
+    mouse: float.paint.Spot = float.paint.Spot { x: 0.0, y: 0.0 }
+    over: Spot = .Nothing
+    over_hit: Option<u64> = .None
+    pressed_on: Option<float.panel.Act> = .None
+    near: bool = false
+    leave_at: u64 = 0
+    down_at: u64 = 0
+    peek_at: u64 = 0
+    hogs_at: u64 = 0
+    faces_at: u64 = 0
+    pressed: Spot = .Nothing
+    sliding: Option<float.panel.Act> = .None
+    dragging: bool = false
+    grab: float.win.Point = .{}
+    pull: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    pace: f32 = 0.0
+    pace_at: u64 = 0
+    speaker: float.sound.Speaker = .{}
+    volume: f32 = 0.0
+    quiet: bool = false
+    bright: Option<f32> = .None
+    track: float.media.Track = .{}
+    cover: float.paint.Canvas = .{}
+    shades: [u32; 3] = [0xFF5D73, 0xFFB35C, 0x7A6BFF]
+    bars: [f32; 9] = [0.0; 9]
+    song: motion.Value = REST
+    song_at: u64 = 0
+    wishes: Vec<float.media.Wish> = []
+    shown: float.layout.Layout = .{}
+    load: float.load.Load = .{}
+    hello: str = ""
+    clock_wide: f32 = 88.0
+    hello_wide: f32 = 100.0
+    who: str = ""
+    time: str = ""
+    date: str = ""
+    level: u32 = 255
+    charging: bool = false
+    online: bool = true
+    page_stale: bool = false
+    level_until: u64 = 0
+    levels: [Level; 2] = [Level {}; 2]
+    levels_stale: bool = false
+    sheet: Sheet = .{}
+    isle: Isle = .{}
+    popups: u64 = 0
+    pub greets: bool = false
+    rings_until: u64 = 0
+    slip: motion.Value = REST
+    sought: str = ""
+    typed_at: u64 = 0
+    notch: i32 = 0
+    sky_next: u64 = 0
+    sky_miss: u8 = 0
+    sky_bad: float.weather.Trouble = .None
+    bare: float.paint.Canvas = .{}
+    bare_of: [f32; 9] = [0.0; 9]
+    ground: float.paint.Canvas = .{}
+    hovered_out: bool = false
+    doubt: u64 = 0
+    doubt_until: u64 = 0
+    flying: Option<float.layout.Piece> = .None
+    start: float.start.Start = .{}
+    start_at: u64 = 0
+    texts: float.prefs.Texts = .{}
+    writing: Option<float.prefs.Field> = .None
+    draft: str = ""
+    sky: float.weather.Sky = .{}
+    errands: Vec<float.chores.Errand> = []
+    desks: u64 = 1
+    deep: float.panel.Deep = .None
+    mixing: bool = false
+    radio: float.radios.State = .{}
+    networks: Vec<float.radios.Network> = []
+    devices: Vec<float.radios.Device> = []
+    voices: Vec<float.mixer.Voice> = []
+    outputs: Vec<float.mixer.Output> = []
+    sticks: Vec<str> = []
+    microphone: Option<bool> = .None
+    power_mode: u8 = 1
+    picking: bool = false
+    shot: float.paint.Canvas = .{}
+    bubble: float.panel.Bubble = .{}
+    diary: Diary = .{}
+    world: float.world.World = .{}
+    limits: Vec<float.limits.Account> = []
+    limits_at: u64 = 0
+    agents: Vec<u8> = []
+    plugged: Vec<u8> = []
+    trouble: str = ""
+    jumps: Vec<str> = []
+    binned: u64 = 0
+    listens: bool = false
+    names: Map<str, str> = Map.new()
+    drives: Vec<float.drives.Drive> = []
+    devices_at: u64 = 0
+    counted_at: u64 = 0
+    squares: Vec<float.habits.Square> = []
+    squares_at: u64 = 0
+    walls: Vec<str> = []
+    lyrics: Vec<(i64, str)> = []
+    lyrics_of: str = ""
+    other: str = ""
+    ending: u32 = 0
+    moving: u64 = 0
+    looking: u64 = 0
+    look_thumb: u64 = 0
+    look_at: u64 = 0
+    desk_: Desk = .{}
+    desk: u64 = 0
+    tongue: str = ""
+    before: u64 = 0
+    swap: Vec<float.panel.Preview> = []
+    swap_page: float.panel.Page = .{}
+    swap_pick: u64 = 0
+    swap_at: u64 = 0
+    keys: u64 = 0
+    edit: bool = false
+    section: u8 = 0
+    trial: bool = false
+    taken: [f32; 2] = [0.0; 2]
+    calm: bool = false
+    light: bool = false
+    carry: Option<float.layout.Piece> = .None
+    hold: float.paint.Spot = float.paint.Spot { x: 0.0, y: 0.0 }
+    carried: float.paint.Spot = float.paint.Spot { x: 0.0, y: 0.0 }
+    over_seam: Option<Seam> = .None
+    base: float.layout.Layout = .{}
+    last_drop: float.layout.Drop = .Off
+    hidden: bool = false
+    stripped: bool = false
+    second: bool = false
+    spawned: bool = false
+    parent: u64 = 0
+    screen: float.win.Rect = .{}
+    squeezed: Vec<float.layout.Piece> = []
+    reached: bool = false
+    stale: bool = true
+    swayed: bool = false
+    sparse: bool = false
+    loud: f32 = 0.05
+    alive: bool = false
+    shifting: bool = false
+    changed: bool = false
+    now: u64 = 0
+    rate: i64 = 1
+    counted: i64 = 0
+    frame: f32 = 0.0166
+    news: u32 = 0
+    beats: u64 = 0
+    unseen: bool = false
+    alone: bool = false
+    lent: bool = false
+    hand: u8 = 0
+    size: f32 = 1.0
+    font: str = ""
+    firm: bool = false
+    saving: bool = false
+    wish: u8 = 0
+    swiped: bool = false
+    tuned: bool = false
+    ask: Ask = .{}
+    release: float.updates.Release = .{ version: "", program: "", sums: "" }
+    fresh_at: u64 = 0
+    post: float.asker.Post = .{}
+    has_claude: bool = false
+    has_codex: bool = false
+    questions: Vec<float.asker.Question> = []
+    guests: Vec<float.porter.Guest> = []
+    place_no: u64 = 0
+    tasks: Vec<(str, str)> = []
+    lamps: Vec<f32> = []
+    lamp_at: u64 = 0
+    tongue_: u8 = 0
+    pub own_words: str = ""
+    armed: bool = false
+    installed: bool = false
+    tray: u64 = 0
+    pub tray_was: u32 = 2
+    swap_all: Vec<float.panel.Preview> = []
+    swap_words: str = ""
+    quit: bool = false
+}
+
+fn View.present_rows(mut v: View, first: u64, past: u64) needs { float.win.Win } { v.surface.present_rows(v.frame, v.x.to_i32() + v.ox, v.y.to_i32() + v.oy, first, past) }
+
+fn View.drop_frame(mut v: View) needs { float.win.Win } { v.frame = .{}; v.surface.forget() }
+
+fn View.present_faint(mut v: View, seen: f32) needs { float.win.Win } {
+    let alpha = (float.paint.clamp01(seen) * 255.0).to_u8()
+    if v.fresh { v.fresh = false; v.surface.fill(v.frame) }
+    v.surface.show_as(v.frame, v.x.to_i32() + v.ox, v.y.to_i32() + v.oy, alpha)
+}
+
+fn View.present(mut v: View) needs { float.win.Win } { v.surface.present(v.frame, v.x.to_i32() + v.ox, v.y.to_i32() + v.oy) }
+
+pub fn App.start() -> App needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let rate: i64 = 1
+    let _ = float.win.Win.tick_rate(mut rate)
+    let views: Vec<View> = []
+    for _ in 0..7 { views.push(View { surface: float.surface.Surface.open() }) }
+    let type_ = float.text.Type.load(views[0].surface.scale, "")
+    let a = App { views: move views, type_: move type_, rate }
+    let _ = a.tick()
+    a.dock.size = (72.0 * a.k()).to_u64()
+    a.news = float.win.Win.message_id(float.win.wide("SHELLHOOK"))
+    a.who = float.status.first_name()
+    a.speaker.find()
+    a.measure()
+    a
+}
+
+pub fn App.main_window(a: App) -> u64 { a.views[0].surface.hwnd }
+
+pub fn App.tick(mut a: App) -> f32 needs { float.win.Win } {
+    let n: i64 = 0
+    let _ = float.win.Win.ticks(mut n)
+    let past = (n - a.counted).to_f32() / a.rate.to_f32()
+    a.counted = n
+    a.now = (n / a.rate * 1000 + n % a.rate * 1000 / a.rate).to_u64()
+    evened(past, mut a.frame)
+}
+
+fn evened(past: f32, mut frame: f32) -> f32 {
+    if past > 0.04 { return frame }
+    if past < 0.004 || (past - frame).abs() > frame * 0.45 { frame += (std.num.max(past, 0.004) - frame) * 0.05; return past }
+    frame += (past - frame) * 0.1
+    frame
+}
+
+test "frames that come a little early or late move things evenly" {
+    let frame: f32 = 0.0166
+    for past in [0.016f32, 0.0175, 0.0158, 0.0171] { assert (evened(past, mut frame) - 0.0166).abs() < 0.0003 }
+    assert evened(3.0, mut frame) < 0.02
+}
+
+fn App.k(a: App) -> f32 { a.views[0].surface.scale * a.size }
+
+fn App.ink(a: App) -> float.panel.Ink {
+    let paper = a.paper()
+    let base = if paper { float.panel.PAPER } else { float.panel.GRAPHITE }
+    let song = a.look.album && a.track.playing && a.cover.w > 0
+    let base = base
+    base.rim_power *= match a.look.border { 0 => 0.0, 2 => 2.4, _ => 1.0 }
+    if a.firm { base.high = if paper { 0xFFFFFF } else { 0 }; base.low = base.high; base.text = if paper { 0 } else { 0xFFFFFF }; base.rim = base.text; base.rim_power = 0.58 }
+    let accent = if song { a.shades[1] } else { match a.look.accent { 0 => a.accent, 1 => 0, n => float.prefs.ACCENTS[std.num.min(n, 7).to_u64()] } }
+    let ink = if accent == 0 { base } else { float.panel.coloured(base, accent, paper) }
+    if a.firm { ink.high = base.high; ink.low = base.low }
+    ink
+}
+
+fn App.paper(a: App) -> bool { a.look.surface is .Paper | .Mist || (a.look.surface is .Windows && a.light) }
+
+fn App.measure(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if !a.second { a.screen = .{ left: 0, top: 0, right: float.win.Win.metric(0), bottom: float.win.Win.metric(1) } }
+    let wide = (a.screen.right - a.screen.left).to_f32()
+    let floor = (a.screen.bottom - a.screen.top).to_f32()
+    if wide != a.wide || floor != a.floor { a.isle.art = .{} }
+    if wide != a.wide || floor != a.floor { a.wide = wide; a.floor = floor; a.wall_facts = [0; 36] }
+    a.follow_wall()
+    let time = float.status.clock(a.look.seconds, a.look.hours)
+    let date = a.timer_words() ?? float.status.day(a.look.date, a.look.tongue)
+    a.calm = a.look.motion == 2 || (a.look.motion == 0 && !float.desk.moves())
+    a.saving = a.look.thrift && float.status.saving()
+    if a.saving { a.calm = true }
+    a.measure_type()
+    let lit = float.status.light_theme()
+    if lit != a.light { a.light = lit; a.read_wall() }
+    let (level, charging) = float.status.battery()
+    let online = float.status.online()
+    let (volume, quiet) = a.speaker.level()
+    if time != a.time || date != a.date || level != a.level || charging != a.charging || online != a.online || (volume - a.volume).abs() > 0.004 || quiet != a.quiet {
+        let wide = if a.look.two_lines && !date.is_empty() { std.num.max(a.type_.width(.Small, date), a.type_.width(.Strong, time)) - 14.0 * a.k() } else { a.type_.width(.Body, date) + a.type_.width(.Strong, time) }
+        a.other = float.habits.dated(a.look.other)
+        if (wide - a.clock_wide).abs() > 7.0 * a.k() || wide > a.clock_wide + 2.0 { a.clock_wide = wide }
+        a.time = move time
+        a.date = move date
+        a.power_changed(level, charging, online)
+        a.level = level
+        a.charging = charging
+        a.online = online
+        let louder = (volume - a.volume).abs() > 0.004 || quiet != a.quiet
+        a.volume = volume
+        a.quiet = quiet
+        if louder && a.beats > 2 { a.show_level(false) }
+        a.stale = true
+        if a.open is .Piece(_) { a.page_stale = true }
+    }
+}
+
+fn App.tinting(a: App) -> f32 {
+    let base: f32 = if a.paper() { 0.62 } else { 0.5 }
+    let t = a.look.tint / 50.0
+    if t <= 1.0 { base * t } else { base + (0.95 - base) * (t - 1.0) }
+}
+
+fn App.measure_type(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let firm = a.look.contrast == 1 || (a.look.contrast == 0 && float.status.strong_contrast())
+    let size = a.look.size / 100.0 * float.status.text_scale()
+    if firm != a.firm { a.firm = firm; a.read_wall() }
+    let tongue = if a.look.tongue == 0 { float.tongue.of_windows(float.win.Win.ui_language().to_u32()) } else { a.look.tongue }
+    if size != a.size || tongue != a.tongue_ || a.font != a.texts.font {
+        a.size = size
+        a.font = a.texts.font.clone()
+        a.type_.close()
+        a.type_ = float.text.Type.load(a.k(), a.font)
+        a.tongue_ = tongue
+        a.hello = ""
+        a.date = ""
+        a.type_.speaks(float.tongue.words(tongue, a.own_words))
+        a.time = ""
+        a.page_stale = true
+        a.stale = true
+    }
+    a.type_.firm = firm
+}
+
+fn App.follow_wall(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let units: Vec<u16> = Vec.filled(520, 0)
+    let _ = float.win.Win.wallpaper(0x73, 520, mut units, 0)
+    let facts: [u8; 36] = [0; 36]
+    let _ = float.win.Win.file_facts(units, 0, mut facts)
+    let same = true
+    for i in 20..36 { if facts[i] != a.wall_facts[i] { same = false } }
+    if same { return }
+    a.wall_facts = facts
+    a.read_wall()
+}
+
+fn App.read_wall(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let units: Vec<u16> = Vec.filled(520, 0)
+    let _ = float.win.Win.wallpaper(0x73, 520, mut units, 0)
+    let n = units.find_index({ u => u == 0 }) ?? 0
+    let picture = float.shell.picture(float.win.text(units, n.to_i32()), 480, 480, 0x1)
+    a.accent = if picture.w == 0 { 0 } else { float.icons.tint(picture) }
+    a.page_stale = true
+    a.stale = true
+    a.wall = if a.firm || a.look.surface is .Graphite | .Paper { .{} } else { float.paint.softened(picture, (a.wide * 0.25).to_u64(), (a.floor * 0.25).to_u64(), if a.paper() { 0xF6F7FA } else { 0x0B1018 }, a.tinting()) }
+    a.dusk = a.wall.clone()
+    a.bare = .{}
+    let (low, veil): (u32, f32) = if a.paper() { (0xF6F7FA, 0.35) } else { (0x0E1218, 0.42) }
+    for p in mut a.dusk.px { p = 0xFF00_0000 | float.paint.blend(p & 0xFFFFFF, low, veil) }
+}
+
+pub fn App.set_look(mut a: App, look: float.prefs.Look) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let was = (a.look.surface, a.look.tint, a.look.contrast)
+    if look.sides != a.look.sides { a.leave(); a.squeezed.clear(); for i in 0..a.panes.len() { a.panes[i].o.x = 0.0 } }
+    a.isle.stale = true
+    a.look = look
+    a.unseen = true
+    a.time = ""
+    a.claim_keys()
+    if (look.surface, look.tint, look.contrast) != was { a.firm = look.contrast == 1 || (look.contrast == 0 && float.status.strong_contrast()); a.read_wall() }
+    a.round.to = look.round
+    a.gap.to = look.gap
+    a.high.to = look.high
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.piece_width(a: App, p: float.layout.Piece) -> f32 {
+    if a.stands() { return a.piece_tall(p) }
+    let k = a.k()
+    match p {
+        .Start => 44.0 * k
+        .Apps => a.dock.count() * a.pitch + a.dock.extras() + 8.0 * k
+        .Controls => ((if a.level == 255 { 78.0 } else { 104.0 }) + (if a.desk_.ears.is_empty() { 0.0 } else { 28.0 }) + (if a.desk_.eyes.is_empty() { 0.0 } else { 28.0 })) * k
+        .Clock => (if a.date.is_empty() { 34.0 } else { 46.0 }) * k + a.clock_wide
+        .Music => 176.0 * k
+        .Processor if a.look.dials != 0 => a.dial_width() * k
+        .Memory if a.look.dials != 0 => a.dial_width() * k
+        .Graphics if a.look.dials != 0 => a.dial_width() * k
+        .Processor => (if a.look.graph { 146.0 } else { 84.0 }) * k
+        .Memory => 134.0 * k
+        .Disk => 132.0 * k
+        .Network => 176.0 * k
+        .Limits => a.plans_width() * k
+        .Tray => a.tray_size() * k
+        .Ask => 74.0 * k
+        .Greeting => a.hello_wide + 32.0 * k
+        .Weather => 82.0 * k
+        .Graphics => 84.0 * k
+        .Desktops => (18.0 + 13.0 * a.desks.to_f32() + 11.0) * k
+        .Desktop => 42.0 * k
+        .Language => 46.0 * k
+        .Agents => 122.0 * k
+        _ => a.extra_width(p) * k
+    }
+}
+
+fn App.dial_width(a: App) -> f32 { match a.look.dials { 1 => 84.0, 2 => 146.0, _ => 78.0 } }
+
+fn App.draw_dial(mut a: App, v: u64, p: float.layout.Piece, share: f32, left: f32, wide: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let words = "${(share * 100.0 + 0.5).to_u64()}%"
+    let k = a.k()
+    let ink = a.ink()
+    if a.look.dials == 1 { a.draw_ring(v, share, words, left, wide, mid, o); return }
+    let _ = a.type_.draw(mut a.views[v].frame, .Icon, left + 12.0 * k, mid + 6.5 * k, 30.0 * k, match p { .Processor => "\u{E950}", .Memory => "\u{E964}", _ => "\u{E7F4}" }, ink.text, 0.9 * o)
+    let _ = a.type_.draw(mut a.views[v].frame, .Strong, left + 36.0 * k, mid + 5.0 * k, 50.0 * k, words, ink.text, o)
+    if a.look.dials != 2 { return }
+    let past = match p { .Processor => a.load.history.clone(), .Memory => a.load.fills.clone(), _ => a.load.cards.clone() }
+    let _ = float.panel.hill(mut a.views[v].frame, past, float.paint.area((left + 84.0 * k).floor(), mid - 10.0 * k, 50.0 * k, 20.0 * k), ink.accent, 0.8 * k, o)
+}
+
+fn App.fit_apps(mut a: App) {
+    let k = a.k()
+    a.pitch = (a.look.icon + 16.0) * k
+    for top in [false, true] {
+        let side = a.shown.side(top)
+        let total: f32 = 2.0 * a.look.edge * k
+        let mine = false
+        for pane in side {
+            total += float.layout.PAD * 2.0 * k + a.look.gap * k
+            for p in pane { total += a.piece_width(p); if p is .Apps { mine = true } }
+        }
+        let n = a.dock.count()
+        if mine && total > a.far() && n > 0.0 { a.pitch = std.num.max(18.0 * k, a.pitch - (total - a.far()) / n) }
+    }
+}
+
+pub fn App.sync(mut a: App) {
+    a.shown = if a.edit || a.track.on || a.look.music { a.layout.clone() } else { a.layout.without(.Music) }
+    if !a.edit { for p in a.squeezed { a.shown = a.shown.without(p) } }
+    let kept: Vec<Pane> = []
+    let used: Vec<u64> = []
+    for top in [false, true] {
+        for pieces in a.shown.side(top) {
+            let best: Option<u64> = .None
+            let most: u64 = 0
+            for i in 0..a.panes.len() {
+                if used.contains(i) { continue }
+                let same: u64 = 0
+                for p in pieces { if a.panes[i].pieces.contains(p) { same += 2 } }
+                if same > 0 && a.panes[i].top == top { same += 1 }
+                if same > most { most = same; best = .Some(i) }
+            }
+            if best is .Some(i) {
+                used.push(i)
+                let pane = a.panes[i].clone()
+                if pane.top != top { pane.o.x = 0.0 }
+                pane.pieces = pieces.clone()
+                pane.top = top
+                pane.dead = false
+                kept.push(move pane)
+                continue
+            }
+            let at = a.slots[pieces[0].index()].x
+            kept.push(Pane { id: a.next_id, pieces: pieces.clone(), top, x: motion.rest(at), w: motion.rest(44.0 * a.k()) })
+            a.next_id += 1
+        }
+    }
+    for i in 0..a.panes.len() {
+        if used.contains(i) { continue }
+        let pane = a.panes[i].clone()
+        pane.dead = true
+        kept.push(move pane)
+    }
+    a.panes = move kept
+    a.stale = true
+}
+
+fn App.place(mut a: App) {
+    let k = a.k()
+    a.fit_apps()
+    for top in [false, true] {
+        let rows: Vec<u64> = []
+        let widths: Vec<f32> = []
+        for i in 0..a.panes.len() {
+            if a.panes[i].dead || a.panes[i].top != top { continue }
+            let w = float.layout.PAD * 2.0 * k
+            for p in a.panes[i].pieces { w += a.piece_width(p) }
+            rows.push(i)
+            widths.push(w)
+        }
+        let rule = float.layout.Rule { wide: a.far(), gap: a.gap.x * k, margin: a.look.edge * k, align: a.look.align }
+        let xs = float.layout.seats(widths, rule)
+        if a.mirrors() && !a.stands() {
+            for j in 0..xs.len() { xs[j] = a.wide - xs[j] - widths[j] }
+        }
+        for j in 0..rows.len() {
+            a.panes[rows[j]].x.to = xs[j]
+            a.panes[rows[j]].w.to = widths[j]
+        }
+    }
+    for i in 0..a.panes.len() {
+        let (x, w) = (a.panes[i].x.x, a.panes[i].w.x)
+        if a.panes[i].dead { a.panes[i].o.to = 0.0; continue }
+        a.panes[i].o.to = 1.0
+        let inner: f32 = 0.0
+        for p in a.panes[i].pieces { inner += a.slots[p.index()].w.x }
+        let at = x + (w - inner) * 0.5
+        let back = a.mirrors() && !a.stands()
+        if back { at += inner }
+        for p in a.panes[i].pieces {
+            let s = p.index()
+            if back { at -= a.slots[s].w.x }
+            a.slots[s].x = at
+            a.slots[s].w.to = a.piece_width(p)
+            if a.slots[s].w.x < 1.0 { a.slots[s].w = motion.rest(a.slots[s].w.to) }
+            a.slots[s].o.to = 1.0
+            if !back { at += a.slots[s].w.x }
+        }
+    }
+}
+
+fn go(mut v: motion.Value, s: motion.Spring, dt: f32) -> bool {
+    let _ = motion.advance(mut v, s, dt, 0.004)
+    motion.moving(v)
+}
+
+pub fn App.busy(a: App) -> bool { !a.hidden && (a.stale || a.swayed || a.alive || a.dragging || a.shifting || (a.sheet.ready && (a.sheet.stale || a.sheet.slid)) || a.isle.stale || a.isle.alive) || a.levels_stale }
+
+pub fn App.pending(a: App) -> bool { !a.swap.is_empty() || a.isle_waits() || a.level_waits() || a.doubt_until != 0 || a.hogs_at != 0 || a.faces_at != 0 || a.open is .Notice || a.leave_at != 0 || a.down_at != 0 || a.peek_at != 0 || a.desk_.paste_at != 0 || a.look_at != 0 }
+
+fn App.think(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.edit { a.leave_at = 0 }
+    if a.leave_at != 0 && a.now >= a.leave_at && !a.dragging && a.sliding is .None {
+        a.leave_at = 0
+        if a.under_cursor() is .Nothing | .Isle || a.covered_here() {
+            a.near = false
+            a.over = .Nothing
+            a.over_hit = .None
+            a.peek_at = 0
+            if a.open is .App(_) { a.shut() }
+            a.down_at = a.now + DOWN_MS
+            a.stale = true
+        } else { a.track() }
+    }
+    if a.doubt_until != 0 { if a.now > a.doubt_until { a.doubt_until = 0; float.tray.faint(a.doubt, 255) } else { a.hush_flyout(a.doubt) } }
+    a.paste_soon()
+    a.watch_look()
+    if a.faces_at != 0 && a.now >= a.faces_at { a.faces_at = 0; a.page_stale = true; a.stale = true }
+    if a.hogs_at != 0 && a.now >= a.hogs_at { a.hogs_at = 0; a.look_at_hogs() }
+    if a.peek_at != 0 && a.now >= a.peek_at {
+        a.peek_at = 0
+        if a.over is .App(i) && a.pressed == .Nothing && i < a.dock.items.len() && !a.dock.items[i].windows.is_empty() { a.show(.App(i)) }
+    }
+    if a.down_at != 0 && a.now >= a.down_at { a.down_at = 0 }
+    if a.open is .Notice && a.now >= a.level_until && !(a.over is .Page) && a.sliding is .None { a.shut() }
+    let waiting = a.dock.items.find_index({ i => i.launched != 0 }) is .Some(_)
+    let wants = a.look.alert && a.dock.items.find_index({ i => i.calls.to > 0.5 }) is .Some(_)
+    let away = (a.look.when == 1 || (a.look.when == 2 && a.reached)) && !wants && !a.edit && !a.near && a.open == .Nothing && a.down_at == 0 && !a.dragging && !waiting
+    a.up.to = if away { 0.0 } else { 1.0 }
+}
+
+fn closed_up(s: Spot, gone: u64) -> Spot { match s { .App(i) => if i == gone { .Nothing } else if i > gone { .App(i - 1) } else { s }, _ => s } }
+
+fn App.close_ranks(mut a: App, gone: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.over = closed_up(a.over, gone)
+    if a.pressed == .App(gone) { a.dragging = false }
+    a.pressed = closed_up(a.pressed, gone)
+    match a.open {
+        .App(i) => if i == gone { a.shut() } else if i > gone { a.open = .App(i - 1) }
+        .AppMenu(i) => if i == gone { a.shut() } else if i > gone { a.open = .AppMenu(i - 1) }
+        _ => {}
+    }
+}
+
+pub fn App.forget_apps(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.open is .App(_) | .AppMenu(_) { a.shut() }
+    a.over = .Nothing
+    a.pressed = .Nothing
+    a.dragging = false
+    a.dock.items.clear()
+    a.dock.windows.clear()
+}
+
+test "what points at an app follows it when a neighbour leaves" {
+    assert closed_up(.App(3), 1) == .App(2)
+    assert closed_up(.App(1), 1) == .Nothing
+    assert closed_up(.App(0), 1) == .App(0)
+    assert closed_up(.Page, 1) == .Page
+}
+
+pub fn App.step(mut a: App, real: f32) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.think()
+    if !a.swap.is_empty() && !a.views[2].shown && a.now - a.swap_at > 90 { a.stale = true }
+    let dt = if a.calm { real * 60.0 } else { real * (match a.look.speed { 0 => 0.72, 2 => 1.5, _ => 1.0 }) }
+    if a.page_stale { a.isle.dirty = true }
+    a.step_isle(dt)
+    if a.page_stale && !(a.sheet.moved && a.sheet.rise.x < 0.8) { a.page_stale = false; a.refresh_page() }
+    let alive = false
+    let held: Option<u64> = if a.dragging && a.pressed is .App(i) { .Some(i) } else { .None }
+    let over: Option<u64> = if a.over is .App(i) { .Some(i) } else { .None }
+    if a.dock.step(a.pitch, over, held, a.now, dt) { alive = true }
+    if a.dock.gone is .Some(g) { a.dock.gone = .None; a.close_ranks(g) }
+    if go(mut a.round, MOVE, dt) { alive = true }
+    if go(mut a.gap, MOVE, dt) { alive = true }
+    if go(mut a.high, MOVE, dt) { alive = true }
+    if go(mut a.up, if a.up.to > 0.5 { GROW } else { SHUT }, dt) { alive = true }
+    a.place()
+    for i in 0..a.panes.len() {
+        if go(mut a.panes[i].x, MOVE, dt) { alive = true }
+        if go(mut a.panes[i].w, MOVE, dt) { alive = true }
+        if go(mut a.panes[i].o, FADE, dt) { alive = true }
+    }
+    a.panes.retain({ p => !p.dead || p.o.x > 0.02 })
+    a.place()
+    for p in float.layout.ALL {
+        let s = p.index()
+        if !a.shown.holds(p) { a.slots[s].o.to = 0.0 }
+        if go(mut a.slots[s].o, FADE, dt) { alive = true }
+        if go(mut a.slots[s].w, MOVE, dt) { alive = true }
+        if a.carry != .Some(p) {
+            if go(mut a.slots[s].dx, MOVE, dt) { alive = true }
+            if go(mut a.slots[s].dy, MOVE, dt) { alive = true }
+        }
+        a.glow[s].to = if a.over == .Piece(p) || a.open == .Piece(p) { 1.0 } else { 0.0 }
+        if go(mut a.glow[s], FADE, dt) { alive = true }
+    }
+    a.song.to = if a.track.playing { 1.0 } else { 0.0 }
+    if go(mut a.song, SHUT, dt) { alive = true }
+    if !a.dragging && go(mut a.pull, GROW, dt) { alive = true }
+    let shifting = a.step_sheet(dt)
+    if a.step_levels(dt) { a.levels_stale = true; shifting = true }
+    a.shifting = shifting
+    a.stale = a.stale || alive
+    a.alive = alive
+}
+
+fn App.free_old(mut a: App) needs { float.win.Win } {
+    for t in a.old_thumbs { let _ = float.win.Win.thumb_free(t) }
+    a.old_thumbs.clear()
+}
+
+fn App.retire(mut a: App) {
+    for p in a.previews { a.old_thumbs.push(p.thumb) }
+    a.previews.clear()
+}
+
+fn App.pane_of(a: App, p: float.layout.Piece) -> Option<u64> { a.panes.find_index({ q => !q.dead && q.pieces.contains(p) }) }
+
+fn App.home(a: App, open: Open) -> Option<u64> {
+    match open {
+        .Nothing => .None
+        .Piece(p) => if a.pane_of(p) is .Some(i) { .Some(i) } else { a.panes.find_index({ q => !q.dead }) }
+        .App(_) | .AppMenu(_) => a.pane_of(.Apps)
+        .Tools => a.home(.Piece(.Start))
+        .Kept => a.home(.Piece(.Clock))
+        .Notice => if a.pane_of(.Controls) is .Some(i) { .Some(i) } else { a.panes.find_index({ q => !q.dead }) }
+        .Menu(id) => a.panes.find_index({ q => q.id == id && !q.dead })
+    }
+}
+
+fn App.mirrors(a: App) -> bool { float.tongue.from_right(a.tongue_) }
+
+fn App.made(mut a: App, settings: bool) -> float.panel.Page needs { float.win.Win } {
+    a.type_.mirrors = a.mirrors()
+    let p = if settings { a.studio() } else { a.build() }
+    if a.type_.mirrors { p.mirror(); a.type_.mirrors = false }
+    p
+}
+
+fn App.build(mut a: App) -> float.panel.Page needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    match a.open {
+        .Nothing => .{}
+        .App(i) => float.panel.previews(a.previews, a.dock.items[i].icon, a.dock.windows, a.dock.active, a.wide / k - 60.0, if a.plays_in(i) { .Some(a.track.playing) } else { .None }, ink, mut a.type_, k)
+        .AppMenu(i) => {
+            let rows: Vec<(str, str, float.panel.Act)> = []
+            for n in 0..a.jumps.len() { rows.push(("\u{E8A5}", float.desk.file_name(a.jumps[n]), .Jump(n))) }
+            for n in 0..a.tasks.len() { rows.push(("\u{E7C1}", a.tasks[n].0.clone(), .Task(n))) }
+            let pinned = a.dock.items[i].pinned
+            let n = a.dock.items[i].windows.len()
+            let gap: (str, str, float.panel.Act) = ("", "", .Open)
+            if !rows.is_empty() { rows.push(gap.clone()) }
+            rows.push(("\u{E8A7}", "Open a new window", .Open))
+            rows.push(("\u{E7EF}", "Run as administrator", .Run(0)))
+            rows.push(("\u{E838}", "Show in its folder", .Run(1)))
+            rows.push(gap.clone())
+            if pinned { rows.push(("\u{E77A}", "Unpin", .Unpin)) } else { rows.push(("\u{E718}", "Pin to Float", .Pin)) }
+            if pinned && a.newest_picture() is .Some(_) { rows.push(("\u{E8B9}", "Use the copied picture as icon", .Icon)) }
+            if !a.dock.items[i].pin.icon.is_empty() { rows.push(("\u{E777}", "Use its own icon again", .Icon)) }
+            rows.push(("\u{E890}", "Hide this app", .Conceal))
+            if n > 0 {
+                rows.push(gap.clone())
+                rows.push(("\u{E8BB}", if n == 1 { "Close window" } else { "Close all $n windows" }, .CloseAll))
+                rows.push(("\u{E71A}", if a.armed { "Click again to end it" } else { "End task" }, .Run(2)))
+            }
+            float.panel.menu(a.dock.items[i].pin.name, a.dock.items[i].icon, rows, ink, mut a.type_, k)
+        }
+        .Notice => float.panel.bubble(a.bubble, a.faces, ink, mut a.type_, k)
+        .Kept => a.build_kept(ink, k)
+        .Tools => {
+            let rows: Vec<(str, str, float.panel.Act)> = []
+            for n in 0..TOOLS.len() { rows.push((TOOLS[n].0.clone(), TOOLS[n].1.clone(), .Tool(n))) }
+            float.panel.menu("Tools", .{}, rows, ink, mut a.type_, k)
+        }
+        .Menu(_) => {
+            let rows: [(str, str, float.panel.Act); 5] = [("\u{E70F}", "Settings", .Edit), ("\u{E75A}", if a.look.island { "Turn off the island" } else { "Turn on the island" }, .Set(.Island, if a.look.island { 0.0 } else { 1.0 })), ("\u{E73F}", if a.look.when == 0 { "Hide when not in use" } else { "Keep Float visible" }, .Stay), ("\u{E90E}", if a.lent { "Hide the Windows taskbar" } else { "Show the Windows taskbar" }, .Windows), ("\u{E7E8}", "Quit Float", .Quit)]
+            float.panel.menu("Float", .{}, rows, ink, mut a.type_, k)
+        }
+        .Piece(p) => match p {
+            .Clock => a.build_home(ink, k)
+            .Processor | .Memory | .Disk | .Network | .Graphics | .Limits => a.gauge_page(p, ink, k)
+            .Weather => float.panel.weather(a.sky, a.texts.town.is_empty(), a.sky_words(), ink, mut a.type_, k)
+            .Start => a.start.page(a.hello, a.who, a.faces, std.num.min(a.floor / k - a.look.high - a.look.edge * 2.0 - AIR - 6.0, 620.0), a.writing == .Some(.Folder), ink, mut a.type_, k)
+            .Music => float.panel.music(a.track, a.cover, a.song_now(), a.shades[1], a.line_now(), a.song_voice(), ink, mut a.type_, k)
+            .Controls => a.build_quick(ink, k)
+            .ScreenTime => float.panel.screen_time(a.diary.screen, minutes_now() / 1440, a.faces, ink, mut a.type_, k)
+            .GitHub => float.panel.growth(a.squares, a.texts.github, ink, mut a.type_, k)
+            .Wallpaper => float.panel.walls(a.walls, a.faces, ink, mut a.type_, k)
+            .Tray => a.build_tray(ink, k)
+            .Ask => a.build_ask(ink, k)
+            .Agents => float.panel.crew(a.world, a.faces, !a.plugged.is_empty(), a.now, ink, mut a.type_, k)
+            _ => .{}
+        }
+    }
+}
+
+fn App.refresh_page(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.edit { a.live.page = a.made(true); a.settle_scroll(); a.sheet.stale = true; return }
+    if a.open == .Nothing { return }
+    let stuck = match a.open { .App(i) | .AppMenu(i) => i >= a.dock.items.len(), _ => false }
+    if stuck { a.shut(); return }
+    a.live.page = a.made(false)
+    a.settle_scroll()
+    a.sheet.stale = true
+}
+
+fn App.show(mut a: App, open: Open) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if a.open == open { return }
+    a.fold()
+    if a.home(open) is .None { return }
+    a.free_old()
+    a.retire()
+    a.old = .{}
+    std.mem.swap(mut a.old, mut a.live)
+    a.open = open
+    if open == .Piece(.Processor) || open == .Piece(.Memory) { a.load.fresh = false; a.load.look(open == .Piece(.Memory)); a.ask_faces(); a.hogs_at = a.now + 700 }
+    if open is .Piece(p) && p is .Controls { a.open_quick() }
+    a.ending = 0
+    a.armed = false
+    if open is .Piece(p) { a.open_extra(p) }
+    if open == .Piece(.Network) { a.errands.push(.Networks) }
+    if open == .Piece(.Disk) { a.drives = float.drives.all(); a.load.disks() }
+    if open == .Piece(.Limits) { a.limits_at = 0 }
+    if open == .Piece(.Music) { a.voices = float.mixer.voices() }
+    if open is .AppMenu(n) { a.tasks.clear(); a.errands.push(.Tasks { home: a.desk_.home.clone(), folder: a.desk_.folder.clone(), app: a.dock.items[n].pin.app.clone() }); a.jumps = float.jumps.lately(a.dock.items[n].pin.app) }
+    if open is .App(n) {
+        for hwnd in a.dock.items[n].windows {
+            if a.previews.len() == 5 { break }
+            let thumb: u64 = 0
+            if float.win.Win.thumb_new(a.views[SHEET].surface.hwnd, hwnd, mut thumb) != 0 { continue }
+            let size = float.win.Point {}
+            let _ = float.win.Win.thumb_size(thumb, mut size)
+            a.previews.push(float.panel.Preview { hwnd, thumb, w: size.x.to_f32(), h: size.y.to_f32() })
+        }
+        if a.previews.is_empty() { a.open = .Nothing; return }
+    }
+    a.slip = REST
+    a.live = Live { page: a.made(false) }
+    a.over_hit = .None
+    a.stale = true
+}
+
+pub fn App.shut(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.open == .Nothing { return }
+    a.stop_look()
+    a.stop_writing()
+    if a.open == .Piece(.Start) || a.open == .Piece(.Ask) || a.open == .Kept || a.hand == 2 { a.hand = 0; a.give_back() }
+    a.drop_voices()
+    a.open = .Nothing
+    a.peek_at = 0
+    a.over_hit = .None
+    a.stale = true
+}
+
+fn App.pane_box(a: App, p: Pane) -> float.paint.Box2 {
+    let k = a.k()
+    let away = (1.0 - a.up.x) * (a.high.x + a.look.edge + 16.0) * k
+    a.turned(float.paint.area(p.x.x, if a.starts(p.top) { a.look.edge * k - away } else { a.deep_() - a.look.edge * k - a.high.x * k + away }, p.w.x, a.high.x * k))
+}
+
+fn App.row_top(a: App, p: Pane) -> f32 {
+    let b = a.turned(a.pane_box(p))
+    if a.starts(p.top) { b.y } else { b.y + b.h - a.high.x * a.k() }
+}
+
+fn App.find(a: App, sx: f32, sy: f32) -> Spot {
+    let k = a.k()
+    if a.on_isle(sx, sy) { return .Isle }
+    if a.on_sheet(sx, sy) { return .Page }
+    let (x, y) = a.along(sx, sy)
+    for p in a.panes {
+        if p.dead { continue }
+        let b = a.turned(a.pane_box(p))
+        let slack = a.look.edge * k
+        let first = a.starts(p.top)
+        if x < b.x || x >= b.x + b.w || y < b.y - (if first { slack } else { 0.0 }) || y >= b.y + b.h + (if first { 0.0 } else { slack }) { continue }
+        for piece in p.pieces {
+            let s = a.slots[piece.index()]
+            if x < s.x || x >= s.x + s.w.x { continue }
+            if !(piece is .Apps) || a.edit { return .Piece(piece) }
+            for i in 0..a.dock.items.len() { if x - s.x - 4.0 * k - a.dock.items[i].x.x >= -a.pitch * 0.5 && x - s.x - 4.0 * k - a.dock.items[i].x.x < a.pitch * 0.5 + a.dock.items[i].extra { return .App(i) } }
+        }
+        return .Pane
+    }
+    .Nothing
+}
+
+fn App.pane_at(a: App, x: f32, y: f32) -> Option<u64> {
+    let (x, y) = a.along(x, y)
+    a.panes.find_index({ p =>
+        let b = a.turned(a.pane_box(p))
+        !p.dead && x >= b.x && x < b.x + b.w && y >= b.y - a.look.edge * a.k() && y < b.y + b.h + a.look.edge * a.k()
+    })
+}
+
+fn App.pointer(a: App) -> (f32, f32) needs { float.win.Win } {
+    let (x, y) = cursor()
+    (x - a.screen.left.to_f32(), y - a.screen.top.to_f32())
+}
+
+fn cursor() -> (f32, f32) needs { float.win.Win } {
+    let p = float.win.Point {}
+    let _ = float.win.Win.cursor(mut p)
+    (p.x.to_f32() + 0.5, p.y.to_f32() + 0.5)
+}
+
+fn App.under_cursor(a: App) -> Spot needs { float.win.Win } {
+    let (x, y) = a.pointer()
+    a.find(x, y)
+}
+
+fn beneath() -> u64 needs { float.win.Win } {
+    let p = float.win.Point {}
+    if float.win.Win.cursor(mut p) == 0 { return 0 }
+    float.win.Win.window_at((p.x.to_i64() & 0xFFFF_FFFF).to_u64() | (p.y.to_u32().to_u64() << 32))
+}
+
+fn App.covered_here(a: App) -> bool needs { float.win.Win } { !a.ours(beneath()) }
+
+fn App.under_mouse(a: App) -> Spot { a.find(a.mouse.x, a.mouse.y) }
+
+pub fn App.moved(mut a: App, hwnd: u64, x: i32, y: i32) {
+    for v in a.views { if v.surface.hwnd == hwnd { a.mouse = float.paint.at(x.to_f32() + v.x + 0.5, y.to_f32() + v.y + 0.5) } }
+}
+
+fn App.track(a: App) needs { float.win.Win } {
+    let at = beneath()
+    if a.ours(at) { let _ = float.win.Win.track(mut float.win.Track { hwnd: at }) }
+}
+
+fn App.raise(a: App) needs { float.win.Win } {
+    for n in [0u64, 1, SHEET, LEVELS, LEVELS + 1, ISLE, 2] {
+        if !a.views[n].shown || (n == 2 && a.carry is .None && a.flying is .None) { continue }
+        let _ = float.win.Win.place(a.views[n].surface.hwnd, -1, 0, 0, 0, 0, 0x13)
+    }
+    a.sink_glass()
+}
+
+pub fn App.mouse_move(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let (x, y) = (a.mouse.x, a.mouse.y)
+    if a.picking { a.stale = true; return }
+    if a.moving != 0 { a.move_window(); return }
+    if a.sliding is .Some(act) { a.slide(act, x); return }
+    if !a.edit && a.pull_out() { return }
+    if a.edit { a.edit_move(x, y); return }
+    if a.pressed is .App(i) && a.drag(i) { return }
+    if a.pressed is .Page && a.swipe() { return }
+    if a.carry is .None && a.isle_move(x, y) { return }
+    a.track()
+    a.leave_at = 0
+    a.down_at = 0
+    if !a.near { a.near = true; a.raise(); a.stale = true }
+    let spot = a.find(x, y)
+    let hit: Option<u64> = .None
+    if spot is .Page { let (u, v) = a.on_page(x, y); hit = a.live.page.at(u, v) }
+    if hit != a.over_hit { a.over_hit = hit; a.sheet.slid = true }
+    if spot == a.over { return }
+    a.over = spot
+    a.stale = true
+    match spot {
+        .App(_) => if a.look.previews && a.open is .Nothing | .App(_) { a.peek_at = a.now + (if a.open is .App(_) { SWITCH_MS } else { PEEK_MS }) }
+        .Page => a.peek_at = 0
+        _ => { a.peek_at = 0; if a.open is .App(_) { a.shut() } }
+    }
+}
+
+fn App.drag(mut a: App, i: u64) -> bool needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let p = float.win.Point { x: a.mouse.x.to_i32(), y: a.mouse.y.to_i32() }
+    let (dx, dy) = a.along((p.x - a.grab.x).to_f32(), (p.y - a.grab.y).to_f32())
+    if !a.dragging {
+        if dx.abs() < 7.0 && dy.abs() < 10.0 { return true }
+        a.dragging = true
+        a.peek_at = 0
+        a.dock.items[i].press.to = 1.1
+        a.shut()
+    }
+    let to = a.along(a.mouse.x, a.mouse.y).0 - a.slots[float.layout.Piece.index(.Apps)].x - 4.0 * a.k()
+    let gap = a.now - a.pace_at
+    if gap > 0 { a.pace = a.pace * 0.5 + (to - a.dock.items[i].x.x) / gap.to_f32() * 500.0 }
+    a.pace_at = a.now
+    a.dock.items[i].x.x = to
+    a.dock.items[i].x.v = a.pace
+    let pinned = a.dock.items[i].pinned
+    a.pull.x = if pinned { dy } else { dy * 60.0 / (60.0 + dy.abs()) }
+    let n = a.dock.items.len()
+    if i > 0 && a.dock.items[i - 1].x.to > to { a.dock.items.swap(i, i - 1); a.pressed = .App(i - 1) } else if i + 1 < n && a.dock.items[i + 1].x.to < to { a.dock.items.swap(i, i + 1); a.pressed = .App(i + 1) }
+    a.over = a.pressed
+    a.stale = true
+    true
+}
+
+fn App.swipe(mut a: App) -> bool needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if !(a.live.page.slack() > 0.0 || a.open == .Kept || a.open == .Piece(.Ask) || a.open == .Piece(.Clock)) { return false }
+    let step = (if a.live.page.slack() > 0.0 { 96.0 } else { 38.0 }) * a.k()
+    let gone = a.mouse.y - a.grab.y.to_f32()
+    if gone.abs() < step { return a.swiped }
+    a.swiped = true
+    a.over = .Page
+    a.wheel(gone > 0.0)
+    a.grab.y = a.mouse.y.to_i32()
+    true
+}
+
+pub fn App.mouse_leave(mut a: App) { a.leave_at = a.now + LINGER_MS }
+
+pub fn App.press(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let (x, y) = (a.mouse.x, a.mouse.y)
+    if a.picking { return }
+    if a.isle_press() { return }
+    if a.edit { a.edit_press(x, y); return }
+    let spot = a.find(x, y)
+    a.pressed_on = a.act_here()
+    if a.writing is .Some(_) && spot is .Page && !(a.pressed_on is .Some(_)) { a.stop_writing() }
+    a.pressed = spot
+    a.swiped = false
+    a.grab = .{ x: a.mouse.x.to_i32(), y: a.mouse.y.to_i32() }
+    let _ = float.win.Win.capture(a.views[0].surface.hwnd)
+    a.pace = 0.0
+    a.pace_at = a.now
+    a.stale = true
+    if spot is .App(i) { a.dock.items[i].press.to = 0.86; a.peek_at = 0 }
+    if spot is .Page && a.over_hit is .Some(h) && h < a.live.page.hits.len() && a.live.page.hits[h].act is .Volume | .Bright | .Seek | .Voice(_) | .Lamp(_) { a.sliding = .Some(a.live.page.hits[h].act); a.slide(a.live.page.hits[h].act, x) }
+}
+
+fn App.slide(mut a: App, act: float.panel.Act, x: f32) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let from_ = a.sheet_box()
+    let .Some(h) = a.live.page.hits.find_index({ h => h.act == act }) else { return }
+    let place = a.live.page.place(h)
+    let along = ((x - from_.x) / a.k() - place.x) / place.w
+    let v = float.paint.clamp01(if place.h > place.w { 1.0 - ((a.mouse.y - from_.y) / a.k() - place.y) / place.h } else if a.mirrors() { 1.0 - along } else { along })
+    match act {
+        .Volume => { a.volume = v; a.quiet = false; a.speaker.set(v) }
+        .Bright => { a.bright = .Some(v); float.bright.set(v) }
+        .Voice(n) => if n < a.voices.len() { a.voices[n].set(v) }
+        .Lamp(n) => if n < a.lamps.len() { a.lamps[n] = v; if a.now - a.lamp_at > 150 { a.lamp_at = a.now; a.errands.push(.Lamp { n, v }) } }
+        .Seek => { a.track.at = (v * a.track.length.to_f32()).to_i64(); a.track.seen = clock_now() }
+        .Range(f) => if float.prefs.row_of(f) is .Some(row) && row.kind is .Slide { low, high } { a.style(f, low + (high - low) * v) }
+        _ => {}
+    }
+    a.page_stale = true
+    a.stale = true
+}
+
+pub fn notches(kept: i32, delta: i32) -> (i32, i32) {
+    let sum = if (kept > 0 && delta < 0) || (kept < 0 && delta > 0) { delta } else { kept + delta }
+    (sum / 120, sum % 120)
+}
+
+test "a touchpad's small steps add up to notches, and turning round starts afresh" {
+    assert notches(0, 120) == (1, 0)
+    assert notches(0, 30) == (0, 30)
+    assert notches(100, 30) == (1, 10)
+    assert notches(100, -30) == (0, -30)
+    assert notches(0, -240) == (-2, 0)
+}
+
+pub fn App.wheeled(mut a: App, delta: i32) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if a.live.page.slack() > 0.0 && a.opened() && a.on_sheet(a.mouse.x, a.mouse.y) { a.scroll_by(-delta.to_f32() * 0.8); return }
+    if a.isle.out && a.isle.face is .Crew { return }
+    let (turns, rest) = notches(a.notch, delta)
+    a.notch = rest
+    for _ in 0..turns.abs() { a.wheel(turns > 0) }
+}
+
+pub fn App.wheel(mut a: App, up: bool) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if a.on_sheet(a.mouse.x, a.mouse.y) && a.live.page.slack() > 0.0 { a.scroll_by(if up { -96.0 } else { 96.0 }); return }
+    if a.isle_wheel(up) { return }
+    if (a.open == .Kept || a.open == .Piece(.Clock)) && a.over is .Page { a.scroll_day(up); return }
+    if a.open == .Piece(.Ask) && a.over is .Page { a.scroll_ask(up); return }
+    if a.over == .Piece(.Desktops) { a.next_desk(!up); return }
+    if a.over is .App(i) && i < a.dock.items.len() && a.look.wheel != 1 { if a.look.wheel == 0 { a.turn(i, up) }; return }
+    if !(a.over is .App(_) || a.over == .Piece(.Controls) || a.open == .Piece(.Controls) || a.over == .Piece(.Music) || a.over is .Isle) { return }
+    a.volume = float.paint.clamp01(a.volume + (if up { 0.03 } else { -0.03 }))
+    a.speaker.set(a.volume)
+    if a.over is .Isle { a.show_level(false) }
+    a.page_stale = true
+    a.stale = true
+}
+
+pub fn App.release(mut a: App, middle: bool) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let _ = float.win.Win.release_capture()
+    if a.picking { a.end_picking(true); return }
+    if a.moving != 0 { a.moving = 0; a.pressed = .Nothing; return }
+    if a.isle_release() { return }
+    if a.edit { a.edit_release(); return }
+    let was = a.pressed
+    a.pressed = .Nothing
+    for i in 0..a.dock.items.len() { a.dock.items[i].press.to = 1.0 }
+    a.stale = true
+    a.leave_at = a.now + LINGER_MS
+    if a.sliding is .Some(act) { if act is .Seek { a.wishes.push(.Seek(a.track.at)) }; if act is .Lamp(n) && n < a.lamps.len() { a.errands.push(.Lamp { n, v: a.lamps[n] }) }; if act is .Volume { a.chime() }; a.sliding = .None; return }
+    if a.dragging {
+        a.dragging = false
+        if was is .App(i) && a.dock.items[i].pinned {
+            if a.pull.x.abs() > TEAR * a.k() { a.dock.items[i].pinned = false }
+            a.changed = true
+        }
+        a.pull = motion.Value { x: a.pull.x * 0.3, v: 0.0, to: 0.0 }
+        return
+    }
+    if a.swiped { a.swiped = false; return }
+    let spot = a.under_mouse()
+    if spot != was { return }
+    match spot {
+        .App(i) => if middle && a.look.middle == 1 { for hwnd in a.dock.items[i].windows { float.desk.close(hwnd) } } else if middle || float.win.Win.key_down(16) < 0 { a.dock.launch(i, a.main_window(), a.now); a.shut() } else { a.click(i) }
+        .Page => if a.pressed_on is .Some(act) && a.act_here() == .Some(act) {
+            a.act(if middle && act is .Bring(w) { .Close(w) } else { act })
+        }
+        .Piece(p) => a.press_piece(p, true)
+        _ => a.shut()
+    }
+}
+
+fn App.press_piece(mut a: App, p: float.layout.Piece, mouse: bool) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if p is .Greeting { a.shut() } else if p is .Tray { a.press_tray(mouse) } else if p is .Ask { a.open_ask() } else if p is .Bin { a.shut(); a.open_thing("shell:RecycleBinFolder") } else if p is .Devices { a.show(.Piece(.Controls)); a.go_deep(.Blue) } else if mouse && p is .Music && a.look.keys_on_music && a.track.on { a.music_click(a.mouse.x) } else if p is .Desktops | .Desktop | .Language { a.press_small(p) } else if p is .Start { a.toggle_start() } else if a.open == .Piece(p) { a.shut() } else { a.show(.Piece(p)) }
+}
+
+pub fn App.right_click(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.picking { a.end_picking(false); return }
+    if a.edit { return }
+    match a.under_mouse() {
+        .App(i) => a.show(.AppMenu(i))
+        .Page => if a.open == .Piece(.Tray) { if a.over_hit is .Some(h) && h < a.live.page.hits.len() && a.live.page.hits[h].act is .Guest(i) { a.poke(i, true); a.shut() } } else { a.start_menu() }
+        .Nothing => {}
+        .Piece(.Tray) if a.guest_under() is .Some(_) => { let i = a.guest_under() ?? return; a.poke(i, true) }
+        _ => {
+            let (x, y) = (a.mouse.x, a.mouse.y)
+            if a.pane_at(x, y) is .Some(i) { a.show(.Menu(a.panes[i].id)) }
+        }
+    }
+}
+
+pub fn App.click_away(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.isle_watch()
+    let was = (float.win.Win.key_down(1) | float.win.Win.key_down(2)) != 0
+    if a.edit && float.win.Win.key_down(27) != 0 && a.writing is .None { a.finish() }
+    if was && a.open != .Nothing && a.pressed == .Nothing && a.under_cursor() is .Nothing | .Isle { a.shut() }
+}
+
+fn tap(hold: u8, key: u8) needs { float.win.Win } {
+    float.win.Win.key(hold, 0, 0, 0)
+    if key != 0 { float.win.Win.key(key, 0, 0, 0); float.win.Win.key(key, 0, 2, 0) }
+    float.win.Win.key(hold, 0, 2, 0)
+}
+
+fn App.click(mut a: App, i: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let n = a.dock.items[i].windows.len()
+    if n == 0 { a.dock.launch(i, a.main_window(), a.now); a.shut(); return }
+    if n > 1 && a.look.several == 0 { a.show(.App(i)); return }
+    if n > 1 { a.turn(i, true); return }
+    let hwnd = a.dock.items[i].windows[0]
+    a.shut()
+    if hwnd == a.dock.active && float.win.Win.is_small(hwnd) == 0 { float.desk.tuck(hwnd) } else { float.desk.bring(hwnd) }
+}
+
+fn App.run_app(mut a: App, i: u64, how: u8) -> bool needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let pin = a.dock.items[i].pin.clone()
+    if how == 2 {
+        if !a.armed { a.armed = true; a.page_stale = true; return false }
+        a.armed = false
+        for hwnd in a.dock.items[i].windows.clone() {
+            let id: u32 = 0
+            let _ = float.win.Win.owner_process(hwnd, mut id)
+            let process = float.win.Win.open_process(1, 0, id)
+            if process != 0 { let _ = float.win.Win.end_process(process, 1); let _ = float.win.Win.close_handle(process) }
+        }
+        return true
+    }
+    let whole = if pin.path.is_empty() || float.desk.hosted(pin.path) { "shell:AppsFolder\\${pin.app}" } else { pin.path }
+    if how == 0 { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("runas"), float.win.wide(whole), float.win.wide(""), 0, 1) } else if whole.starts_with("shell:") { a.open_thing("shell:AppsFolder") } else { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide("explorer.exe"), float.win.wide("/select,\"$whole\""), 0, 1) }
+    true
+}
+
+fn App.act(mut a: App, act: float.panel.Act) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let mine: Option<u64> = match a.open { .App(i) | .AppMenu(i) => .Some(i), _ => .None }
+    match act {
+        .Bring(hwnd) => float.desk.bring(hwnd)
+        .Close(hwnd) => { float.desk.close(hwnd); return }
+        .Open => if mine is .Some(i) { a.dock.launch(i, a.main_window(), a.now) }
+        .Pin | .Unpin => if mine is .Some(i) { a.dock.items[i].pinned = act is .Pin; a.changed = true }
+        .CloseAll => if mine is .Some(i) { for hwnd in a.dock.items[i].windows { float.desk.close(hwnd) } }
+        .Stay => { a.look.when = if a.look.when == 0 { 1 } else { 0 }; a.changed = true }
+        .Windows => { a.lent = !a.lent; if !a.alone { float.tray.show(a.lent); float.tray.set_hiding(if a.lent { a.tray_was } else { 1 }) } }
+        .Quit => a.quit = true
+        .Edit => { a.begin_edit(); return }
+        .Done => { a.finish(); return }
+        .Preset(n) => { a.relayout(float.layout.preset(n)); a.changed = true; return }
+        .Found(i) => { a.start_pick(i); return }
+        .Power(n) => { a.power(n); return }
+        .Write(f) => { a.write(f); return }
+        .Set(f, v) => { a.style(f, v); if a.open is .Menu(_) { a.shut() }; return }
+        .Section(n) => { a.stop_writing(); a.armed = false; a.section = n; a.sought = ""; a.slip = REST; if n == 9 { a.errands.push(.Agents(a.desk_.home.clone())) }; a.page_stale = true; a.stale = true; return }
+        .Take(_) | .Range(_) => return
+        .Mute => { a.quiet = !a.quiet; a.speaker.hush(a.quiet); a.page_stale = true; a.stale = true; return }
+        .Tile(n) => { a.press_tile(n); return }
+        .Day(d) => { if a.open == .Notice && d == .Focus { a.shut() }; a.day_act(d); return }
+        .Clip(c) => { a.clip_act(c); return }
+        .Deep(d) => { a.go_deep(d); return }
+        .Blend => { a.blend(); return }
+        .Row(n) => { a.press_row(n); return }
+        .Hush(n) => { if n < a.voices.len() { a.voices[n].hush() }; a.page_stale = true; a.stale = true; return }
+        .Eject(n) => { if n < a.sticks.len() { a.say(if float.drives.eject(a.sticks[n]) { "${a.sticks[n]}: can be pulled out now" } else { "${a.sticks[n]}: is still in use" }) }; a.sticks = float.drives.removable(); a.page_stale = true; return }
+        .Choose(n) => { a.choose_tile(n); return }
+        .Jump(n) => { if n < a.jumps.len() { a.open_thing(a.jumps[n]) } }
+        .Own(5) => { a.errands.push(.Fetch { release: a.release.clone(), folder: a.desk_.folder.clone() }); a.shut(); a.say("Fetching the new version"); return }
+        .Own(n) => { if n == 3 && !a.armed { a.armed = true } else { a.armed = false; a.wish = n + 1 }; a.page_stale = true; a.stale = true; return }
+        .Guest(i) => a.poke(i, false)
+        .Ask(q) => { a.ask_act(q); return }
+        .Host(i) => { a.keep_guest(i); return }
+        .Task(n) => { if n < a.tasks.len() { let file = a.tasks[n].1.clone(); a.open_thing(file) } }
+        .Tool(n) => { a.press_tool(n); return }
+        .Run(how) => if mine is .Some(i) { if !a.run_app(i, how) { return } }
+        .Conceal => if mine is .Some(i) { let p = a.dock.items[i].pin.clone(); a.texts.hidden.push(if p.app.is_empty() { p.path } else { p.app }); a.dock.items[i].pinned = false; a.dock.windows.clear(); a.changed = true; a.unseen = true }
+        .Icon => if mine is .Some(i) { a.dock.items[i].pin.icon = if a.dock.items[i].pin.icon.is_empty() { a.newest_picture() ?? "" } else { "" }; let item = a.dock.items[i].clone(); a.dock.order_icon(item); a.changed = true }
+        .Reveal(n) => { if n < a.texts.hidden.len() { let _ = a.texts.hidden.remove(n) catch { _ => return } }; a.dock.windows.clear(); a.unseen = true; a.changed = true; a.page_stale = true; a.stale = true; return }
+        .Wall(n) => { a.hang(n); return }
+        .End(n) => {
+            if n >= a.load.top.len() { return }
+            let id = a.load.top[n].id
+            a.ending = 0
+            let process = float.win.Win.open_process(1, 0, id)
+            if process != 0 { let _ = float.win.Win.end_process(process, 1); let _ = float.win.Win.close_handle(process) } else { a.say("Windows does not let Float end this one") }
+            a.page_stale = true
+            return
+        }
+        .Crew(c) => { a.crew_act(c); return }
+        .Gauge(g) => { a.gauge_act(g); return }
+        .Begin(b) => { a.start_act(b); return }
+        .Quiet(n) => { if n < a.desk_.seen.len() { let id = a.desk_.seen[n].clone(); if a.texts.quiet.find_index({ q => q == id }) is .Some(i) { let _ = a.texts.quiet.remove(i) catch { _ => return } } else { a.texts.quiet.push(id) }; a.desk_.news_at = 0; a.changed = true; a.page_stale = true; a.stale = true }; return }
+        .Volume | .Bright | .Seek | .Voice(_) | .Lamp(_) | .Isle(_) => return
+        .Play => { a.wishes.push(.Toggle); a.track.at = a.song_now(); a.track.seen = clock_now(); a.track.playing = !a.track.playing; a.page_stale = true; a.stale = true; return }
+        .Next => { a.wishes.push(.Next); return }
+        .Back => { a.wishes.push(.Back); return }
+    }
+    a.shut()
+}
+
+fn near_one(hwnd: u64, s: float.win.Rect) -> bool needs { float.win.Win } { let r = float.win.Rect {}; let _ = float.win.Win.window_rect(hwnd, mut r); float.screens.on(r, s) }
+
+fn near(all: [float.desk.Window], s: float.win.Rect) -> Vec<float.desk.Window> needs { float.win.Win } {
+    let out: Vec<float.desk.Window> = []
+    for w in all { if w.small || near_one(w.hwnd, s) { out.push(w.clone()) } }
+    out
+}
+
+pub fn App.scan(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let windows = float.desk.look(a.dock.windows)
+    if a.look.near_only { let s = a.screen; windows = near(windows, s) }
+    windows.retain({ w => a.texts.hidden.find_index({ h => h == w.path || h == w.app }) is .None })
+    if a.dock.split != a.look.split || a.dock.profiles != a.look.profiles { a.dock.split = a.look.split; a.dock.profiles = a.look.profiles; for i in 0..a.dock.items.len() { a.dock.items[i].windows.clear() }; a.dock.windows.clear() }
+    let front = float.win.Win.foreground()
+    let active = if windows.find_index({ w => w.hwnd == front && !w.small }) is .Some(_) { front } else { 0 }
+    let mine: Option<u64> = if a.open is .App(i) { .Some(i) } else { .None }
+    if !a.dock.take(move windows, active) { return }
+    a.dress_items()
+    a.stale = true
+    if mine is .Some(i) {
+        let same = i < a.dock.items.len() && a.dock.items[i].windows.len() == a.previews.len()
+        if same { a.page_stale = true } else { a.shut() }
+    }
+}
+
+pub fn App.heartbeat(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.measure()
+    a.wishes.push(.Look)
+    a.watch()
+    a.watch_desktop()
+    a.watch_room()
+    a.watch_isle()
+    a.watch_sound()
+    a.squeeze()
+    a.watch_day()
+    a.watch_signs()
+    a.watch_crew()
+    a.watch_screens()
+    a.watch_extras()
+    if a.beats == 2 { a.ask_start() }
+    if a.look.fresh && a.installed && !a.second && !a.alone && a.now > 60_000 && (a.fresh_at == 0 || a.now - a.fresh_at > 86_400_000) { a.fresh_at = a.now; a.errands.push(.Fresh) }
+    a.want_words()
+    if a.look.bars && a.open == .Nothing {
+        let bright = float.bright.level()
+        if bright is .Some(b) && a.bright is .Some(was) && (b - was).abs() > 0.004 { a.bright = bright; a.show_level(true) }
+        a.bright = bright
+    }
+    if a.open == .Piece(.Music) && a.sliding is .None { a.page_stale = true }
+    a.watch_hand()
+    a.mind_focus()
+    if !a.alone && a.look.bars && a.beats % 30 == 1 { float.tray.veil() }
+    if a.near && a.hand == 0 && !a.edit && a.leave_at == 0 && !a.dragging && a.under_cursor() is .Nothing | .Isle { a.leave_at = a.now }
+    if a.near { a.raise() }
+    if !a.alone && !a.lent { float.tray.show(false) }
+    let covered = !a.edit && float.desk.covered(a.main_window(), a.screen)
+    if covered != a.hidden {
+        a.hidden = covered
+        a.mind_popups()
+        if covered { a.fold(); a.hide_isle() } else { a.isle.stale = true }
+        for n in 0..15 { a.panes_of[n].o = 0.0 }
+        for i in 0..LEVELS { a.views[i].shown = false; let _ = float.win.Win.show(a.views[i].surface.hwnd, 0) }
+        a.sheet.stale = true
+        a.stale = true
+    }
+}
+
+pub fn App.draw(mut a: App) needs { float.win.Win } {
+    if a.levels_stale { a.levels_stale = false; a.draw_levels() }
+    if a.hidden { return }
+    if a.isle.stale || a.isle.alive { a.draw_isle() }
+    if a.picking { a.stale = false; a.draw_glass(); return }
+    if a.carry is .Some(_) || a.flying is .Some(_) { a.draw_carried() }
+    if a.shifting || a.sheet.stale || a.sheet.slid { a.draw_sheet() }
+    if !a.stale && !a.swayed { return }
+    let small = !a.stale && a.swayed && a.up.x > 0.99
+    a.swayed = false
+    if small && a.redraw_song() { return }
+    a.stale = false
+    let k = a.k()
+    if !a.swap.is_empty() { a.draw_swap() } else if a.looking != 0 { a.draw_look() } else if a.carry is .None && a.flying is .None { a.hide_view(2) }
+    for n in 0..14 { a.panes_of[n].o = 0.0 }
+    for v in 0..2 {
+        let top = v == 1
+        let any = false
+        let tall = a.high.x * k
+        for p in a.panes {
+            if p.top != top { continue }
+            any = true
+        }
+        if !any {
+            if a.views[v].shown { a.views[v].shown = false; let _ = float.win.Win.show(a.views[v].surface.hwnd, 0) }
+            continue
+        }
+        let extra = if a.dragging { 170.0 } else { 38.0 }
+        let high = std.num.min(((tall + (a.look.edge + extra) * k) / 32.0).ceil() * 32.0, a.deep_())
+        let at = if a.starts(top) { 0.0 } else { a.deep_() - high }
+        let (x, y) = a.along(0.0, at)
+        let (w, h) = a.along(a.far(), high)
+        a.views[v].x = x
+        a.views[v].y = y
+        a.views[v].frame.reset(w.to_u64(), h.to_u64())
+        a.draw_strip(v, top)
+        for i in 0..a.panes.len() { if a.panes[i].top == top { a.draw_pane(v, i) } }
+        if a.edit && a.section == 2 { a.draw_seams(v, top) }
+        if a.up.x < 0.08 && a.up.to == 0.0 { a.trigger(v, top) }
+        a.views[v].present()
+        if !a.views[v].shown { a.views[v].shown = true; let _ = float.win.Win.show(a.views[v].surface.hwnd, 4) }
+    }
+}
+
+fn App.trigger(mut a: App, v: u64, top: bool) {
+    let w = a.views[v].frame.w
+    if a.stands() {
+        let x = if a.starts(top) { 0 } else { w - 2 }
+        for y in 0..a.views[v].frame.h { for i in y * w + x..y * w + x + 2 { if a.views[v].frame.px[i] >> 24 == 0 { a.views[v].frame.px[i] = 0x0100_0000 } } }
+        return
+    }
+    let from_ = if top { 0 } else { (a.views[v].frame.h - 2) * w }
+    for i in from_..from_ + 2 * w { if a.views[v].frame.px[i] >> 24 == 0 { a.views[v].frame.px[i] = 0x0100_0000 } }
+}
+
+fn App.draw_pane(mut a: App, v: u64, i: u64) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let o = float.paint.clamp01(a.panes[i].o.x)
+    if o < 0.01 { return }
+    let b = a.pane_box(a.panes[i])
+    b.x -= a.views[v].x
+    b.y -= a.views[v].y
+    if b.w < 8.0 { b.w = 8.0 }
+    let r = std.num.min(a.round.x * k, std.num.min(b.w, b.h) * 0.5)
+    let bare = a.stripped
+    if !a.sparse && !bare { a.views[v].frame.shadow(float.paint.area(b.x, b.y + 7.0 * k, b.w, b.h), r, 20.0 * k, 0.0064 * a.look.shadow * o) }
+    if !bare { a.body(v, b, r, o, std.num.min(i, 11)) }
+    a.draw_light(v, i, b, r, o)
+    if !bare { a.views[v].frame.lit_rim(b, r, ink.rim, ink.rim_power * o) }
+    let row = a.row_top(a.panes[i]) - a.inset(v)
+    let pieces = a.panes[i].pieces.clone()
+    if !a.panes[i].dead { for p in pieces { if a.carry != .Some(p) && a.flying != .Some(p) { a.draw_piece(v, p, row, o) } } }
+}
+
+fn App.draw_light(mut a: App, v: u64, i: u64, b: float.paint.Box2, r: f32, o: f32) {
+    let k = a.k()
+    let up = !a.starts(a.panes[i].top)
+    let side = a.stands()
+    let floor = if side { if up { b.x + b.w } else { b.x } } else if up { b.y + b.h } else { b.y }
+    let power = a.ink().light * o
+    if a.panes[i].pieces.contains(.Music) && a.carry != .Some(.Music) && a.song.x > 0.02 {
+        let s = a.slots[float.layout.Piece.index(.Music)]
+        for n in 0..3 {
+            let beat = a.bars[n * 3 + 1]
+            let near = s.x + s.dx.x + s.w.x * (0.22 + n.to_f32() * 0.28)
+            a.views[v].frame.glow_at(side, near, floor, up, 46.0 * k, a.shades[n], a.song.x * (0.22 + 0.78 * beat) * power, b, r)
+        }
+    }
+    if !a.panes[i].pieces.contains(.Apps) || a.carry == .Some(.Apps) { return }
+    let left = a.slots[float.layout.Piece.index(.Apps)].x + 4.0 * k + a.slots[float.layout.Piece.index(.Apps)].dx.x
+    let mine = a.dock.owner(a.dock.active)
+    for j in 0..a.dock.items.len() {
+        let warm = a.dock.items[j].warm.x
+        let reach = LIGHT * k
+        let calls = a.dock.items[j].calls.x
+        if calls > 0.02 {
+            warm = calls * (0.7 + 0.3 * (a.now.to_f32() * 0.0042).sin())
+            reach = 38.0 * k
+        } else if a.dock.items[j].launched != 0 { warm = 0.35 + 0.65 * a.dock.items[j].hop(a.now); reach = 32.0 * k } else if mine == .Some(j) { warm *= 1.0 - a.dock.beam.x } else { warm *= 0.5 }
+        a.views[v].frame.glow_at(side, left + a.dock.items[j].x.x, floor, up, reach, if calls > 0.02 { 0xFFA24D } else { a.dock.items[j].tint }, warm * power, b, r)
+    }
+    a.views[v].frame.glow_at(side, left + a.dock.spot.x, floor, up, BEAM * k, a.dock.tint, a.dock.beam.x * power, b, r)
+}
+
+fn App.draw_piece(mut a: App, v: u64, p: float.layout.Piece, row: f32, fade: f32) needs { float.win.Win } {
+    if a.stands() { a.draw_standing(v, p, row, fade); return }
+    let k = a.k()
+    let ink = a.ink()
+    let s = a.slots[p.index()]
+    let o = float.paint.clamp01(s.o.x) * fade
+    let left = s.x + s.dx.x
+    let mid = row + a.high.x * k * 0.5 + s.dy.x
+    let g = a.glow[p.index()].x
+    if g > 0.01 && !(p is .Apps) { a.views[v].frame.fill(float.paint.area(left + 2.0 * k, mid - 17.0 * k, s.w.x - 4.0 * k, 34.0 * k), 8.0 * k, ink.text, 0.08 * g * o) }
+    if a.look.dials != 0 && p is .Processor | .Memory | .Graphics {
+        let share = match p { .Processor => a.load.cpu, .Memory => a.load.used / std.num.max(a.load.total, 0.1), _ => a.load.card }
+        a.draw_dial(v, p, share, left, s.w.x, mid, o)
+        return
+    }
+    match p {
+        .Apps => a.draw_apps(v, left + 4.0 * k, mid, o)
+        .Start => {
+            let x = left + (s.w.x - 18.9 * k) * 0.5
+            let y = mid - 9.45 * k
+            for n in 0..4 {
+                let one = n.to_u32()
+                let sx = x + (one & 1).to_f32() * 9.9 * k
+                let sy = y + (one >> 1).to_f32() * 9.9 * k
+                a.views[v].frame.fill(float.paint.area(sx, sy, 9.0 * k, 9.0 * k), 1.3 * k, [0x5CC8FFu32, 0x35A9F5, 0x2E9EF0, 0x0A78D6][n], o)
+            }
+        }
+        .Processor => {
+            let words = "${(a.load.cpu * 100.0 + 0.5).to_u64()}%"
+            let _ = a.type_.draw(mut a.views[v].frame, .Icon, left + 13.0 * k, mid + 6.5 * k, 30.0 * k, "\u{E950}", ink.text, 0.9 * o)
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, left + 37.0 * k, mid + 5.0 * k, 50.0 * k, words, ink.text, o)
+            if a.look.graph { let _ = float.panel.hill(mut a.views[v].frame, a.load.history, float.paint.area((left + 84.0 * k).floor(), mid - 10.0 * k, 50.0 * k, 20.0 * k), ink.accent, 0.8 * k, o) }
+        }
+        .Memory => { let v_ = a.load.used / std.num.max(a.load.total, 0.1); a.draw_ring_of(v, v_, "\u{E950}", "${(v_ * 100.0 + 0.5).to_u64()}%", "${float.load.tenth(a.load.used)} GB", left, s.w.x, mid, o) }
+        .Agents => a.draw_crew(v, left, s.w.x, mid, o)
+        .Bin | .Devices | .ScreenTime | .GitHub | .Wallpaper => a.draw_extra(v, p, left, s.w.x, mid, o)
+        .Weather | .Graphics | .Desktops | .Desktop | .Language => a.draw_small(v, p, left, s.w.x, mid, o)
+        .Disk => a.draw_ring_of(v, 1.0 - a.load.disk_free / std.num.max(a.load.disk_total, 0.1), "\u{EDA2}", "${float.load.tenth(a.load.disk_free)} GB", "free", left, s.w.x, mid, o)
+        .Network => a.draw_wire(v, left, mid, o)
+        .Limits => a.draw_plans(v, left, mid, o)
+        .Ask => {
+            let words = a.type_.turned("Ask")
+            let w = a.type_.width(.Strong, words) + 24.0 * k
+            let x = left + (s.w.x - w) * 0.5
+            let _ = a.type_.draw(mut a.views[v].frame, .Icon, x, mid + 6.5 * k, 30.0 * k, if a.ask.busy { "\u{E712}" } else { "\u{E8BD}" }, ink.accent, o)
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 24.0 * k, mid + 5.0 * k, 90.0 * k, words, ink.text, o)
+        }
+        .Tray => a.draw_tray(v, left, mid, o)
+        .Greeting => {
+            let words = a.hello.clone()
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, left + 16.0 * k, mid + 5.0 * k, s.w.x - 24.0 * k, words, ink.text, o)
+        }
+        .Music => {
+            for n in 0..9 {
+                let h = (3.0 + 17.0 * a.bars[n]) * k
+                a.views[v].frame.fill(float.paint.area(left + (12.0 + n.to_f32() * 5.6) * k, mid + 10.0 * k - h, 3.2 * k, h), 1.6 * k, ink.accent, o)
+            }
+            if a.over == .Piece(.Music) && a.look.keys_on_music && a.track.on {
+                let step = (s.w.x - 75.0 * k) / 3.0
+                for n in 0..3 { let icon = ["\u{F8AC}", if a.track.playing { "\u{F8AE}" } else { "\u{F5B0}" }, "\u{F8AD}"][n].clone(); let _ = a.type_.draw(mut a.views[v].frame, .Icon, left + 71.0 * k + step * (n.to_f32() + 0.5) - 8.0 * k, mid + 6.0 * k, 30.0 * k, icon, ink.text, o) }
+            } else {
+                let title = if a.look.lyrics && !a.line_now().is_empty() { a.line_now() } else { a.track.title.clone() }
+                let _ = a.type_.draw(mut a.views[v].frame, .Strong, left + 71.0 * k, mid + 5.0 * k, s.w.x - 81.0 * k, if title.is_empty() { "Music" } else { title }, ink.text, o)
+            }
+        }
+        .Clock => {
+            let date = a.date.clone()
+            let time = a.time.clone()
+            if a.look.two_lines && !date.is_empty() {
+                let _ = a.type_.draw(mut a.views[v].frame, .Strong, left + (s.w.x - a.type_.width(.Strong, time)) * 0.5, mid - 2.0 * k, 200.0 * k, time, ink.text, o)
+                let _ = a.type_.draw(mut a.views[v].frame, .Small, left + (s.w.x - a.type_.width(.Small, date)) * 0.5, mid + 14.0 * k, 200.0 * k, date, ink.text, 0.65 * o)
+                return
+            }
+            let dw = a.type_.width(.Body, date)
+            let tw = a.type_.width(.Strong, time)
+            let gap = if date.is_empty() { 0.0 } else { 8.0 * k }
+            let x = left + (s.w.x - dw - tw - gap) * 0.5
+            let _ = a.type_.draw(mut a.views[v].frame, .Body, x, mid + 5.0 * k, 200.0 * k, date, ink.text, 0.62 * o)
+            let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + dw + gap, mid + 5.0 * k, 200.0 * k, time, ink.text, o)
+        }
+        .Controls => {
+            let icons: Vec<str> = []
+            if !a.desk_.eyes.is_empty() { icons.push("\u{E714}") }
+            if !a.desk_.ears.is_empty() { icons.push("\u{E720}") }
+            let warm = icons.len()
+            icons.push(float.status.net_icon(a.online))
+            icons.push(float.sound.icon(a.volume, a.quiet))
+            if a.level != 255 { icons.push(float.status.battery_icon(a.level, a.charging)) }
+            let x = left + (s.w.x - (icons.len().to_f32() * 28.0 - 12.0) * k) * 0.5
+            for n in 0..icons.len() {
+                let _ = a.type_.draw(mut a.views[v].frame, .Icon, x, mid + 6.5 * k, 40.0 * k, icons[n], if n < warm { ink.accent } else { ink.text }, 0.95 * o)
+                x += 28.0 * k
+            }
+        }
+    }
+}
+
+fn App.draw_apps(mut a: App, v: u64, left: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let frame_w = a.views[v].frame.w.to_f32()
+    let frame_h = a.views[v].frame.h.to_f32()
+    let up: f32 = if mid + a.inset(v) < a.deep_() * 0.5 { 1.0 } else { -1.0 }
+    let last = if a.dragging && a.pressed is .App(i) { i } else { a.dock.items.len() }
+    for n in 0..a.dock.items.len() + 1 {
+        let j = if n < a.dock.items.len() { n } else { last }
+        if j >= a.dock.items.len() || (n < a.dock.items.len() && n == last) { continue }
+        let grow = float.paint.clamp01(a.dock.items[j].grow.x)
+        let lift = if a.look.grow { a.dock.items[j].lift.x } else { 0.0 }
+        let hop = if a.look.hop && !a.calm { a.dock.items[j].hop(a.now) * 12.0 } else { 0.0 }
+        let most = if a.pitch < (a.look.icon + 6.0) * k { a.pitch - 6.0 * k } else { a.look.icon * k }
+        let size = most * a.dock.items[j].press.x * (1.0 + 0.07 * lift) * grow
+        if size < 1.0 || a.dock.items[j].icon.w == 0 { continue }
+        let y = mid + up * (lift * 3.0 + hop) * k + (if j == last { a.pull.x } else { 0.0 })
+        let whole = float.paint.area(0.0, 0.0, frame_w, frame_h)
+        let place = a.turned(float.paint.area(left + a.dock.items[j].x.x - size * 0.5, y - size * 0.5, size, size))
+        let seen = a.dock.items[j].lit.x * grow * o
+        if a.look.circle {
+            a.views[v].frame.fill(place, size * 0.5, float.paint.blend(a.dock.items[j].tint, a.ink().low, 0.55), seen)
+            let c = a.dock.items[j].icon.w.to_f32()
+            a.views[v].frame.view(a.dock.items[j].icon, float.paint.area(0.0, 0.0, c, c), float.paint.area(place.x + size * 0.17, place.y + size * 0.17, size * 0.66, size * 0.66), seen, 0.0, whole)
+        } else {
+            let c = a.dock.items[j].icon.w.to_f32()
+            a.views[v].frame.view(a.dock.items[j].icon, float.paint.area(0.0, 0.0, c, c), place, seen, 0.0, whole)
+        }
+        a.draw_extras(v, j, place, if a.stands() { place.y + size * 0.5 } else { mid }, seen)
+    }
+}
+
+fn App.studio(mut a: App) -> float.panel.Page needs { float.win.Win } {
+    let k = a.k()
+    let spare: Vec<float.layout.Piece> = []
+    for p in float.layout.ALL { if !a.layout.holds(p) && a.carry != .Some(p) { spare.push(p) } }
+    let names: Vec<str> = []
+    for one in TILES { names.push(one.0.clone()) }
+    let plans: Vec<(str, str, u8)> = []
+    for one in a.limits { plans.push((one.mark(), one.id(), float.limits.seat(a.texts.seats, one.id()))) }
+    let desk = float.panel.Desk { plans: move plans, spare: move spare, look: a.look, texts: a.texts.clone(), tiles: move names, seen: a.desk_.seen.clone(), agents: a.agents.clone(), plugged: a.plugged.clone(), status: a.listens, trouble: a.trouble.clone(), writing: a.writing, draft: a.draft.clone(), sought: a.sought.clone(), sky: a.sky_words(), installed: a.installed, armed: a.armed, second: a.second }
+    float.panel.studio(a.section, desk, std.num.min(a.floor / k - a.look.high - a.look.edge * 2.0 - 24.0, 628.0), a.faces, a.ink(), mut a.type_, k)
+}
+
+pub fn App.begin_edit(mut a: App) needs { float.win.Win } {
+    a.open = .Nothing
+    a.peek_at = 0
+    a.retire()
+    a.free_old()
+    a.edit = true
+    a.slip = REST
+    a.draft = ""
+    a.sought = ""
+    a.relayout(a.layout.clone())
+    a.over = .Nothing
+    a.live = Live { page: a.made(true) }
+    a.sheet = .{}
+    a.hide_view(SHEET)
+    a.stale = true
+    if a.before == 0 { a.before = float.win.Win.foreground() }
+    a.focus_on(SHEET)
+}
+
+pub fn App.finish(mut a: App) needs { float.win.Win } {
+    a.stop_writing()
+    a.edit = false
+    if a.second { a.tuned = true }
+    a.carry = .None
+    a.relayout(a.layout.clone())
+    a.over_hit = .None
+    a.pressed = .Nothing
+    a.changed = true
+    a.near = true
+    a.hand = 0
+    a.give_back()
+    a.stale = true
+}
+
+fn App.row_of(a: App, p: float.layout.Piece) -> f32 { if a.pane_of(p) is .Some(i) { a.row_top(a.panes[i]) } else { 0.0 } }
+
+fn App.relayout(mut a: App, layout: float.layout.Layout) {
+    let before: Vec<(f32, f32)> = []
+    for p in float.layout.ALL { before.push((a.slots[p.index()].x + a.slots[p.index()].dx.x, a.row_of(p) + a.slots[p.index()].dy.x)) }
+    let had = a.shown.clone()
+    a.layout = layout.clone()
+    a.sync()
+    a.place()
+    for n in 0..float.layout.ALL.len() {
+        let p = float.layout.ALL[n]
+        let s = p.index()
+        if a.carry == .Some(p) || !had.holds(p) || !a.shown.holds(p) { continue }
+        let (x, y) = before[n]
+        a.slots[s].dx.x = x - a.slots[s].x
+        a.slots[s].dy.x = if a.flying == .Some(p) { y - a.row_of(p) } else { 0.0 }
+    }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.style(mut a: App, field: float.prefs.Field, v: f32) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let look = a.look
+    look.put(field, v)
+    a.set_look(look)
+    if field is .AskClaudeApp | .AskCodexApp | .AskClaudeCode | .AskCodexCli { a.pick_way(); a.isle.dirty = true }
+    if field is .Music { a.relayout(a.layout.clone()) }
+    if field is .Seconds | .Hours | .Date { a.measure() }
+    if field is .Hot | .Air { a.look_again() }
+    if field is .Startup { float.install.startup(float.own_path(), look.startup) }
+    a.changed = true
+}
+
+@derive(Copy, Eq)
+struct Seam { top: bool, pane: u64, at: u64, join: bool, x: f32, y: f32 }
+
+fn App.seams(a: App) -> Vec<Seam> {
+    let out: Vec<Seam> = []
+    if a.carry is .Some(_) { return out }
+    for top in [false, true] {
+        let side = a.layout.side(top)
+        for i in 0..side.len() {
+            let .Some(q) = a.pane_of(side[i][0]) else { continue }
+            let y = a.row_top(a.panes[q])
+            for j in 1..side[i].len() { out.push(Seam { top, pane: i, at: j, join: false, x: a.slots[side[i][j].index()].x + (if a.mirrors() && !a.stands() { a.slots[side[i][j].index()].w.x } else { 0.0 }), y }) }
+            if i + 1 < side.len() { out.push(Seam { top, pane: i, at: 0, join: true, x: if a.mirrors() && !a.stands() { a.panes[q].x.x - a.gap.x * a.k() * 0.5 } else { a.panes[q].x.x + a.panes[q].w.x + a.gap.x * a.k() * 0.5 }, y }) }
+        }
+    }
+    out
+}
+
+fn App.seam_at(a: App, sx: f32, sy: f32) -> Option<Seam> {
+    let k = a.k()
+    let (x, y) = a.along(sx, sy)
+    for s in a.seams() { if (x - s.x).abs() < 7.0 * k && y >= s.y && y < s.y + a.high.x * k { return .Some(s) } }
+    .None
+}
+
+fn App.act_here(a: App) -> Option<float.panel.Act> {
+    if !a.on_sheet(a.mouse.x, a.mouse.y) { return .None }
+    let (u, v) = a.on_page(a.mouse.x, a.mouse.y)
+    match a.live.page.at(u, v) { .Some(h) => .Some(a.live.page.hits[h].act), .None => .None }
+}
+
+fn App.edit_press(mut a: App, x: f32, y: f32) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.pressed_on = a.act_here()
+    if a.writing is .Some(_) && !(a.pressed_on is .Some(.Write(_))) { a.stop_writing() }
+    a.grab = .{ x: a.mouse.x.to_i32(), y: a.mouse.y.to_i32() }
+    let _ = float.win.Win.capture(a.views[0].surface.hwnd)
+    let k = a.k()
+    a.stale = true
+    if a.seam_at(x, y) is .Some(_) { a.pressed = .Pane; return }
+    let b = a.sheet_box()
+    if a.live.page.at((x - b.x) / k, (y - b.y) / k) is .Some(h) {
+        let act = a.live.page.hits[h].act
+        a.over_hit = .Some(h)
+        a.pressed = .Page
+        if act is .Range(_) { a.sliding = .Some(act); a.slide(act, x) }
+        if act is .Take(p) {
+            a.slots[p.index()].w = motion.rest(a.piece_width(p))
+            a.slots[p.index()].o = motion.rest(1.0)
+            let (u, w) = a.along(x, y)
+            a.lift(p, u - a.piece_width(p) * 0.5, w - a.high.x * k * 0.5)
+        }
+        return
+    }
+    if a.find(x, y) is .Piece(p) { a.lift(p, a.slots[p.index()].x, a.row_of(p)) }
+}
+
+fn App.lift(mut a: App, p: float.layout.Piece, x: f32, y: f32) needs { float.win.Win } {
+    let (cx, cy) = (a.mouse.x, a.mouse.y)
+    a.carry = .Some(p)
+    let (u, w) = a.along(cx, cy)
+    a.hold = float.paint.at(x - u, y - w)
+    a.base = a.layout.without(p)
+    a.last_drop = .Off
+    a.pressed = .Piece(p)
+    a.edit_move(cx, cy)
+}
+
+fn App.edit_move(mut a: App, x: f32, y: f32) needs { float.win.Win } {
+    let k = a.k()
+    let .Some(p) = a.carry else {
+        let b = a.sheet_box()
+        let hit = a.live.page.at((x - b.x) / k, (y - b.y) / k)
+        let seam = a.seam_at(x, y)
+        if hit != a.over_hit || seam != a.over_seam { a.over_hit = hit; a.over_seam = seam; a.stale = true }
+        return
+    }
+    let (u, w) = a.along(x, y)
+    a.carried = float.paint.at(u + a.hold.x, w + a.hold.y)
+    a.stale = true
+    let zone = 150.0 * k
+    let catching = a.over_isle(x, y)
+    if catching != a.isle.catching { a.isle.catching = catching; a.isle.stale = true; if catching { a.unfold(.Home, true) } }
+    let d: float.layout.Drop = if catching { .Off } else if w < zone || w > a.deep_() - zone { a.aim_at(p, a.carried.x + a.slots[p.index()].w.x * 0.5, (w < zone) == a.starts(true)) } else { .Off }
+    if d == a.last_drop && a.layout.holds(p) == (d != .Off) { return }
+    a.last_drop = d
+    a.relayout(a.base.with(p, d))
+}
+
+fn App.aim_at(a: App, p: float.layout.Piece, x: f32, top: bool) -> float.layout.Drop {
+    let k = a.k()
+    let widths: Vec<f32> = []
+    let pieces: Vec<Vec<f32>> = []
+    for pane in a.base.side(top) {
+        let inner: Vec<f32> = []
+        let w = float.layout.PAD * 2.0 * k
+        for q in pane { inner.push(a.piece_width(q)); w += a.piece_width(q) }
+        widths.push(w)
+        pieces.push(move inner)
+    }
+    let xs = float.layout.seats(widths, .{ wide: a.far(), gap: a.gap.x * k, margin: a.look.edge * k, align: a.look.align })
+    float.layout.aim(xs, widths, pieces, if a.mirrors() && !a.stands() { a.wide - x } else { x }, top, 9.0 * k)
+}
+
+fn App.edit_release(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let was = a.pressed
+    a.pressed = .Nothing
+    a.stale = true
+    if a.sliding is .Some(_) { a.sliding = .None; return }
+    if a.carry is .Some(p) {
+        a.carry = .None
+        a.hide_view(2)
+        let s = p.index()
+        a.isle.pinned = false
+        if a.isle.catching { a.isle.catching = false; a.keep_on_isle(p, true) } else if a.layout.holds(p) {
+            a.flying = .Some(p)
+            a.slots[s].dx = motion.Value { x: a.carried.x - a.slots[s].x, v: 0.0, to: 0.0 }
+            a.slots[s].dy = motion.Value { x: a.carried.y - a.row_of(p), v: 0.0, to: 0.0 }
+        }
+        a.changed = true
+        a.page_stale = true
+        return
+    }
+    let (x, y) = (a.mouse.x, a.mouse.y)
+    if was is .Pane && a.seam_at(x, y) is .Some(m) {
+        a.relayout(if m.join { a.layout.join(m.top, m.pane) } else { a.layout.cut(m.top, m.pane, m.at) })
+        a.changed = true
+        a.over_seam = .None
+        return
+    }
+    if was is .Page && a.pressed_on is .Some(act) && a.act_here() == .Some(act) { a.act(act) }
+}
+
+pub fn clock_now() -> i64 needs { float.win.Win } {
+    let t: i64 = 0
+    float.win.Win.file_time(mut t)
+    t
+}
+
+fn App.song_now(a: App) -> i64 needs { float.win.Win } { a.track.now(clock_now()) }
+
+pub fn App.hear(mut a: App, move news: float.media.News) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match move news {
+        .Track(t) => {
+            let came = t.on != a.track.on
+            a.track = move t
+            if came { if !a.track.on && a.open == .Piece(.Music) { a.shut() }; a.relayout(a.layout.clone()) }
+        }
+        .Cover(c) => {
+            a.cover = move c
+            a.isle.art = .{}
+            for n in 0..3 { a.shades[n] = if a.cover.w == 0 { [0xFF5D73u32, 0xFFB35C, 0x7A6BFF][n] } else { float.icons.tint(a.cover.part(n, 3)) } }
+        }
+    }
+    a.page_stale = a.page_stale || a.open == .Piece(.Music) || a.open == .Piece(.Clock)
+    a.isle.stale = true
+    a.stale = true
+}
+
+pub fn App.dancing(a: App) -> bool { !a.saving && a.track.playing && a.shown.holds(.Music) && !a.hidden && a.up.x > 0.05 }
+
+pub fn App.dance(mut a: App) needs { float.shell.Ole, float.shell.Call } {
+    let heard = a.speaker.peak()
+    a.loud = std.num.max(std.num.max(heard, a.loud * 0.985), 0.004)
+    let peak = heard / a.loud * 0.8
+    let t = a.now.to_f32() * 0.001
+    for n in 0..9 {
+        let f = n.to_f32()
+        let shape = 0.35 + 0.65 * ((t * (5.0 + f * 0.9) + f * 1.7).sin() * (t * 2.3 + f * 0.6).cos()).abs()
+        let to = float.paint.clamp01(peak * 1.5) * shape
+        a.bars[n] += (to - a.bars[n]) * (if to > a.bars[n] { 0.6 } else { 0.25 })
+    }
+    if a.dancing() { a.swayed = true }
+    if a.isle_sways() { a.isle.stale = true }
+}
+
+fn App.redraw_song(mut a: App) -> bool needs { float.win.Win } {
+    if a.stands() { return false }
+    let .Some(i) = a.pane_of(.Music) else { return false }
+    let v: u64 = if a.panes[i].top { 1 } else { 0 }
+    if !a.views[v].shown || a.views[v].frame.w == 0 || a.panes[i].o.x < 0.99 { return false }
+    let b = a.pane_box(a.panes[i])
+    let first = b.y - a.views[v].y
+    let kept = a.views[v].frame.border(float.paint.area(b.x, first, b.w, b.h), std.num.min(a.round.x * a.k(), b.h * 0.5))
+    a.sparse = true
+    a.draw_pane(v, i)
+    a.sparse = false
+    a.views[v].frame.mend(kept)
+    a.views[v].present_rows(if first < 0.0 { 0 } else { first.to_u64() }, std.num.min((first + b.h).ceil().to_u64(), a.views[v].frame.h))
+    true
+}
+
+fn App.turn(mut a: App, i: u64, up: bool) needs { float.win.Win } {
+    let n = a.dock.items[i].windows.len()
+    if n == 0 { return }
+    let at = a.dock.items[i].windows.find_index({ w => w == a.dock.active })
+    let next = match at { .None => 0, .Some(j) => if up { (j + 1) % n } else { (j + n - 1) % n } }
+    float.desk.bring(a.dock.items[i].windows[next])
+}
+
+pub fn App.flash(mut a: App, hwnd: u64) {
+    if hwnd == a.dock.active { return }
+    if a.dock.owner(hwnd) is .Some(i) { a.dock.items[i].calls.to = 1.0; a.stale = true }
+}
+
+fn App.draw_fact(mut a: App, v: u64, icon: str, words: str, left: f32, wide: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let text = a.ink().text
+    let w = a.type_.width(.Strong, words) + 24.0 * k
+    let x = left + (wide - w) * 0.5
+    let _ = a.type_.draw(mut a.views[v].frame, .Icon, x, mid + 6.5 * k, 40.0 * k, icon, text, 0.9 * o)
+    let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 24.0 * k, mid + 5.0 * k, wide, words, text, o)
+}
+
+fn App.draw_ring(mut a: App, v: u64, share: f32, words: str, left: f32, wide: f32, mid: f32, o: f32) needs { float.win.Win } {
+    let k = a.k()
+    let ink = a.ink()
+    let parts = words.split("  ")
+    let first = std.num.max(a.type_.width(.Strong, "88%"), a.type_.width(.Strong, steady(parts[0])))
+    let more = if parts.len() > 1 { a.type_.width(.Strong, steady(parts[1])) + 9.0 * k } else { 0.0 }
+    let x = left + (wide - first - more - 28.0 * k) * 0.5
+    a.views[v].frame.ring(x + 9.5 * k, mid, 7.8 * k, 3.4 * k, share, ink.accent, ink.text, o)
+    let _ = a.type_.draw(mut a.views[v].frame, .Strong, x + 28.0 * k, mid + 5.0 * k, wide, parts[0], ink.text, o)
+    if parts.len() > 1 { let _ = a.type_.draw(mut a.views[v].frame, .Body, x + 37.0 * k + first, mid + 5.0 * k, wide, parts[1], ink.text, 0.62 * o) }
+}
+
+pub fn greeting(hour: u16) -> str { if hour < 5 || hour >= 22 { "Good night" } else if hour < 12 { "Good morning" } else if hour < 17 { "Good afternoon" } else { "Good evening" } }
+
+fn greeted(words: str, who: str) -> str { if who.is_empty() { words.clone() } else { "$words, $who" } }
+
+fn App.look_at_hogs(mut a: App) needs { float.shell.Ole, float.win.Win } {
+    if !(a.open is .Piece(.Processor | .Memory)) { return }
+    a.load.look(a.open == .Piece(.Memory))
+    a.load.fresh = true
+    a.ask_faces()
+    a.page_stale = true
+}
+
+fn App.watch(mut a: App) needs { float.win.Win, float.shell.Ole } {
+    a.watch_small()
+    if a.shown.holds(.Greeting) || a.open is .Piece(.Clock | .Start) || a.hello.is_empty() {
+        let now = float.win.LocalTime {}
+        float.win.Win.local_time(mut now)
+        let words = if a.texts.hello.is_empty() { greeted(a.type_.turned(greeting(now.hour)), a.who) } else { a.texts.hello.clone() }
+        if words != a.hello { a.hello_wide = a.type_.width(.Strong, words); a.hello = words; a.stale = true }
+    }
+    let wanted = a.shown.holds(.Processor) || a.shown.holds(.Memory) || a.shown.holds(.Disk) || a.shown.holds(.Network) || a.open is .Piece(.Processor | .Memory | .Disk | .Network)
+    if !wanted || a.beats % 2 != 0 || a.up.x < 0.05 || a.hidden { return }
+    a.load.sample(a.now)
+    if a.load.came + a.load.went > 0.0 { float.habits.count(mut a.diary.flows, minutes_now() / 1440, a.load.came, a.load.went); a.load.came = 0.0; a.load.went = 0.0 }
+    if a.open == .Piece(.Disk) { a.load.disks(); if a.beats % 10 == 0 { a.drives = float.drives.all() } } else { a.load.rest_disks() }
+    if a.open is .Piece(.Disk | .Network | .Graphics) { a.page_stale = true }
+    if a.hogs_at == 0 { a.look_at_hogs() }
+    if a.up.x > 0.05 { a.stale = true }
+}
+
+test "the greeting follows the hour" {
+    assert greeted(greeting(9), "Sam") == "Good morning, Sam"
+    assert greeting(23) == "Good night"
+}
+
+fn App.want_mark(mut a: App, name: str, site: str) {
+    let m = float.marks.maker(name, site)
+    let key = "mark|${m.word}"
+    if a.faces.contains(key) { return }
+    if a.start.apps.is_empty() { if !a.start.asked { a.start.asked = true; a.dock.orders.push(float.icons.Order { key: "apps", sources: [], size: 0 }) }; return }
+    a.faces.insert(key.clone(), .{})
+    if float.marks.installed(m, a.start.apps) is .Some(id) { a.dock.orders.push(float.icons.Order { key: "face|$key", sources: ["shell:AppsFolder\\$id"], size: 64 }) } else { a.errands.push(.Mark { folder: a.desk_.folder.clone(), word: m.word.clone(), site: m.site.clone() }) }
+}
+
+fn App.want_marks(mut a: App) {
+    for p in a.limits.clone() { a.want_mark(if p.service.is_empty() { p.name } else { p.service }, p.site) }
+    for one in a.world.agents.clone() { a.want_mark(one.app, "") }
+    for r in a.world.requests.clone() { a.want_mark(r.app, "") }
+    if a.open == .Piece(.Ask) { for n in ["Claude", "Codex"] { a.want_mark(n, "") } }
+    if a.edit && a.section == 9 { for n in a.agents.clone() { a.want_mark(float.apps.ALL[n.to_u64()].label(), "") } }
+    if a.edit && a.section == 4 { for id in a.texts.hidden.clone() { if !a.faces.contains(id) { a.faces.insert(id.clone(), .{}); a.dock.orders.push(float.icons.Order { key: "face|$id", sources: [id.clone(), "shell:AppsFolder\\$id"], size: 64 }) } } }
+}
+
+fn App.ask_faces(mut a: App) {
+    for h in a.load.top {
+        if h.path.is_empty() || a.faces.contains(h.path) { continue }
+        a.faces.insert(h.path.clone(), .{})
+        a.dock.orders.push(float.icons.Order { key: "face|${h.path}", sources: [h.path.clone()], size: (42.0 * a.k()).to_u64() })
+    }
+}
+
+pub fn App.take_icon(mut a: App, move icon: float.icons.Icon) {
+    if icon.key == "apps" {
+        a.start.apps = float.library.parse(icon.name)
+        a.has_claude = float.marks.installed(float.marks.maker("Claude", ""), a.start.apps) is .Some(_)
+        a.has_codex = float.marks.installed(float.marks.maker("Codex", ""), a.start.apps) is .Some(_)
+        a.isle.dirty = true
+        a.ask_start()
+        a.page_stale = true
+    } else if icon.key.starts_with("face|") {
+        a.faces.insert(icon.key[5..icon.key.len()].clone(), icon.canvas.clone())
+        if !icon.name.is_empty() { a.names.insert(icon.key[5..icon.key.len()].clone(), icon.name.clone()) }
+        if icon.key.starts_with("face|mark|") && icon.canvas.w == 0 {
+            let word = icon.key[10..icon.key.len()].clone()
+            a.errands.push(.Mark { folder: a.desk_.folder.clone(), site: float.marks.maker(word, "").site, word })
+        }
+        if a.faces_at == 0 { a.faces_at = a.now + 150 }
+        return
+    } else { a.dock.receive(move icon) }
+    a.stale = true
+}
+
+fn App.watch_room(mut a: App) needs { float.win.Win } {
+    let k = a.k()
+    let deep = (a.look.high + a.look.edge + 4.0) * k
+    let reached = false
+    if a.look.when == 2 {
+        for w in a.dock.windows {
+            if w.small { continue }
+            let r = float.win.Rect {}
+            let _ = float.win.Win.window_rect(w.hwnd, mut r)
+            if !float.screens.on(r, a.screen) { continue }
+            r.top -= a.screen.top
+            r.bottom -= a.screen.top
+            let (_, low) = a.along((r.left - a.screen.left).to_f32(), r.top.to_f32())
+            let (_, high) = a.along((r.right - a.screen.left).to_f32(), r.bottom.to_f32())
+            for top in [false, true] {
+                if a.shown.side(top).is_empty() { continue }
+                if a.starts(top) { if low < deep && high > 0.0 { reached = true } } else if high > a.deep_() - deep && low < a.deep_() { reached = true }
+            }
+        }
+    }
+    let full = false
+    if a.look.strip == 2 { for w in a.dock.windows { if !w.small && float.win.Win.is_large(w.hwnd) != 0 { full = true } } }
+    let strip = a.look.strip == 1 || full
+    if strip != a.stripped { a.stripped = strip; a.stale = true }
+    if reached != a.reached { a.reached = reached; a.stale = true }
+    if a.trial { return }
+    for v in 0..2 {
+        let used = if v == 0 { !a.shown.bottom.is_empty() } else { !a.shown.top.is_empty() }
+        let want: f32 = if used && a.look.when == 0 && a.look.reserve { ((a.look.high + a.look.edge * 2.0) * k).ceil() } else { 0.0 }
+        if want == a.taken[v] || a.sliding is .Some(_) { continue }
+        a.claim(v, want)
+    }
+}
+
+fn App.watch_desktop(mut a: App) needs { float.win.Win } {
+    let tray = float.tray.real()
+    if tray == 0 || tray == a.tray { return }
+    if a.tray != 0 && !a.alone && !a.lent { float.tray.set_hiding(1) }
+    if a.tray != 0 { a.taken = [0.0; 2]; let _ = float.win.Win.shell_news(a.main_window()); a.unseen = true }
+    a.tray = tray
+}
+
+fn App.edge_of(a: App, top: bool) -> u32 { if a.stands() { if a.starts(top) { 0 } else { 2 } } else if top { 1 } else { 3 } }
+
+fn App.claim(mut a: App, v: u64, want: f32) needs { float.win.Win } {
+    let bar = float.win.AppBar { hwnd: a.views[v].surface.hwnd, edge: a.edge_of(v == 1) }
+    if a.taken[v] == 0.0 { let _ = float.win.Win.app_bar(0, mut bar) }
+    if want == 0.0 { let _ = float.win.Win.app_bar(1, mut bar) } else {
+        let deep = want.to_i32()
+        bar.area = a.screen
+        match a.edge_of(v == 1) { 0 => bar.area.right = a.screen.left + deep, 1 => bar.area.bottom = a.screen.top + deep, 2 => bar.area.left = a.screen.right - deep, _ => bar.area.top = a.screen.bottom - deep }
+        let _ = float.win.Win.app_bar(3, mut bar)
+    }
+    a.taken[v] = want
+}
+
+pub fn App.leave(mut a: App) needs { float.win.Win } { for v in 0..2 { if a.taken[v] > 0.0 { a.claim(v, 0.0) } } }
+
+fn about_light(w: f32, h: f32, light: f32) -> bool { w >= 160.0 && w <= 220.0 && h >= 55.0 && h <= 67.0 && (light < 0.004 || light > 0.996) }
+
+test "a bubble at the end of the brightness is told by its size" {
+    assert about_light(192.0, 61.0, 1.0)
+    assert !about_light(192.0, 61.0, 0.5)
+    assert !about_light(260.0, 61.0, 1.0)
+}
+
+fn App.hush_flyout(mut a: App, hwnd: u64) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if !a.look.bars || a.alone { return }
+    let r = float.win.Rect {}
+    let _ = float.win.Win.window_rect(hwnd, mut r)
+    let k = float.win.Win.dpi(hwnd).to_f32() / 96.0
+    let bright = float.bright.level()
+    let (volume, quiet) = a.speaker.level()
+    let brighter = bright is .Some(b) && a.bright is .Some(was) && (b - was).abs() > 0.004
+    let louder = (volume - a.volume).abs() > 0.004 || quiet != a.quiet
+    let (lit, loud) = (a.levels[1].until > a.now, a.levels[0].until > a.now)
+    let ended = about_light((r.right - r.left).to_f32() / k, (r.bottom - r.top).to_f32() / k, bright ?? 0.5)
+    if !brighter && !louder && !lit && !loud && !(ended && a.doubt_until != 0) {
+        if a.doubt_until == 0 { a.doubt = hwnd; a.doubt_until = a.now + 160 }
+        return
+    }
+    a.doubt_until = 0
+    let _ = float.win.Win.show_soon(hwnd, 0)
+    if louder { a.volume = volume; a.quiet = quiet }
+    if brighter { a.bright = bright }
+    a.show_level(brighter || (!louder && (lit || (ended && !loud))))
+}
+
+fn App.chime(a: App) needs { float.win.Win } { if a.look.chime && !a.quiet { let _ = float.win.Win.beep(0) } }
+
+fn App.claim_keys(a: App) needs { float.win.Win } {
+    if a.keys == 0 { return }
+    let bits = (if a.look.win_key { float.board.OWNS_WIN } else { 0 }) | (if a.look.letters { float.board.OWNS_LETTERS } else { 0 }) | (if a.look.sound { float.board.OWNS_SOUND } else { 0 }) | (if a.look.switcher { float.board.OWNS_SWITCH } else { 0 }) | (if a.look.bars { float.board.OWNS_BUBBLES } else { 0 })
+    float.board.own(a.keys, bits)
+    if !a.alone && !a.look.bars { float.tray.unveil() }
+}
+
+pub fn App.key_news(mut a: App, what: u64, with: i64) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    match what {
+        1 => a.toggle_start()
+        2 => {
+            let vk = with & 255
+            if vk >= 0x31 && vk <= 0x39 {
+                let i = (vk - 0x31).to_u64()
+                if i < a.dock.items.len() { if with & 256 != 0 { a.dock.launch(i, a.main_window(), a.now) } else { a.click(i) } }
+            } else if vk == 0x41 { a.toggle(.Controls) } else if vk == 0x4E { a.toggle(.Clock) } else if vk == 0x56 && with & 512 != 0 { a.toggle(.Controls); if a.open == .Piece(.Controls) { a.go_deep(.Sound) } } else if vk == 0x56 { a.open_kept() } else if vk == 0x42 { a.toggle_walk() } else if vk == 0x58 { if a.open == .Tools { a.shut() } else { a.show(.Tools); a.take_hand() } }
+        }
+        3 => a.swap_step(with & 1 == 0, with & 2 != 0)
+        4 => a.swap_end(true)
+        6 => a.swap_key(with.to_u32())
+        7 => a.hush_flyout(with.to_u64())
+        5 => {
+            if with == 0xAD { a.quiet = !a.quiet; a.speaker.hush(a.quiet) } else {
+                a.volume = float.paint.clamp01(((a.volume * 50.0).round() + (if with == 0xAF { 1.0 } else { -1.0 })) / 50.0)
+                a.quiet = false
+                a.speaker.set(a.volume)
+                a.chime()
+            }
+            a.show_level(false)
+            if a.open is .Piece(_) { a.page_stale = true }
+        }
+        _ => {}
+    }
+    a.stale = true
+}
+
+fn App.toggle(mut a: App, p: float.layout.Piece) needs { float.shell.Call, float.shell.Ole, float.win.Win } { if a.open == .Piece(p) { a.shut() } else { a.show(.Piece(p)); a.raise(); a.take_hand() } }
+
+fn App.take_hand(mut a: App) needs { float.win.Win } { a.fold(); if !a.ours(float.win.Win.foreground()) { a.before = float.win.Win.foreground() }; a.hand = 2; a.over_hit = .None; a.near = true; a.take_focus() }
+
+fn App.ask_start(mut a: App) {
+    if !a.start.asked { a.start.asked = true; a.dock.orders.push(float.icons.Order { key: "apps", sources: [], size: 0 }) }
+    for (id, file) in a.start.icons(a.slip.to) {
+        if a.faces.contains(id) { continue }
+        a.faces.insert(id.clone(), .{})
+        a.dock.orders.push(float.icons.Order { key: "face|$id", sources: [if file && !id.contains("\\") { "C:\\Windows\\System32\\$id" } else if file { id.clone() } else { "shell:AppsFolder\\$id" }], size: (68.0 * a.k()).to_u64() })
+    }
+}
+
+pub fn App.toggle_start(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.fold()
+    if a.open == .Piece(.Start) { a.shut(); return }
+    if a.look.theirs { a.shut(); tap(0x11, 0x1B); return }
+    a.start.reset()
+    a.start.across = [5u64, 6, 7][std.num.min(a.look.roomy, 2).to_u64()]
+    a.start.list = a.look.lines
+    a.start.engine = a.look.engine
+    a.start.now = minutes_now()
+    a.start.windows.clear()
+    for w in a.dock.windows.clone() { a.start.windows.push((w.title.clone(), w.hwnd)); if a.dock.owner(w.hwnd) is .Some(i) { let face = a.dock.items[i].icon.clone(); a.faces.insert("${w.hwnd}", face) } }
+    if a.start_at == 0 || a.now > a.start_at + 600_000 { a.start_at = a.now + 1; if !a.desk_.home.is_empty() { a.errands.push(.Index) } }
+    if a.look.lately && !a.desk_.home.is_empty() { a.errands.push(.Latest("${a.desk_.home}\\AppData\\Roaming\\Microsoft\\Windows\\Recent")) } else { a.start.latest.clear() }
+    a.ask_start()
+    a.before = float.win.Win.foreground()
+    a.show(.Piece(.Start))
+    a.take_focus()
+}
+
+fn App.take_focus(mut a: App) needs { float.win.Win } { a.focus_on(SHEET) }
+
+fn App.focus_on(mut a: App, v: u64) needs { float.win.Win } {
+    if v == SHEET && !a.views[v].shown { let _ = a.step_sheet(0.0); a.draw_sheet() }
+    let mine = a.views[v].surface.hwnd
+    let _ = float.win.Win.set_style(mine, -20, float.win.TOPMOST_TOOL_LAYERED.to_i64())
+    if float.win.Win.foreground() != mine {
+        let _ = float.win.Win.set_foreground(mine)
+        if float.win.Win.foreground() != mine {
+            tap(0xFF, 0)
+            let _ = float.win.Win.set_foreground(mine)
+        }
+    }
+    let _ = float.win.Win.focus(mine)
+}
+
+fn App.mind_focus(a: App) needs { float.win.Win } {
+    let front = float.win.Win.foreground()
+    if a.ours(front) && float.win.Win.focused() == 0 { let _ = float.win.Win.focus(front) }
+}
+
+fn App.give_back(mut a: App) needs { float.win.Win } {
+    let front = float.win.Win.foreground()
+    for v in a.views {
+        if front == v.surface.hwnd && a.before != 0 { let _ = float.win.Win.set_foreground(a.before) }
+        let _ = float.win.Win.set_style(v.surface.hwnd, -20, (float.win.TOPMOST_TOOL_LAYERED | float.win.NO_ACTIVATE).to_i64())
+    }
+    a.before = 0
+}
+
+pub fn App.typed(mut a: App, unit: u16) needs { float.win.Win } {
+    if a.asks_there() { a.ask_typed(unit); return }
+    if a.edit || a.writing is .Some(_) { a.typed_text(unit); return }
+    if a.open == .Kept { a.kept_typed(unit); return }
+    if a.open == .Piece(.Ask) { a.ask_typed(unit); return }
+    if a.open != .Piece(.Start) || unit == 13 || unit == 27 { return }
+    if unit == 22 { a.start.paste(float.clipboard.get(a.main_window())) } else { a.start.typed(unit) }
+    a.ask_start()
+    a.page_stale = true
+    a.stale = true
+}
+
+pub fn App.key_down(mut a: App, vk: u32) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if a.asks_there() { if vk == 13 { a.send_ask() } else if vk == 27 { a.fold() } else if vk == 38 || vk == 40 { a.scroll_ask(vk == 38) }; return }
+    if a.opened() && a.live.page.slack() > 0.0 && (vk == 33 || vk == 34) { a.scroll_by(a.live.page.window.h * (if vk == 33 { -0.85 } else { 0.85 })); return }
+    if a.edit { if a.writing is .Some(_) { if vk == 13 || vk == 27 { a.stop_writing(); a.focus_on(SHEET) } } else { let _ = a.hand_key(vk) }; return }
+    if a.writing is .Some(_) { if vk == 13 { a.add_line() } else if vk == 27 { a.stop_writing() }; return }
+    if a.hand != 0 && a.open != .Piece(.Start) && a.open != .Piece(.Ask) && a.open != .Kept && a.hand_key(vk) { return }
+    if vk == 27 && a.open == .Piece(.Start) && (a.start.menu is .Some(_) || a.start.inside is .Some(_)) { a.start_act(.Back); return }
+    if vk == 27 { a.shut(); return }
+    if a.open == .Kept { a.kept_key(vk); return }
+    if a.open == .Piece(.Ask) { if vk == 13 { a.send_ask() } else if vk == 38 || vk == 40 { a.scroll_ask(vk == 38) }; return }
+    if a.open != .Piece(.Start) { return }
+    if vk == 13 { a.start_pick(a.start.pick); return }
+    if vk >= 37 && vk <= 40 && (a.start.query.is_empty() || vk == 38 || vk == 40) { a.start.move_by(vk); a.speak(a.act_words(.Found(a.start.pick))); a.keep_in_sight(); a.ask_start(); a.page_stale = true }
+}
+
+fn App.start_pick(mut a: App, i: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.start.chosen(i) is .Some(f) { a.open_found(f) }
+}
+
+fn App.open_found(mut a: App, f: float.search.Found) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if f.kind is .Folder { a.start.inside = .Some(std.num.parse_u64(f.target) catch { _ => return }); a.start.pick = 0; a.start.menu = .None; a.slip = REST; a.ask_start(); a.page_stale = true; a.stale = true; return }
+    a.before = 0
+    a.shut()
+    match f.kind {
+        .Sum => float.clipboard.put(a.main_window(), f.target)
+        .App => { a.start.used(f.target); a.changed = true; a.open_thing("shell:AppsFolder\\${f.target}") }
+        .Window => float.desk.bring(std.num.parse_u64(f.target) catch { _ => return })
+        .Command => a.command(f.target)
+        .Tool => { let cut = f.target.split(" "); let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide(cut[0]), float.win.wide(if cut.len() > 1 { cut[1] } else { "" }), 0, 1) }
+        _ => a.open_thing(f.target)
+    }
+}
+
+fn App.open_thing(a: App, what: str) needs { float.win.Win } { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide(what), float.win.wide(""), 0, 1) }
+
+fn App.run_hidden(a: App, program: str, words: str) needs { float.win.Win } { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide(program), float.win.wide(words), 0, 0) }
+
+fn App.power(mut a: App, n: u8) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if n == 0 { a.shut(); let _ = float.win.Win.lock(); return }
+    a.start.powers = true
+    if a.start.armed != n + 1 { a.start.armed = n + 1; a.page_stale = true; a.stale = true; return }
+    a.shut()
+    match n {
+        1 => a.run_hidden("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0")
+        2 => a.run_hidden("shutdown.exe", "/r /t 0")
+        _ => a.run_hidden("shutdown.exe", "/s /t 0")
+    }
+}
+
+fn App.swap_step(mut a: App, on: bool, same: bool) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if a.edit { return }
+    if a.swap.is_empty() {
+        a.shut()
+        a.scan()
+        a.swap_words = ""
+        let own = if a.dock.owner(a.dock.active) is .Some(i) { a.dock.items[i].windows.clone() } else { [] }
+        for w in a.dock.windows.clone() {
+            if a.swap.len() == 15 { break }
+            if same && own.find_index({ h => h == w.hwnd }) is .None { continue }
+            if a.look.swap_near && !w.small && !near_one(w.hwnd, a.screen) { continue }
+            let thumb: u64 = 0
+            if float.win.Win.thumb_new(a.views[2].surface.hwnd, w.hwnd, mut thumb) != 0 { continue }
+            let size = float.win.Point {}
+            let _ = float.win.Win.thumb_size(thumb, mut size)
+            a.swap.push(float.panel.Preview { hwnd: w.hwnd, thumb, w: size.x.to_f32(), h: size.y.to_f32() })
+        }
+        if a.swap.is_empty() { return }
+        a.swap_all = a.swap.clone()
+        a.swap_pick = 0
+        a.swap_at = a.now
+    }
+    let n = a.swap.len()
+    a.swap_pick = if on { (a.swap_pick + 1) % n } else { (a.swap_pick + n - 1) % n }
+    a.lay_swap()
+}
+
+fn App.lay_swap(mut a: App) needs { float.win.Win } {
+    let k = a.k()
+    let faces: Vec<float.paint.Canvas> = []
+    let titles: Vec<str> = []
+    for p in a.swap {
+        faces.push(if a.dock.owner(p.hwnd) is .Some(i) { a.dock.items[i].icon.clone() } else { .{} })
+        titles.push(if a.dock.windows.find_index({ w => w.hwnd == p.hwnd }) is .Some(j) { a.dock.windows[j].title.clone() } else { "" })
+    }
+    a.swap_page = float.panel.switcher(a.swap, faces, titles, a.swap_pick, ((a.wide / k - 80.0) / 236.0).to_u64(), a.swap_words, a.ink(), mut a.type_, k)
+    a.stale = true
+}
+
+fn App.swap_end(mut a: App, go_there: bool) needs { float.win.Win } {
+    if a.swap.is_empty() { return }
+    let hwnd = a.swap[a.swap_pick].hwnd
+    for p in a.swap_all { let _ = float.win.Win.thumb_free(p.thumb) }
+    a.swap_all.clear()
+    a.swap.clear()
+    a.swap_page = .{}
+    a.stale = true
+    if go_there { float.desk.bring(hwnd) }
+}
+
+fn App.swap_key(mut a: App, vk: u32) needs { float.win.Win } {
+    let n = a.swap.len()
+    if n == 0 { return }
+    if vk == 27 { a.swap_end(false); return }
+    if vk >= 0x31 && vk <= 0x39 { if (vk - 0x31).to_u64() < n { a.swap_pick = (vk - 0x31).to_u64(); a.swap_end(true) }; return }
+    if vk == 37 || vk == 38 { a.swap_pick = (a.swap_pick + n - 1) % n } else if vk == 39 || vk == 40 { a.swap_pick = (a.swap_pick + 1) % n } else if vk == 0xC0 { a.swap_pick = (a.swap_pick + 1) % n } else if vk == 8 || vk == 32 || (vk >= 0x41 && vk <= 0x5A) { a.swap_filter(vk) } else if vk == 46 {
+        let gone = a.swap[a.swap_pick].hwnd
+        float.desk.close(gone)
+        let _ = float.win.Win.thumb_free(a.swap[a.swap_pick].thumb)
+        a.swap_all.retain({ p => p.hwnd != gone })
+        let _ = a.swap.remove(a.swap_pick) catch { _ => return }
+        if a.swap.is_empty() { a.stale = true; return }
+        if a.swap_pick >= a.swap.len() { a.swap_pick = a.swap.len() - 1 }
+    } else { return }
+    a.lay_swap()
+}
+
+fn App.swap_filter(mut a: App, vk: u32) needs { float.win.Win } {
+    let words = a.swap_words.clone()
+    if vk == 8 { if words.is_empty() { return }; words = words[0..words.len() - 1].clone() } else { words = edited(words, (if vk == 32 { 32 } else { vk + 32 }).to_u16(), "") }
+    let kept: Vec<float.panel.Preview> = []
+    for p in a.swap_all {
+        let app = if a.dock.owner(p.hwnd) is .Some(i) { a.dock.items[i].pin.name.clone() } else { "" }
+        if "$app ${a.window_words(p.hwnd)}".lower().contains(words) { kept.push(p) }
+    }
+    if kept.is_empty() { return }
+    for p in a.swap_all { float.glass.set(p.thumb, .{ left: 0, top: 0, right: 1, bottom: 1 }, .None, 0.0) }
+    a.swap = move kept
+    a.swap_words = words
+    a.swap_pick = 0
+}
+
+fn App.draw_swap(mut a: App) needs { float.win.Win } {
+    if a.now - a.swap_at <= 90 { return }
+    let k = a.k()
+    let ink = a.ink()
+    let pad = 40.0 * k
+    let w = a.swap_page.w * k
+    let h = a.swap_page.h * k
+    a.views[2].x = ((a.wide - w) * 0.5 - pad).floor()
+    a.views[2].y = ((a.floor - h) * 0.5 - pad).floor()
+    a.views[2].frame.reset((w + pad * 2.0).to_u64(), (h + pad * 2.0).to_u64())
+    let b = float.paint.area(pad, pad, w, h)
+    let r = std.num.min(a.round.x + 6.0, 28.0) * k
+    a.views[2].frame.shadow(float.paint.area(pad, pad + 10.0 * k, w, h), r, 28.0 * k, 0.4)
+    a.body(2, b, r, 1.0, 17)
+    a.views[2].frame.rim(b, r, ink.rim, ink.rim_power)
+    let all = float.paint.area(0.0, 0.0, w + pad * 2.0, h + pad * 2.0)
+    a.views[2].frame.stamp_in(a.swap_page.canvas, pad.to_i64(), pad.to_i64(), 1.0, all)
+    a.views[2].present()
+    for g in a.swap_page.glasses {
+        let x = (pad + g.place.x * k).to_i32()
+        let y = (pad + g.place.y * k).to_i32()
+        float.glass.set(g.thumb, .{ left: x, top: y, right: x + (g.place.w * k).to_i32(), bottom: y + (g.place.h * k).to_i32() }, .None, 1.0)
+    }
+    if !a.views[2].shown { a.views[2].shown = true; let _ = float.win.Win.show(a.views[2].surface.hwnd, 4); a.raise() }
+}

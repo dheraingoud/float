@@ -1,0 +1,199 @@
+/// The apps on the bar: pinned and running, their order, their icons and how each one is moving.
+namespace float.dock
+
+pub const PITCH: f32 = 44.0
+const SETTLE: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.0 }
+const SPRINGY: motion.Spring = motion.Spring { duration: 0.34, bounce: 0.42 }
+const QUICK: motion.Spring = motion.Spring { duration: 0.26, bounce: 0.0 }
+const HOP_MS: u64 = 520
+const PATIENCE_MS: u64 = 9_000
+
+@derive(std.Json)
+pub struct Pin { name: str = "", link: str = "", path: str = "", app: str = "", icon: str = "" }
+
+pub struct Item {
+    pin: Pin
+    pinned: bool
+    windows: Vec<u64> = []
+    icon: float.paint.Canvas = .{}
+    tint: u32 = 0xD8DCE6
+    grow: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
+    x: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    press: motion.Value = motion.Value { x: 1.0, v: 0.0, to: 1.0 }
+    lift: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    lit: motion.Value = motion.Value { x: 0.6, v: 0.0, to: 0.6 }
+    warm: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    calls: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    launched: u64 = 0
+    fresh: bool = true
+    extra: f32 = 0.0
+    news: u64 = 0
+    share: f32 = 0.0
+    label: str = ""
+}
+
+pub struct Dock {
+    items: Vec<Item> = []
+    windows: Vec<float.desk.Window> = []
+    active: u64 = 0
+    orders: Vec<float.icons.Order> = []
+    size: u64 = 72
+    spot: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    beam: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    tint: u32 = 0xFFFFFF
+    split: bool = false
+    profiles: bool = false
+    gone: Option<u64> = .None
+}
+
+pub fn Item.key(i: Item) -> str { "${i.pin.link}|${i.pin.path}|${i.pin.app}" }
+
+pub fn Dock.count(d: Dock) -> f32 {
+    let n: f32 = 0.0
+    for i in d.items { if i.pinned || !i.windows.is_empty() { n += 1.0 } }
+    n
+}
+
+pub fn Dock.extras(d: Dock) -> f32 {
+    let n: f32 = 0.0
+    for i in d.items { if i.pinned || !i.windows.is_empty() { n += i.extra } }
+    n
+}
+
+pub fn Dock.add_pin(mut d: Dock, pin: Pin) {
+    let item = Item { pin: pin.clone(), pinned: true }
+    d.order_icon(item)
+    d.items.push(move item)
+}
+
+pub fn Dock.order_icon(mut d: Dock, item: Item) {
+    let sources: Vec<str> = []
+    for s in [item.pin.icon.clone(), item.pin.link.clone(), item.pin.path.clone()] { if !s.is_empty() && !float.desk.hosted(s) { sources.push(s.clone()) } }
+    if !item.pin.app.is_empty() { sources.push("shell:AppsFolder\\${item.pin.app}") }
+    d.orders.push(float.icons.Order { key: item.key(), sources: move sources, size: d.size })
+}
+
+pub fn Dock.receive(mut d: Dock, move icon: float.icons.Icon) {
+    for i in 0..d.items.len() {
+        if d.items[i].key() != icon.key { continue }
+        d.items[i].icon = icon.canvas.clone()
+        d.items[i].tint = icon.tint
+        if d.items[i].pin.name.is_empty() { d.items[i].pin.name = icon.name.clone() }
+    }
+}
+
+pub fn Dock.pins(d: Dock) -> Vec<Pin> {
+    let out: Vec<Pin> = []
+    for i in d.items { if i.pinned { out.push(i.pin.clone()) } }
+    out
+}
+
+pub fn Dock.owner(d: Dock, hwnd: u64) -> Option<u64> { if hwnd == 0 { .None } else { d.items.find_index({ i => i.windows.contains(hwnd) }) } }
+
+fn alike(a: [float.desk.Window], b: [float.desk.Window]) -> bool {
+    if a.len() != b.len() { return false }
+    for w in a {
+        let .Some(i) = b.find_index({ o => o.hwnd == w.hwnd }) else { return false }
+        if b[i].small != w.small || b[i].title != w.title { return false }
+    }
+    true
+}
+
+pub fn Dock.take(mut d: Dock, move windows: Vec<float.desk.Window>, active: u64) -> bool {
+    if active == d.active && alike(windows, d.windows) { return false }
+    d.windows = move windows
+    d.active = active
+    for i in 0..d.items.len() {
+        let kept: Vec<u64> = []
+        for hwnd in d.items[i].windows { if d.windows.find_index({ w => w.hwnd == hwnd }) is .Some(_) { kept.push(hwnd) } }
+        d.items[i].windows = move kept
+    }
+    for w in d.windows.clone() {
+        if d.owner(w.hwnd) is .Some(_) { continue }
+        if d.items.find_index({ i => (!d.split || i.windows.is_empty()) && float.desk.same_app(i.pin.path, i.pin.app, w, d.profiles) }) is .Some(i) {
+            d.items[i].launched = 0
+            d.items[i].windows.push(w.hwnd)
+            continue
+        }
+        let item = Item { pin: Pin { name: if float.desk.hosted(w.path) { w.title.clone() } else { "" }, path: w.path.clone(), app: w.app.clone() }, pinned: false }
+        item.windows.push(w.hwnd)
+        d.order_icon(item)
+        d.items.push(move item)
+    }
+    true
+}
+
+fn go(mut v: motion.Value, s: motion.Spring, dt: f32) -> bool {
+    let _ = motion.advance(mut v, s, dt, 0.004)
+    motion.moving(v)
+}
+
+pub fn Dock.step(mut d: Dock, pitch: f32, over: Option<u64>, held: Option<u64>, now: u64, dt: f32) -> bool {
+    let alive = false
+    let at: f32 = 0.0
+    for i in 0..d.items.len() {
+        let stays = d.items[i].pinned || !d.items[i].windows.is_empty()
+        let to: f32 = if stays { 1.0 } else { 0.0 }
+        d.items[i].grow.to = to
+        d.items[i].x.to = at + pitch * to * 0.5
+        at += (pitch + d.items[i].extra) * to
+        if d.items[i].fresh { d.items[i].fresh = false; d.items[i].x = motion.rest(d.items[i].x.to) }
+        let running = !d.items[i].windows.is_empty()
+        let here = over == .Some(i)
+        if d.items[i].launched != 0 && now - d.items[i].launched > PATIENCE_MS { d.items[i].launched = 0 }
+        d.items[i].lit.to = if running || here || d.items[i].launched != 0 { 1.0 } else { 0.6 }
+        d.items[i].warm.to = if running { 1.0 } else { 0.0 }
+        d.items[i].lift.to = if here { 1.0 } else { 0.0 }
+        if go(mut d.items[i].grow, SETTLE, dt) { alive = true }
+        if held != .Some(i) && go(mut d.items[i].x, SETTLE, dt) { alive = true }
+        if go(mut d.items[i].press, SPRINGY, dt) { alive = true }
+        if go(mut d.items[i].lift, QUICK, dt) { alive = true }
+        if go(mut d.items[i].lit, SETTLE, dt) { alive = true }
+        if go(mut d.items[i].warm, SETTLE, dt) { alive = true }
+        if d.items[i].windows.contains(d.active) || !running { d.items[i].calls.to = 0.0 }
+        if go(mut d.items[i].calls, SETTLE, dt) || d.items[i].calls.to > 0.5 { alive = true }
+        if d.items[i].launched != 0 { alive = true }
+    }
+    if d.owner(d.active) is .Some(i) {
+        if d.beam.x < 0.05 { d.spot = motion.rest(d.items[i].x.x) }
+        d.spot.to = if held == .Some(i) { d.items[i].x.x } else { d.items[i].x.to }
+        d.tint = d.items[i].tint
+        d.beam.to = 1.0
+    } else { d.beam.to = 0.0 }
+    if go(mut d.spot, SETTLE, dt) { alive = true }
+    if go(mut d.beam, SETTLE, dt) { alive = true }
+    if d.items.find_index({ i => i.grow.to == 0.0 && i.grow.x < 0.02 }) is .Some(gone) {
+        let _ = d.items.remove(gone) catch { _ => return alive }
+        d.gone = .Some(gone)
+        alive = true
+    }
+    alive
+}
+
+pub fn Item.hop(i: Item, now: u64) -> f32 {
+    if i.launched == 0 { return 0.0 }
+    let u = ((now - i.launched) % HOP_MS).to_f32() / HOP_MS.to_f32()
+    4.0 * u * (1.0 - u)
+}
+
+pub fn Dock.launch(mut d: Dock, i: u64, hwnd: u64, now: u64) needs { float.win.Win } {
+    let pin = d.items[i].pin.clone()
+    let target = if !pin.link.is_empty() { pin.link } else if !pin.app.is_empty() && (pin.path.is_empty() || float.desk.hosted(pin.path) || pin.app.contains("_crx_")) { "shell:AppsFolder\\${pin.app}" } else { pin.path }
+    let _ = float.win.Win.open_program(hwnd, float.win.wide("open"), float.win.wide(target), float.win.wide(""), 0, 1)
+    d.items[i].launched = now
+}
+
+test "windows join their pinned app, and an app without windows or a pin leaves" {
+    let d = Dock {}
+    d.add_pin(Pin { name: "Code", path: "C:\\Code.exe" })
+    let w = float.desk.Window { hwnd: 7, title: "a", path: "c:\\code.exe", app: "", small: false }
+    let o = float.desk.Window { hwnd: 9, title: "b", path: "C:\\Other.exe", app: "", small: false }
+    assert d.take([w.clone(), o.clone()], 7)
+    assert d.items.len() == 2
+    assert d.items[0].windows[0] == 7
+    assert !d.take([w.clone(), o.clone()], 7)
+    let _ = d.take([w.clone()], 7)
+    for _ in 0..200 { let _ = d.step(44.0, .None, .None, 1000, 0.016) }
+    assert d.items.len() == 1
+    assert d.beam.x > 0.98
+}

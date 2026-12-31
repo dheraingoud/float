@@ -1,0 +1,151 @@
+/// The agents Float can listen to: where each keeps its hooks, and how its hook file is written.
+namespace float.apps
+
+@derive(Copy, Eq, Show)
+pub enum App { Claude, Codex, Copilot, Gemini, Cursor, Grok, Qwen, OpenCode }
+
+pub const ALL: [App; 8] = [.Claude, .Codex, .Copilot, .Gemini, .Cursor, .Grok, .Qwen, .OpenCode]
+
+pub fn App.id(a: App) -> str {
+    match a {
+        .Claude => "claude", .Codex => "codex", .Copilot => "copilot", .Gemini => "gemini"
+        .Cursor => "cursor", .Grok => "grok", .Qwen => "qwen", .OpenCode => "opencode"
+    }
+}
+
+pub fn App.label(a: App) -> str {
+    match a {
+        .Claude => "Claude", .Codex => "Codex", .Copilot => "Copilot", .Gemini => "Gemini"
+        .Cursor => "Cursor", .Grok => "Grok", .Qwen => "Qwen", .OpenCode => "opencode"
+    }
+}
+
+pub fn App.find(id: str) -> Option<App> {
+    for a in ALL { if a.id() == id { return .Some(a) } }
+    .None
+}
+
+pub fn App.advice(a: App) -> str {
+    match a {
+        .Codex => "Codex asks you to trust new hooks: type /hooks in it once."
+        .Cursor | .OpenCode => "Restart it to load Float."
+        _ => "New sessions will show up here."
+    }
+}
+
+pub fn App.home(a: App) -> str {
+    match a {
+        .Claude => ".claude", .Codex => ".codex", .Copilot => ".copilot", .Gemini => ".gemini"
+        .Cursor => ".cursor", .Grok => ".grok", .Qwen => ".qwen", .OpenCode => ".config\\opencode"
+    }
+}
+
+pub fn App.file(a: App) -> str {
+    let name = match a {
+        .Claude | .Gemini | .Qwen => "settings.json"
+        .Codex | .Cursor => "hooks.json"
+        .Copilot | .Grok => "hooks\\float.json"
+        .OpenCode => "plugins\\float.js"
+    }
+    "${a.home()}\\$name"
+}
+
+pub fn App.shared_file(a: App) -> bool { !(a is .Copilot | .Grok | .OpenCode) }
+
+pub fn App.events(a: App) -> Vec<str> {
+    match a {
+        .Claude => ["SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "StopFailure", "SessionEnd", "PermissionRequest"]
+        .Codex => ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "PermissionRequest"]
+        .Copilot => ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd", "PermissionRequest"]
+        .Gemini => ["SessionStart", "BeforeAgent", "AfterTool", "Notification", "AfterAgent", "SessionEnd"]
+        .Cursor => ["sessionStart", "beforeSubmitPrompt", "postToolUse", "stop", "sessionEnd"]
+        .Grok => ["SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "StopFailure", "SessionEnd"]
+        .Qwen => ["SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "StopFailure", "SessionEnd", "PermissionRequest"]
+        .OpenCode => []
+    }
+}
+
+fn shell_line(exe: str, words: str) -> str {
+    let path = exe.replace("\\", "/")
+    std.json.encode(if path.contains(" ") { "\"$path\" $words" } else { "$path $words" })
+}
+
+pub fn App.handler(a: App, exe: str, event: str) -> str {
+    let path = std.json.encode(exe.clone())
+    let words = "\"hook\",\"${a.id()}\",\"$event\""
+    let line = shell_line(exe, "hook ${a.id()} $event")
+    let asks = event == "PermissionRequest"
+    let wait: u32 = if asks { 90 } else { 10 }
+    match a {
+        .Claude => {
+            let mode = if asks { "\"timeout\":90" } else { "\"async\":true" }
+            "{\"hooks\":[{\"type\":\"command\",\"command\":$path,\"args\":[$words],$mode}]}"
+        }
+        .Qwen => "{\"hooks\":[{\"type\":\"command\",\"command\":$path,\"args\":[$words],\"timeout\":$wait}]}"
+        .Codex | .Grok => "{\"hooks\":[{\"type\":\"command\",\"command\":$line,\"timeout\":$wait}]}"
+        .Gemini => "{\"matcher\":\"*\",\"hooks\":[{\"name\":\"float\",\"type\":\"command\",\"command\":$line,\"timeout\":10000}]}"
+        .Cursor => "{\"command\":$line}"
+        .Copilot => "{\"type\":\"command\",\"exec\":$path,\"args\":[$words],\"timeoutSec\":$wait}"
+        .OpenCode => ""
+    }
+}
+
+pub fn App.answer(a: App, byte: u8) -> str {
+    let allow = byte == 'a'
+    if !allow && byte != 'd' { return "" }
+    match a {
+        .Claude | .Codex | .Qwen => if allow {
+            r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
+        } else {
+            r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"The user denied this from Float."}}}"#
+        }
+        .Copilot => if allow { r#"{"behavior":"allow"}"# } else { r#"{"behavior":"deny","message":"The user denied this from Float."}"# }
+        _ => ""
+    }
+}
+
+pub const OPENCODE_PLUGIN: str = r#"// Float plugin for opencode. Sends session activity, tokens and cost to the bar.
+import net from "node:net";
+import os from "node:os";
+
+const PIPE = "\\\\.\\pipe\\float-" + (process.env.USERNAME ?? os.userInfo().username);
+const folders = new Map();
+const counted = new Set();
+
+let queue = Promise.resolve();
+
+const deliver = (note) => new Promise((done) => {
+  const socket = net.connect(PIPE, () => socket.write(JSON.stringify({ app: "opencode", ...note })));
+  socket.on("data", () => socket.destroy());
+  socket.on("error", () => {});
+  socket.on("close", done);
+  socket.setTimeout(1000, () => socket.destroy());
+});
+
+const send = (note) => { queue = queue.then(() => deliver(note)); };
+
+const name = (session) => (folders.get(session) ?? process.cwd()).split(/[\\/]/).filter(Boolean).pop() ?? "";
+const base = (session) => ({ session, name: name(session) });
+
+async function event({ event }) {
+  const p = event.properties ?? {};
+  const session = p.sessionID ?? p.info?.sessionID ?? p.info?.id;
+  if (!session) return;
+  if (event.type === "session.created" && !p.info?.parentID) {
+    if (p.info?.directory) folders.set(session, p.info.directory);
+    send({ kind: "Start", ...base(session) });
+  } else if (event.type === "session.idle") send({ kind: "Idle", ...base(session) });
+  else if (event.type === "session.error") send({ kind: "Fail", ...base(session) });
+  else if (event.type === "session.deleted") send({ kind: "End", ...base(session) });
+  else if (event.type === "permission.asked" || event.type === "permission.updated") send({ kind: "Wait", ...base(session) });
+  else if (event.type === "message.updated" && p.info?.role === "user") send({ kind: "Work", ...base(session) });
+  else if (event.type === "message.updated" && p.info?.time?.completed && !counted.has(p.info.id)) {
+    counted.add(p.info.id);
+    const t = p.info.tokens ?? {};
+    send({ kind: "Step", ...base(session), micros: Math.round((p.info.cost ?? 0) * 1e6), uses: [{ id: p.info.id, tokens: (t.output ?? 0) + (t.reasoning ?? 0), fresh: true }] });
+  }
+}
+
+const plugin = { id: "float", server: async () => ({ event }) };
+export default plugin;
+"#

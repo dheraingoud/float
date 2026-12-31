@@ -1,0 +1,267 @@
+/// Quick settings: which tiles there are, what each one shows, and what a press does.
+namespace float.app
+
+pub const TILES: [(str, str); 19] = [
+    ("Sound", "\u{E767}"),
+    ("Wi-Fi", "\u{E701}"), ("Bluetooth", "\u{E702}"), ("Airplane", "\u{E709}"), ("Dark mode", "\u{E793}"), ("Microphone", "\u{E720}"), ("Power", "\u{E945}"),
+    ("Screenshot", "\u{E722}"), ("Colour", "\u{EF3C}"), ("Project", "\u{EBC6}"), ("Cast", "\u{EC15}"), ("Night light", "\u{F08C}"), ("Battery saver", "\u{E83E}"),
+    ("Quiet mode", "\u{E708}"), ("Hotspot", "\u{E88A}"), ("VPN", "\u{E705}"), ("Display", "\u{E7F4}"), ("Accessibility", "\u{E776}"), ("All settings", "\u{E713}"),
+]
+const POWERS: [(str, u32, u16, u16, [u8; 8]); 3] = [
+    ("Saves power", 0x961cc777, 0x2547, 0x4f9d, [0x81, 0x74, 0x7d, 0x86, 0x18, 0x1b, 0x8a, 0x7a]), ("Balanced", 0, 0, 0, [0, 0, 0, 0, 0, 0, 0, 0]), ("Fastest", 0xded574b5, 0x45a0, 0x4f42, [0x87, 0x37, 0x46, 0x34, 0x5c, 0x09, 0xc2, 0x38]),
+]
+const LOOKS: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+
+fn App.open_quick(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.deep = .None
+    a.mixing = false
+    a.start.armed = 0
+    a.bright = float.bright.level()
+    a.sticks = float.drives.removable()
+    a.errands.push(.Lamps)
+    a.microphone = float.mixer.microphone(.None)
+    a.outputs = float.mixer.outputs()
+    let mode = float.shell.Guid { a: 0, b: 0, c: 0, d: [0; 8] }
+    let look = power_call("PowerGetEffectiveOverlayScheme")
+    if look != 0 { let _ = float.shell.Call.power_get(look, mut mode) }
+    a.power_mode = if mode.a == POWERS[0].1 { 0 } else if mode.a == POWERS[2].1 { 2 } else { 1 }
+    a.errands.push(.Radios(.None))
+    a.errands.push(.Networks)
+}
+
+fn power_call(name: str) -> u64 needs { float.win.Win } {
+    let bytes: Vec<u8> = std.bytes.of_str(name)
+    bytes.push(0)
+    float.win.Win.address(float.win.Win.library(float.win.wide("powrprof.dll")), bytes)
+}
+
+fn App.drop_voices(mut a: App) needs { float.shell.Ole, float.shell.Call } {
+    for v in a.voices { float.shell.drop_(v.knob) }
+    a.voices.clear()
+}
+
+fn App.go_deep(mut a: App, d: float.panel.Deep) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.deep = d
+    a.start.armed = 0
+    a.drop_voices()
+    match d {
+        .Sound => { a.gather_voices(); a.outputs = float.mixer.outputs() }
+        .Wifi => a.errands.push(.Networks)
+        .Blue => a.errands.push(.Devices)
+        .Power | .Off => {}
+        .None => if a.mixing { a.gather_voices() }
+    }
+    a.over_hit = .None
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.gather_voices(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.drop_voices()
+    a.voices = float.mixer.voices()
+    for v in a.voices {
+        if a.faces.contains(v.path) { continue }
+        a.faces.insert(v.path.clone(), .{})
+        a.dock.orders.push(float.icons.Order { key: "face|${v.path}", sources: [v.path.clone()], size: (48.0 * a.k()).to_u64() })
+    }
+}
+
+fn App.blend(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    a.mixing = !a.mixing
+    if a.mixing { a.gather_voices() } else { a.drop_voices() }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.lever_of(a: App, name: str, on: bool) -> Option<(bool, float.panel.Act)> { match a.texts.tiles.find_index({ t => t == name }) { .Some(i) => .Some((on, .Tile(i))), .None => .None } }
+
+fn waves(signal: u32) -> str { if signal > 75 { "\u{E701}" } else if signal > 50 { "\u{E874}" } else if signal > 25 { "\u{E873}" } else { "\u{E872}" } }
+
+fn App.build_quick(mut a: App, ink: float.panel.Ink, k: f32) -> float.panel.Page needs { float.win.Win } {
+    match a.deep {
+        .Sound => float.panel.sounds(a.voices, a.outputs, a.faces, ink, mut a.type_, k)
+        .Wifi => {
+            let rows: Vec<(str, str, str, bool, bool)> = []
+            for n in a.networks { rows.push((waves(n.signal), n.name.clone(), if n.on { "Connected" } else if n.known { "Known" } else if n.locked { "Needs a password" } else { "Open" }, n.on, n.locked)) }
+            float.panel.lines(.{ title: "Wi-Fi", lit: a.lever_of("Wi-Fi", a.radio.wifi == .Some(true)), rows, empty: if a.radio.wifi == .Some(false) { "Wi-Fi is off" } else { "Looking for networks" }, last: "Network settings" }, ink, mut a.type_, k)
+        }
+        .Blue => {
+            let rows: Vec<(str, str, str, bool, bool)> = []
+            for d in a.devices { rows.push(("\u{E702}", d.name.clone(), if d.battery is .Some(b) { "$b%" } else if d.on { "Connected" } else { "" }, d.on, false)) }
+            float.panel.lines(.{ title: "Bluetooth", lit: a.lever_of("Bluetooth", a.radio.blue == .Some(true)), rows, empty: if a.radio.blue == .Some(false) { "Bluetooth is off" } else { "No paired devices" }, last: "Add or connect a device" }, ink, mut a.type_, k)
+        }
+        .Power => {
+            let left = float.status.time_left()
+            float.panel.watts(.{ level: a.level, words: "${a.level}%", note: if a.charging { "Charging" } else if left.is_empty() { "On battery" } else { "$left left" }, mode: a.power_mode }, ink, mut a.type_, k)
+        }
+        .Off => float.panel.farewell(a.start.armed, ink, mut a.type_, k)
+        .None => {
+            let left = float.status.time_left()
+            let tiles: Vec<float.panel.Tile> = []
+            for name in a.texts.tiles { tiles.push(a.tile(name)) }
+            float.panel.quick(tiles, float.panel.Quick { voices: a.voices.clone(), mixing: a.mixing, lamps: a.lamps.clone(), volume: a.volume, quiet: a.quiet, bright: a.bright, sticks: a.sticks.clone(), numbers: a.look.numbers, battery: if a.level == 255 { "" } else if a.charging { "${a.level}%, charging" } else { if left.is_empty() { "${a.level}%" } else { "${a.level}%, $left" } }, charge: if a.level == 255 { 1.0 } else { a.level.to_f32() / 100.0 } }, a.faces, ink, mut a.type_, k)
+        }
+    }
+}
+
+fn App.tile(a: App, name: str) -> float.panel.Tile {
+    let icon = ""
+    for (n, i) in TILES { if n == name { icon = i.clone() } }
+    let t = float.panel.Tile { name: name.clone(), icon, on: false }
+    match name {
+        "Wi-Fi" => { t.on = a.radio.wifi == .Some(true); t.more = .Wifi; for n in a.networks { if n.on { t.note = n.name.clone() } } }
+        "Bluetooth" => { t.on = a.radio.blue == .Some(true); t.more = .Blue }
+        "Sound" => { t.on = !a.quiet; t.more = .Sound; for o in a.outputs { if o.on { t.note = o.name.clone() } } }
+        "Airplane" => t.on = a.radio.wifi == .Some(false) && a.radio.blue != .Some(true)
+        "Dark mode" => t.on = !a.light
+        "Microphone" => { t.on = a.microphone == .Some(false); t.note = if a.microphone == .Some(true) { "Mic is off" } else { "" } }
+        "Power" => { t.more = .Power; t.on = a.power_mode == 2; t.note = POWERS[a.power_mode.to_u64()].0.clone() }
+        _ => {}
+    }
+    t
+}
+
+fn App.press_tile(mut a: App, n: u64) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if n >= a.texts.tiles.len() { return }
+    let name = a.texts.tiles[n].clone()
+    match name {
+        "Wi-Fi" => if a.radio.wifi is .Some(on) { a.radio.wifi = .Some(!on); a.errands.push(.Radios(.Some((1, !on)))) }
+        "Bluetooth" => if a.radio.blue is .Some(on) { a.radio.blue = .Some(!on); a.errands.push(.Radios(.Some((3, !on)))) }
+        "Sound" => { a.act(.Mute); return }
+        "Airplane" => { let on = a.radio.wifi == .Some(false); a.errands.push(.Radios(.Some((0, on)))) }
+        "Dark mode" => a.flip_dark()
+        "Microphone" => a.microphone = float.mixer.microphone(.Some(a.microphone == .Some(false)))
+        "Power" => a.set_power((a.power_mode.to_u64() + 1) % 3)
+        "Screenshot" => { a.shut(); a.open_thing("ms-screenclip:") }
+        "Colour" => { a.shut(); a.begin_picking() }
+        "Project" => { a.shut(); tap(0x5B, 0x50) }
+        "Cast" => { a.shut(); tap(0x5B, 0x4B) }
+        other => {
+            let page = match other { "Night light" => "nightlight", "Battery saver" => "batterysaver", "Quiet mode" => "notifications", "Hotspot" => "network-mobilehotspot", "VPN" => "network-vpn", "Display" => "display", "Accessibility" => "easeofaccess", _ => "" }
+            a.shut()
+            a.open_thing("ms-settings:$page")
+        }
+    }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.set_power(mut a: App, n: u64) needs { float.win.Win, float.shell.Call } {
+    let (_, x, y, z, w) = POWERS[n].clone()
+    let turn = power_call("PowerSetActiveOverlayScheme")
+    if turn == 0 { return }
+    let _ = float.shell.Call.power_set(turn, float.shell.Guid { a: x, b: y, c: z, d: w })
+    a.power_mode = match n { 0 => 0, 1 => 1, _ => 2 }
+}
+
+fn App.flip_dark(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    for value in ["AppsUseLightTheme", "SystemUsesLightTheme"] { let _ = float.win.Win.registry_set(MINE, float.win.wide(LOOKS), float.win.wide(value), 4, .{ value: if a.light { 0 } else { 1 } }, 4) }
+    let _ = float.win.Win.tell_all(0xFFFF, 0x1A, 0, float.win.wide("ImmersiveColorSet"))
+    a.light = !a.light
+    a.read_wall()
+}
+
+fn App.press_row(mut a: App, n: u64) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    match a.deep {
+        .Sound => if n < a.outputs.len() {
+            float.mixer.choose(a.outputs[n].id)
+            for i in 0..a.outputs.len() { a.outputs[i].on = i == n }
+            a.speaker.find()
+        } else { a.shut(); a.open_thing("ms-settings:sound") }
+        .Power => if n < 3 { a.set_power(n) } else { a.shut(); a.open_thing("ms-settings:powersleep") }
+        .Wifi => if n == 1001 { a.networks.clear(); a.errands.push(.Networks) } else if n < a.networks.len() && a.networks[n].known {
+            for i in 0..a.networks.len() { a.networks[i].on = i == n }
+            a.errands.push(.Join(a.networks[n].name.clone()))
+        } else { a.shut(); a.open_thing(if n < 1000 { "ms-availablenetworks:" } else { "ms-settings:network-wifi" }) }
+        .Blue => if n == 1001 { a.errands.push(.Devices) } else { a.shut(); a.open_thing("ms-settings:bluetooth") }
+        .None | .Off => {}
+    }
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.choose_tile(mut a: App, n: u64) {
+    let name = TILES[n].0.clone()
+    if a.texts.tiles.find_index({ t => t == name }) is .Some(i) { let _ = a.texts.tiles.remove(i) catch { _ => return } } else { a.texts.tiles.push(name) }
+    a.changed = true
+    a.page_stale = true
+    a.stale = true
+}
+
+fn App.say(mut a: App, words: str) needs { float.shell.Call, float.shell.Ole, float.win.Win } { a.tell(.{ title: words.clone() }, 3_200) }
+
+fn App.begin_picking(mut a: App) needs { float.win.Win } {
+    let w = a.wide.to_u64()
+    let h = a.floor.to_u64()
+    let shot = float.paint.Canvas { w, h, px: Vec.filled(w * h, 0) }
+    let screen = float.win.Win.get_dc(0)
+    let dc = float.win.Win.create_dc(screen)
+    let bits: u64 = 0
+    let info = float.win.BitmapInfo { width: w.to_i32(), height: -h.to_i32() }
+    let bitmap = float.win.Win.create_bitmap(dc, info, 0, mut bits, 0, 0)
+    let _ = float.win.Win.select(dc, bitmap)
+    let _ = float.win.Win.copy_screen(dc, 0, 0, w.to_i32(), h.to_i32(), screen, 0, 0, 0x00CC_0020)
+    let _ = float.win.Win.dib_bits(screen, bitmap, 0, h.to_u32(), mut shot.px, mut info, 0)
+    let _ = float.win.Win.delete_dc(dc)
+    let _ = float.win.Win.delete(bitmap)
+    let _ = float.win.Win.release_dc(0, screen)
+    for p in mut shot.px { p = p | 0xFF00_0000 }
+    a.shot = move shot
+    a.picking = true
+    a.stale = true
+}
+
+pub fn hex(rgb: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    for s in [20u32, 16, 12, 8, 4, 0] { let d = ((rgb >> s) & 15).to_u64(); out.push(digits[d..d + 1]) }
+    out
+}
+
+fn App.under_glass(a: App) -> u32 {
+    let x = std.num.min(std.num.max(a.mouse.x, 0.0).to_u64(), a.shot.w - 1)
+    let y = std.num.min(std.num.max(a.mouse.y, 0.0).to_u64(), a.shot.h - 1)
+    a.shot.px[y * a.shot.w + x] & 0xFFFFFF
+}
+
+fn App.end_picking(mut a: App, keep: bool) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let words = hex(a.under_glass())
+    a.picking = false
+    a.shot = .{}
+    if a.views[2].shown { a.views[2].shown = false; let _ = float.win.Win.show(a.views[2].surface.hwnd, 0); a.views[2].drop_frame() }
+    a.stale = true
+    if keep { float.clipboard.put(a.main_window(), words); a.say("$words is copied") }
+}
+
+fn App.draw_glass(mut a: App) needs { float.win.Win } {
+    let k = a.k()
+    a.views[2].x = 0.0
+    a.views[2].y = 0.0
+    a.views[2].frame = a.shot.clone()
+    let rgb = a.under_glass()
+    let size = 132.0 * k
+    let x = if a.mouse.x + size + 30.0 * k > a.wide { a.mouse.x - size - 22.0 * k } else { a.mouse.x + 22.0 * k }
+    let y = if a.mouse.y + size + 60.0 * k > a.floor { a.mouse.y - size - 60.0 * k } else { a.mouse.y + 22.0 * k }
+    let ink = a.ink()
+    let b = float.paint.area(x, y, size, size + 40.0 * k)
+    a.views[2].frame.shadow(b, 12.0 * k, 20.0 * k, 0.4)
+    a.views[2].frame.slate(b, 12.0 * k, ink.high, ink.low, 1.0, .{}, float.paint.at(0.0, 0.0))
+    let cell = (size - 16.0 * k) / 11.0
+    for j in 0..11 { for i in 0..11 {
+        let sx = a.mouse.x + i.to_f32() - 5.0
+        let sy = a.mouse.y + j.to_f32() - 5.0
+        if sx < 0.0 || sy < 0.0 || sx >= a.wide || sy >= a.floor { continue }
+        let c = a.shot.px[sy.to_u64() * a.shot.w + sx.to_u64()] & 0xFFFFFF
+        a.views[2].frame.fill(float.paint.area(x + 8.0 * k + i.to_f32() * cell, y + 8.0 * k + j.to_f32() * cell, cell + 0.5, cell + 0.5), 0.0, c, 1.0)
+    } }
+    a.views[2].frame.rim(float.paint.area(x + 8.0 * k + 5.0 * cell, y + 8.0 * k + 5.0 * cell, cell, cell), 1.0, 0xFFFFFF, 1.0)
+    a.views[2].frame.fill(float.paint.area(x + 10.0 * k, y + size + 6.0 * k, 24.0 * k, 24.0 * k), 6.0 * k, rgb, 1.0)
+    let _ = a.type_.draw(mut a.views[2].frame, .Strong, x + 44.0 * k, y + size + 23.0 * k, 90.0 * k, hex(rgb), ink.text, 1.0)
+    a.views[2].present()
+    if !a.views[2].shown { a.views[2].shown = true; let _ = float.win.Win.show(a.views[2].surface.hwnd, 4); a.raise() }
+}
+
+test "colours are written the way designers write them" {
+    assert hex(0xFF8A3D) == "#FF8A3D"
+    assert hex(0) == "#000000"
+}

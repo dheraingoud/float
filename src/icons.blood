@@ -1,0 +1,220 @@
+/// Loads app icons and names in a helper, a second float.exe that leaves when it is done: Windows keeps a huge copy of
+/// every icon it hands out for as long as the program lives, and these copies go with the helper.
+namespace float.icons
+
+@derive(std.Json)
+pub struct Order { key: str, sources: Vec<str>, size: u64 }
+
+pub struct Icon { key: str, name: str, canvas: float.paint.Canvas, tint: u32 }
+
+fn hue_slot(r: u32, g: u32, b: u32, high: u32, low: u32) -> u64 {
+    let d = (high - low).to_f32()
+    let (rf, gf, bf) = (r.to_f32(), g.to_f32(), b.to_f32())
+    let h = if high == r { (gf - bf) / d + 6.0 } else if high == g { (bf - rf) / d + 8.0 } else { (rf - gf) / d + 10.0 }
+    (h * 2.0 + 0.5).to_u64() % 12
+}
+
+pub fn tint(c: float.paint.Canvas) -> u32 {
+    let sums: [[u64; 4]; 12] = [[0; 4]; 12]
+    for p in c.px {
+        if p >> 24 < 200 { continue }
+        let r = (p >> 16) & 255
+        let g = (p >> 8) & 255
+        let b = p & 255
+        let high = std.num.max(r, std.num.max(g, b))
+        let low = std.num.min(r, std.num.min(g, b))
+        if high - low < 40 { continue }
+        let weight = (high - low).to_u64()
+        let slot = hue_slot(r, g, b, high, low)
+        sums[slot][0] += r.to_u64() * weight
+        sums[slot][1] += g.to_u64() * weight
+        sums[slot][2] += b.to_u64() * weight
+        sums[slot][3] += weight
+    }
+    let best: u64 = 0
+    for i in 1..12 { if sums[i][3] > sums[best][3] { best = i } }
+    let total = sums[best][3]
+    if total < 4000 { return 0xDCE2EC }
+    let rgb = (((sums[best][0] / total) << 16) | ((sums[best][1] / total) << 8) | (sums[best][2] / total)).to_u32()
+    float.paint.blend(rgb, 0xFFFFFF, 0.16)
+}
+
+pub fn load(o: Order) -> Icon needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    if o.key == "apps" { return Icon { key: "apps", name: float.library.read(), canvas: .{}, tint: 0 } }
+    let canvas = float.paint.Canvas {}
+    let name = ""
+    for source in o.sources {
+        if name.is_empty() { name = float.shell.name(source) }
+        if canvas.w == 0 { canvas = float.shell.icon(source, o.size) }
+    }
+    if o.key.starts_with("face|") { if plain(canvas, float.shell.icon("C:\\Windows\\System32\\svchost.exe", o.size)) { canvas = .{} } else { canvas = grounded(canvas) } }
+    let shade = tint(canvas)
+    Icon { key: o.key.clone(), name: move name, canvas: move canvas, tint: shade }
+}
+
+fn plain(c: float.paint.Canvas, blank: float.paint.Canvas) -> bool {
+    if c.w == 0 || c.w != blank.w || c.h != blank.h { return false }
+    let other: u64 = 0
+    for i in 0..c.px.len() { if c.px[i] != blank.px[i] { other += 1 } }
+    other * 50 < c.px.len()
+}
+
+pub fn grounded(c: float.paint.Canvas) -> float.paint.Canvas {
+    let (seen, light): (u64, u64) = (0, 0)
+    for p in c.px {
+        if p >> 24 < 128 { continue }
+        seen += 1
+        light += ((((p >> 16) & 255) * 3 + ((p >> 8) & 255) * 6 + (p & 255)) / 10).to_u64()
+    }
+    if seen == 0 || seen * 4 > c.px.len() * 3 { return c.clone() }
+    let mean = light / seen
+    if mean > 45 && mean < 210 { return c.clone() }
+    let out = float.paint.Canvas {}
+    out.reset(c.w, c.h)
+    let (w, h) = (c.w.to_f32(), c.h.to_f32())
+    let all = float.paint.area(0.0, 0.0, w, h)
+    out.fill(all, w * 0.23, if mean >= 210 { 0x1E2126 } else { 0xF6F7F9 }, 1.0)
+    out.view(c, all, float.paint.area(w * 0.12, h * 0.12, w * 0.76, h * 0.76), 1.0, 0.0, all)
+    out
+}
+
+const IDLE_TURNS: u64 = 160
+
+@derive(std.Json)
+struct Head { key: str, name: str, w: u64, h: u64, tint: u32 }
+
+struct Helper { process: u64 = 0, ask: u64 = 0, hear: u64 = 0 }
+
+fn send(to: u64, bytes: [u8]) -> bool needs { float.win.Win } {
+    let count: u32 = 0
+    float.win.Win.write_file(to, bytes, bytes.len().to_u32(), mut count, 0) != 0 && count.to_u64() == bytes.len()
+}
+
+fn receive(from_: u64, n: u64) -> Option<Vec<u8>> needs { float.win.Win } {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    let part: Vec<u8> = Vec.filled(std.num.min(n, 65_536), 0)
+    while out.len() < n {
+        let count: u32 = 0
+        let want = std.num.min(n - out.len(), part.len()).to_u32()
+        if float.win.Win.read_file(from_, mut part, want, mut count, 0) == 0 || count == 0 { return .None }
+        for b in part.view_of()[0..count.to_u64()] { out.push(b) }
+    }
+    .Some(out)
+}
+
+fn sized(n: u64) -> Vec<u8> { let out: Vec<u8> = []; for s in [0u64, 8, 16, 24] { out.push(((n >> s) & 255).to_u8()) }; out }
+
+fn size_in(raw: [u8]) -> u64 { raw[0].to_u64() | (raw[1].to_u64() << 8) | (raw[2].to_u64() << 16) | (raw[3].to_u64() << 24) }
+
+fn letter(from_: u64) -> Option<Vec<u8>> needs { float.win.Win } {
+    let n = size_in(receive(from_, 4) ?? return .None)
+    if n == 0 || n > 16_000_000 { return .None }
+    receive(from_, n)
+}
+
+fn post_letter(to: u64, bytes: [u8]) -> bool needs { float.win.Win } { send(to, sized(bytes.len())) && send(to, bytes) }
+
+fn pixels(c: float.paint.Canvas) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(c.px.len() * 4 + 1)
+    out.push(1)
+    for p in c.px { for s in [0u32, 8, 16, 24] { out.push(((p >> s) & 255).to_u8()) } }
+    out
+}
+
+fn canvas_from(w: u64, h: u64, raw: [u8]) -> float.paint.Canvas {
+    if raw.len() != w * h * 4 + 1 { return .{} }
+    let px: Vec<u32> = Vec.with_capacity(w * h)
+    for i in 0..w * h { px.push(size_in(raw[i * 4 + 1..i * 4 + 5]).to_u32()) }
+    float.paint.Canvas { w, h, px }
+}
+
+test "an icon arrives as it was sent" {
+    let c = float.paint.Canvas { w: 2, h: 1, px: [0xFF10_2030, 0x8000_0001] }
+    assert canvas_from(2, 1, pixels(c)).px == c.px
+    assert canvas_from(3, 1, pixels(c)).w == 0
+    assert size_in(sized(70_000)) == 70_000
+}
+
+pub fn help() needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let _ = float.shell.Ole.init(0, 2)
+    let (hear, say) = (float.win.Win.own_handle(0xFFFF_FFF6), float.win.Win.own_handle(0xFFFF_FFF5))
+    loop {
+        let o = std.json.decode<Order>(std.text.from_utf8_lossy(letter(hear) ?? return)) catch { _ => return }
+        let icon = load(o)
+        if !post_letter(say, std.bytes.of_str(std.json.encode(Head { key: icon.key.clone(), name: icon.name.clone(), w: icon.canvas.w, h: icon.canvas.h, tint: icon.tint }))) || !post_letter(say, pixels(icon.canvas)) { return }
+    }
+}
+
+fn Helper.start(exe: str) -> Helper needs { float.win.Win } {
+    let shared = float.win.Inherit {}
+    let (hear, their_say, their_hear, ask): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    if float.win.Win.pipe_pair(mut hear, mut their_say, shared, 0) == 0 || float.win.Win.pipe_pair(mut their_hear, mut ask, shared, 0) == 0 { return .{} }
+    let _ = float.win.Win.handle_info(hear, 1, 0)
+    let _ = float.win.Win.handle_info(ask, 1, 0)
+    let made = float.win.Made {}
+    let line = float.win.wide("\"$exe\" icons")
+    let ok = float.win.Win.start_process(0, mut line, 0, 0, 1, 0x0800_0000, 0, float.win.wide("C:\\"), float.win.Startup { input: their_hear, output: their_say, error: their_say }, mut made)
+    let _ = float.win.Win.close_handle(their_say)
+    let _ = float.win.Win.close_handle(their_hear)
+    if ok == 0 { let _ = float.win.Win.close_handle(hear); let _ = float.win.Win.close_handle(ask); return .{} }
+    let _ = float.win.Win.close_handle(made.thread)
+    Helper { process: made.process, ask, hear }
+}
+
+fn Helper.fetch(h: Helper, o: Order) -> Option<Icon> needs { float.win.Win } {
+    if h.process == 0 || !post_letter(h.ask, std.bytes.of_str(std.json.encode(o))) { return .None }
+    let head = std.json.decode<Head>(std.text.from_utf8_lossy(letter(h.hear) ?? return .None)) catch { _ => return .None }
+    let raw = letter(h.hear) ?? return .None
+    .Some(Icon { key: head.key.clone(), name: head.name.clone(), canvas: canvas_from(head.w, head.h, raw), tint: head.tint })
+}
+
+fn Helper.stop(mut h: Helper) needs { float.win.Win } {
+    for one in [h.ask, h.hear, h.process] { if one != 0 { let _ = float.win.Win.close_handle(one) } }
+    h = .{}
+}
+
+pub fn serve(exe: str, orders: std.sync.Channel<Order>, hwnd: u64, out: std.sync.Sink<Icon>) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let _ = float.shell.Ole.init(0, 2)
+    let helper = Helper {}
+    let idle: u64 = 0
+    loop {
+        if helper.process != 0 && orders.len() == 0 {
+            idle += 1
+            if idle < IDLE_TURNS { float.win.Win.sleep(50); continue }
+            helper.stop()
+        }
+        idle = 0
+        let o = orders.recv() catch { _ => { helper.stop(); return } }
+        if helper.process == 0 { helper = Helper.start(exe) }
+        let icon = helper.fetch(o)
+        if icon is .None { helper.stop() }
+        if out.send(icon ?? load(o)) is .Err(_) { helper.stop(); return }
+        let _ = float.win.Win.post(hwnd, float.win.WAKE, 0, 0)
+    }
+}
+
+test "the tint follows the strongest colour and ignores empty pixels" {
+    let c = float.paint.Canvas { w: 100, h: 1, px: Vec.filled(100, 0xFF20_40F0) }
+    c.px[0] = 0
+    let t = tint(c)
+    assert (t & 255) > ((t >> 16) & 255)
+}
+
+test "a white logo gets a dark ground, a full picture stays as it is" {
+    let c = float.paint.Canvas { w: 20, h: 20, px: Vec.filled(400, 0) }
+    for i in 100..200 { c.px[i] = 0xFFFF_FFFF }
+    assert grounded(c).px[30] >> 24 == 255
+    assert grounded(c).px[30] & 255 < 60
+    let full = float.paint.Canvas { w: 20, h: 20, px: Vec.filled(400, 0xFFFF_FFFF) }
+    assert grounded(full).px == full.px
+    assert plain(full, full)
+    assert !plain(full, c)
+}
+
+test "a many-coloured icon glows in one of its colours, not in a muddy mix" {
+    let c = float.paint.Canvas { w: 300, h: 1, px: Vec.filled(300, 0xFFE0_3020) }
+    for i in 0..100 { c.px[i] = 0xFF20_A040 }
+    let t = tint(c)
+    assert ((t >> 16) & 255) > 200
+    assert ((t >> 8) & 255) < 110
+}

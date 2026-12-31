@@ -1,0 +1,871 @@
+/// Software painter: antialiased shapes from distance functions, blended as premultiplied BGRA.
+namespace float.paint
+
+@derive(Copy)
+pub struct Box2 { x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy)
+pub struct Spot { x: f32, y: f32 }
+
+pub struct Canvas { w: u64 = 0, h: u64 = 0, px: Vec<u32> = [], upright: Vec<Box2> = [] }
+
+pub fn at(x: f32, y: f32) -> Spot { Spot { x, y } }
+
+pub fn area(x: f32, y: f32, w: f32, h: f32) -> Box2 { Box2 { x, y, w, h } }
+
+pub fn Canvas.reset(mut c: Canvas, w: u64, h: u64) {
+    c.upright.clear()
+    if c.w == w && c.h == h {
+        for p in mut c.px { p = 0 }
+        return
+    }
+    c.w = w
+    c.h = h
+    c.px = Vec.filled(w * h, 0)
+}
+
+pub fn Canvas.cover(mut c: Canvas, w: u64, h: u64, px: u32) {
+    c.upright.clear()
+    if c.w != w || c.h != h { c.w = w; c.h = h; c.px = Vec.filled(w * h, px); return }
+    for p in mut c.px { p = px }
+}
+
+pub fn clamp01(v: f32) -> f32 { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
+
+pub fn ease(a: f32, b: f32, v: f32) -> f32 {
+    let t = clamp01((v - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn rounded(px: f32, py: f32, b: Box2, r: f32) -> f32 {
+    let qx = (px - b.x - b.w * 0.5).abs() - b.w * 0.5 + r
+    let qy = (py - b.y - b.h * 0.5).abs() - b.h * 0.5 + r
+    let ox = if qx > 0.0 { qx } else { 0.0 }
+    let oy = if qy > 0.0 { qy } else { 0.0 }
+    let inner = if qx > qy { qx } else { qy }
+    (ox * ox + oy * oy).sqrt() + (if inner < 0.0 { inner } else { 0.0 }) - r
+}
+
+pub fn melt(a: f32, b: f32, k: f32) -> f32 {
+    let gap = (a - b).abs()
+    let low = if a < b { a } else { b }
+    if gap >= k { return low }
+    let h = (k - gap) / k
+    low - h * h * k * 0.25
+}
+
+pub fn over(dst: u32, rgb: u32, a: f32) -> u32 {
+    let sa = (clamp01(a) * 255.0 + 0.5).to_u32()
+    let keep = 255 - sa
+    let low = lanes((rgb & 0xFF_00FF) * sa + (dst & 0xFF_00FF) * keep)
+    let high = lanes((((rgb >> 8) & 0xFF) | 0xFF_0000) * sa + ((dst >> 8) & 0xFF_00FF) * keep)
+    (high << 8) | low
+}
+
+pub fn blend(a: u32, b: u32, t: f32) -> u32 { over(a, b, t) & 0xFF_FFFF }
+
+pub fn ellipse(px: f32, py: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> f32 {
+    let x = (px - cx) / rx
+    let y = (py - cy) / ry
+    let near = (x * x + y * y).sqrt()
+    let steep = ((x / rx) * (x / rx) + (y / ry) * (y / ry)).sqrt()
+    if steep < 0.0001 { return if rx < ry { -rx } else { -ry } }
+    near * (near - 1.0) / steep
+}
+
+pub fn limb(px: f32, py: f32, a: Spot, b: Spot, ra: f32, rb: f32) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let t = clamp01(((px - a.x) * dx + (py - a.y) * dy) / (dx * dx + dy * dy + 0.0001))
+    let x = px - a.x - dx * t
+    let y = py - a.y - dy * t
+    (x * x + y * y).sqrt() - (ra + (rb - ra) * t)
+}
+
+pub fn outline(points: [Spot], px: f32, py: f32) -> f32 {
+    let best: f32 = 1.0e9
+    let inside = false
+    let j = points.len() - 1
+    for i in 0..points.len() {
+        let a = points[i]
+        let b = points[j]
+        let d = limb(px, py, a, b, 0.0, 0.0)
+        if d < best { best = d }
+        if (a.y > py) != (b.y > py) && px < (b.x - a.x) * (py - a.y) / (b.y - a.y) + a.x { inside = !inside }
+        j = i
+    }
+    if inside { -best } else { best }
+}
+
+pub fn around(points: [Spot]) -> Box2 {
+    let low = points[0]
+    let high = points[0]
+    for p in points {
+        if p.x < low.x { low.x = p.x }
+        if p.y < low.y { low.y = p.y }
+        if p.x > high.x { high.x = p.x }
+        if p.y > high.y { high.y = p.y }
+    }
+    area(low.x, low.y, high.x - low.x, high.y - low.y)
+}
+
+fn span(low: f32, high: f32, limit: u64) -> (u64, u64) {
+    let a = if low < 0.0 { 0 } else { low.floor().to_u64() }
+    let b = if high < 0.0 { 0 } else { high.ceil().to_u64() }
+    (if a > limit { limit } else { a }, if b > limit { limit } else { b })
+}
+
+pub fn Canvas.shade(mut c: Canvas, b: Box2, alpha: f32, edge: (f32, f32) -> f32, ink: (f32, f32) -> u32) {
+    let (x0, x1) = span(b.x - 1.0, b.x + b.w + 1.0, c.w)
+    let (y0, y1) = span(b.y - 1.0, b.y + b.h + 1.0, c.h)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        for col in x0..x1 {
+            let x = col.to_f32() + 0.5
+            let cover = clamp01(0.5 - edge(x, y))
+            if cover > 0.0 {
+                let i = row * c.w + col
+                c.px[i] = over(c.px[i], ink(x, y), cover * alpha)
+            }
+        }
+    }
+}
+
+pub fn Canvas.fill(mut c: Canvas, b: Box2, radius: f32, rgb: u32, alpha: f32) {
+    let (x0, x1) = span(b.x - 1.0, b.x + b.w + 1.0, c.w)
+    let (y0, y1) = span(b.y - 1.0, b.y + b.h + 1.0, c.h)
+    let sa = (clamp01(alpha) * 255.0 + 0.5).to_u32()
+    if sa == 0 { return }
+    let keep = 255 - sa
+    let low = (rgb & 0xFF_00FF) * sa
+    let high = (((rgb >> 8) & 0xFF) | 0xFF_0000) * sa
+    let r = std.num.min(radius, std.num.min(b.w, b.h) * 0.5)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        let level = y >= b.y + r && y <= b.y + b.h - r
+        let inset = if level { 1.0 } else { std.num.max(r, 1.0) }
+        let (i0, i1) = if y > b.y + 1.0 && y < b.y + b.h - 1.0 { span(b.x + inset, b.x + b.w - inset - 1.0, c.w) } else { (x1, x1) }
+        let line = row * c.w
+        for col in x0..x1 {
+            if col > i0 && col < i1 {
+                let dst = c.px[line + col]
+                c.px[line + col] = (lanes(high + ((dst >> 8) & 0xFF_00FF) * keep) << 8) | lanes(low + (dst & 0xFF_00FF) * keep)
+                continue
+            }
+            let cover = clamp01(0.5 - rounded(col.to_f32() + 0.5, y, b, radius))
+            if cover > 0.0 { c.px[line + col] = over(c.px[line + col], rgb, cover * alpha) }
+        }
+    }
+}
+
+test "a filled box looks the same inside as at its measured edge" {
+    let a = Canvas {}
+    a.reset(60, 40)
+    a.fill(area(5.0, 5.0, 40.0, 24.0), 8.0, 0x336699, 0.5)
+    let b = Canvas {}
+    b.reset(60, 40)
+    let box = area(5.0, 5.0, 40.0, 24.0)
+    b.shade(box, 0.5, { x, y => rounded(x, y, box, 8.0) }, { _, _ => 0x336699 })
+    assert a.px == b.px
+}
+
+pub fn Canvas.fill_to(mut c: Canvas, b: Box2, radius: f32, past: f32, rgb: u32, alpha: f32) {
+    c.shade(area(b.x, b.y, past - b.x, b.h), alpha, { x, y => std.num.max(rounded(x, y, b, radius), x - past) }, { _, _ => rgb })
+}
+
+pub fn vivid(rgb: u32, more: f32) -> u32 {
+    let mean = (((rgb >> 16) & 255) + ((rgb >> 8) & 255) + (rgb & 255)).to_f32() / 3.0
+    let out: u32 = 0
+    for s in [16u32, 8, 0] {
+        let v = mean + (((rgb >> s) & 255).to_f32() - mean) * more
+        out |= (if v < 0.0 { 0 } else if v > 255.0 { 255 } else { v.to_u32() }) << s
+    }
+    out
+}
+
+pub fn Canvas.wash(mut c: Canvas, b: Box2, radius: f32, left: u32, right: u32, alpha: f32) {
+    c.shade(b, alpha, { x, y => rounded(x, y, b, radius) }, { x, _ => blend(left, right, (x - b.x) / b.w) })
+}
+
+pub fn Canvas.rise(mut c: Canvas, b: Box2, top: f32, radius: f32, high: u32, low: u32, alpha: f32) {
+    let tall = std.num.max(b.y + b.h - top, 1.0)
+    c.shade(area(b.x, top, b.w, tall), alpha, { x, y => std.num.max(rounded(x, y, b, radius), top - y) }, { _, y => blend(high, low, (y - top) / tall) })
+}
+
+fn Canvas.mist_line(mut c: Canvas, start: u64, step: u64, n: u64, r: u64, mut kept: Vec<u32>) {
+    if n < 2 { return }
+    kept.clear()
+    for i in 0..n { kept.push(c.px[start + i * step]) }
+    let (even, odd): (u32, u32) = (0, 0)
+    let span_ = r * 2 + 1
+    let share = (65536 / span_).to_u32()
+    for i in 0..span_ { let p = kept[std.num.min(if i > r { i - r } else { 0 }, n - 1)]; even += p & 0xFF_00FF; odd += (p >> 8) & 0xFF_00FF }
+    for i in 0..n {
+        c.px[start + i * step] = (((even & 0xFFFF) * share + 32768) >> 16) | ((((even >> 16) * share + 32768) >> 16) << 16) | ((((odd & 0xFFFF) * share + 32768) >> 16) << 8) | ((((odd >> 16) * share + 32768) >> 16) << 24)
+        let (last, next) = (kept[if i > r { i - r } else { 0 }], kept[std.num.min(i + r + 1, n - 1)])
+        even = even + (next & 0xFF_00FF) - (last & 0xFF_00FF)
+        odd = odd + ((next >> 8) & 0xFF_00FF) - ((last >> 8) & 0xFF_00FF)
+    }
+}
+
+pub fn Canvas.mist(mut c: Canvas, b: Box2, r: u64) {
+    if r == 0 { return }
+    let (x0, x1) = span(b.x, b.x + b.w, c.w)
+    let (y0, y1) = span(b.y, b.y + b.h, c.h)
+    let kept: Vec<u32> = []
+    let w = c.w
+    for _ in 0..2 {
+        for y in y0..y1 { c.mist_line(y * w + x0, 1, x1 - x0, r, mut kept) }
+        for x in x0..x1 { c.mist_line(y0 * w + x, w, y1 - y0, r, mut kept) }
+    }
+}
+
+test "a mist spreads a spot and leaves an even field alone" {
+    let c = Canvas {}
+    c.cover(40, 20, 0xFF202020)
+    c.mist(area(0.0, 0.0, 40.0, 20.0), 4)
+    assert c.px[210] >> 24 >= 254 && (c.px[210] & 255) >= 30
+    c.px[210] = 0xFFFFFFFF
+    c.mist(area(0.0, 0.0, 40.0, 20.0), 3)
+    assert (c.px[210] & 255) < 120 && (c.px[212] & 255) > (c.px[230] & 255)
+}
+
+pub fn Canvas.halo(mut c: Canvas, x: f32, y: f32, r: f32, rgb: u32, strength: f32, clip: Box2) {
+    let (x0, x1) = span(std.num.max(x - r, clip.x), std.num.min(x + r, clip.x + clip.w), c.w)
+    let (y0, y1) = span(std.num.max(y - r, clip.y), std.num.min(y + r, clip.y + clip.h), c.h)
+    for row in y0..y1 {
+        for col in x0..x1 {
+            let dx = col.to_f32() + 0.5 - x
+            let dy = row.to_f32() + 0.5 - y
+            let t = 1.0 - (dx * dx + dy * dy).sqrt() / r
+            if t > 0.0 { c.px[row * c.w + col] = over(c.px[row * c.w + col], rgb, t * t * strength) }
+        }
+    }
+}
+
+fn turn(x: f32, y: f32) -> f32 {
+    let ax = x.abs()
+    let ay = y.abs()
+    let least = if ax < ay { ax } else { ay }
+    let most = if ax < ay { ay } else { ax }
+    if most < 0.0001 { return 0.0 }
+    let z = least / most
+    let a = z * (0.7854 + 0.273 * (1.0 - z)) / motion.TAU
+    let a = if ax < ay { a } else { 0.25 - a }
+    let a = if y <= 0.0 { a } else { 0.5 - a }
+    if x >= 0.0 { a } else { 1.0 - a }
+}
+
+pub fn Canvas.gauge(mut c: Canvas, x: f32, y: f32, r: f32, thick: f32, v: f32, rgb: u32, track: u32, faint: f32, alpha: f32) {
+    let half = thick * 0.5
+    let b = area(x - r - half, y - r - half, (r + half) * 2.0, (r + half) * 2.0)
+    c.shade(b, faint * alpha, { px, py => (((px - x) * (px - x) + (py - y) * (py - y)).sqrt() - r).abs() - half }, { _, _ => track })
+    c.arc(x, y, r, thick, v, rgb, alpha)
+}
+
+pub fn Canvas.ring(mut c: Canvas, x: f32, y: f32, r: f32, thick: f32, v: f32, rgb: u32, rest: u32, alpha: f32) {
+    c.gauge(x, y, r, thick, v, rgb, rest, 0.14, alpha)
+}
+
+fn Canvas.arc(mut c: Canvas, x: f32, y: f32, r: f32, thick: f32, v: f32, rgb: u32, alpha: f32) {
+    let half = thick * 0.5
+    let b = area(x - r - half, y - r - half, (r + half) * 2.0, (r + half) * 2.0)
+    let v = clamp01(v)
+    if v < 0.004 { return }
+    let ex = x + (v * motion.TAU).sin() * r
+    let ey = y - (v * motion.TAU).cos() * r
+    c.shade(b, alpha, { px, py =>
+        if turn(px - x, py - y) <= v { (((px - x) * (px - x) + (py - y) * (py - y)).sqrt() - r).abs() - half } else {
+            let one = ((px - x) * (px - x) + (py - y + r) * (py - y + r)).sqrt()
+            let two = ((px - ex) * (px - ex) + (py - ey) * (py - ey)).sqrt()
+            (if one < two { one } else { two }) - half
+        }
+    }, { _, _ => rgb })
+}
+
+pub fn Canvas.slope(mut c: Canvas, b: Box2, tops: [f32], rgb: u32, alpha: f32) {
+    let left = b.x.to_u64()
+    let floor = std.num.min((b.y + b.h).to_u64(), c.h)
+    for i in 0..tops.len() {
+        if left + i >= c.w { break }
+        for row in tops[i].to_u64()..floor {
+            let at = row * c.w + left + i
+            c.px[at] = over(c.px[at], rgb, alpha * (1.0 - (row.to_f32() - b.y) / b.h * 0.95))
+        }
+    }
+}
+
+pub fn Canvas.block(mut c: Canvas, x: f32, y: f32, s: f32, rgb: u32) {
+    let (x0, x1) = span(x.round(), (x + s).round(), c.w)
+    let (y0, y1) = span(y.round(), (y + s).round(), c.h)
+    for row in y0..y1 { for col in x0..x1 { c.px[row * c.w + col] = 0xFF00_0000 | rgb } }
+}
+
+pub fn Canvas.dot(mut c: Canvas, x: f32, y: f32, r: f32, rgb: u32, alpha: f32) {
+    c.fill(area(x - r, y - r, r * 2.0, r * 2.0), r, rgb, alpha)
+}
+
+pub fn Canvas.stick(mut c: Canvas, a: Spot, b: Spot, ra: f32, rb: f32, rgb: u32, alpha: f32) {
+    let r = if ra > rb { ra } else { rb }
+    let ends = around([a, b])
+    c.shade(area(ends.x - r, ends.y - r, ends.w + r * 2.0, ends.h + r * 2.0), alpha, { x, y => limb(x, y, a, b, ra, rb) }, { _, _ => rgb })
+}
+
+pub fn Canvas.polygon(mut c: Canvas, points: [Spot], rgb: u32, alpha: f32) {
+    c.shade(around(points), alpha, { x, y => outline(points, x, y) }, { _, _ => rgb })
+}
+
+pub fn Canvas.stamp(mut c: Canvas, from_: Canvas, left: i64, top: i64, alpha: f32) {
+    let fade = (clamp01(alpha) * 256.0).to_u32()
+    for row in 0..from_.h {
+        let y = top + row.to_i64()
+        if y < 0 || y >= c.h.to_i64() { continue }
+        for col in 0..from_.w {
+            let s = from_.px[row * from_.w + col]
+            let x = left + col.to_i64()
+            if s == 0 || x < 0 || x >= c.w.to_i64() { continue }
+            let i = y.to_u64() * c.w + x.to_u64()
+            c.px[i] = lay(c.px[i], s, fade)
+        }
+    }
+}
+
+fn lanes(v: u32) -> u32 { let x = v + 0x80_0080; ((x + ((x >> 8) & 0xFF_00FF)) >> 8) & 0xFF_00FF }
+
+fn topped(v: u32) -> u32 { (v | (((v >> 8) & 0x1_0001) * 255)) & 0xFF_00FF }
+
+fn lay(dst: u32, src: u32, fade: u32) -> u32 {
+    let s = if fade >= 256 { src } else { ((((src & 0xFF_00FF) * fade) >> 8) & 0xFF_00FF) | ((((src >> 8) & 0xFF_00FF) * fade) & 0xFF00_FF00) }
+    let keep = 255 - (s >> 24)
+    if keep == 0 { return s }
+    let low = topped((s & 0xFF_00FF) + lanes((dst & 0xFF_00FF) * keep))
+    let high = topped(((s >> 8) & 0xFF_00FF) + lanes(((dst >> 8) & 0xFF_00FF) * keep))
+    (high << 8) | low
+}
+
+test "laying one pixel over another keeps every channel apart" {
+    assert lay(0xFF10_2030, 0xFF40_5060, 256) == 0xFF40_5060
+    assert lay(0xFF10_2030, 0, 256) == 0xFF10_2030
+    assert lay(0xFFFF_FFFF, 0x80FF_FFFF, 256) == 0xFFFF_FFFF
+    let half = lay(0xFF00_0000, 0xFFC8_6432, 128)
+    assert half >> 24 >= 254
+    assert ((half >> 16) & 255) == 100
+}
+
+pub fn Canvas.between(mut c: Canvas, a: Canvas, b: Canvas, t: f32) {
+    if c.w != a.w || c.h != a.h { c.reset(a.w, a.h) }
+    let more = (clamp01(t) * 256.0).to_u32()
+    let less = 256 - more
+    for i in 0..a.px.len() {
+        let p = a.px[i]
+        let q = b.px[i]
+        c.px[i] = if p == q { p } else {
+            let odd = (((p >> 8) & 0x00FF_00FF) * less + ((q >> 8) & 0x00FF_00FF) * more) & 0xFF00_FF00
+            let even = (((p & 0x00FF_00FF) * less + (q & 0x00FF_00FF) * more) >> 8) & 0x00FF_00FF
+            odd | even
+        }
+    }
+}
+
+pub fn Canvas.stamp_in(mut c: Canvas, from_: Canvas, left: i64, top: i64, alpha: f32, clip: Box2) {
+    let fade = (clamp01(alpha) * 256.0).to_u32()
+    if fade == 0 { return }
+    let (x0, x1) = span(clip.x, clip.x + clip.w, c.w)
+    let (y0, y1) = span(clip.y, clip.y + clip.h, c.h)
+    for row in 0..from_.h {
+        let y = top + row.to_i64()
+        if y < y0.to_i64() || y >= y1.to_i64() { continue }
+        for col in 0..from_.w {
+            let s = from_.px[row * from_.w + col]
+            let x = left + col.to_i64()
+            if s == 0 || x < x0.to_i64() || x >= x1.to_i64() { continue }
+            let i = y.to_u64() * c.w + x.to_u64()
+            c.px[i] = lay(c.px[i], s, fade)
+        }
+    }
+}
+
+pub fn Canvas.stamp_soft(mut c: Canvas, from_: Canvas, left: i64, top: i64, alpha: f32, clip: Box2, above: f32, below: f32) {
+    let (x0, x1) = span(clip.x, clip.x + clip.w, c.w)
+    let (y0, y1) = span(clip.y, clip.y + clip.h, c.h)
+    for y in y0..y1 {
+        let row = y.to_i64() - top
+        if row < 0 || row >= from_.h.to_i64() { continue }
+        let at = y.to_f32() + 0.5
+        let edge = clamp01(std.num.min((at - clip.y) / (above + 0.01), (clip.y + clip.h - at) / (below + 0.01)))
+        let fade = (clamp01(alpha) * edge * 256.0).to_u32()
+        if fade == 0 { continue }
+        let line = row.to_u64() * from_.w
+        for col in 0..from_.w {
+            let x = left + col.to_i64()
+            let s = from_.px[line + col]
+            if s == 0 || x < x0.to_i64() || x >= x1.to_i64() { continue }
+            let i = y * c.w + x.to_u64()
+            c.px[i] = lay(c.px[i], s, fade)
+        }
+    }
+}
+
+pub fn Canvas.view(mut c: Canvas, from_: Canvas, crop: Box2, to: Box2, alpha: f32, soft_edge: f32, clip: Box2) {
+    if c.upright.len() < 400 { c.upright.push(to) }
+    if from_.w < 2 || from_.h < 2 || to.w < 1.0 || to.h < 1.0 { return }
+    let fade = (clamp01(alpha) * 256.0).to_u32()
+    let sx = crop.w / to.w
+    let sy = crop.h / to.h
+    let n = if sx > 1.05 { (sx + 0.99).to_u64() } else { 1 }
+    let (x0, x1) = span(if to.x > clip.x { to.x } else { clip.x }, if to.x + to.w < clip.x + clip.w { to.x + to.w } else { clip.x + clip.w }, c.w)
+    let (y0, y1) = span(if to.y > clip.y { to.y } else { clip.y }, if to.y + to.h < clip.y + clip.h { to.y + to.h } else { clip.y + clip.h }, c.h)
+    for row in y0..y1 {
+        for col in x0..x1 {
+            let u = crop.x + (col.to_f32() - to.x) * sx
+            let v = crop.y + (row.to_f32() - to.y) * sy
+            let p = if n == 1 { soft(from_, u + sx * 0.5 - 0.5, v + sy * 0.5 - 0.5) } else { averaged(from_, u, v, sx, sy, n) }
+            if p == 0 { continue }
+            let i = row * c.w + col
+            if soft_edge <= 0.5 { c.px[i] = lay(c.px[i], p, fade); continue }
+            let near = clamp01(-rounded(col.to_f32() + 0.5, row.to_f32() + 0.5, to, soft_edge * 1.6) / soft_edge)
+            c.px[i] = lay(c.px[i], p, (fade.to_f32() * near * near * (3.0 - 2.0 * near)).to_u32())
+        }
+    }
+}
+
+fn between(a: u32, b: u32, t: u32) -> u32 { (((a & 0xFF_00FF) * (256 - t) + (b & 0xFF_00FF) * t) >> 8) & 0xFF_00FF }
+
+pub fn Canvas.zoom(mut c: Canvas, from_: Canvas, left: f32, top: f32, size: f32, alpha: f32, clip: Box2) {
+    if from_.w < 2 || from_.h < 2 || size < 0.1 { return }
+    let fade = (clamp01(alpha) * 256.0).to_u32()
+    let (x0, x1) = span(std.num.max(left, clip.x), std.num.min(left + from_.w.to_f32() * size, clip.x + clip.w), c.w)
+    let (y0, y1) = span(std.num.max(top, clip.y), std.num.min(top + from_.h.to_f32() * size, clip.y + clip.h), c.h)
+    let step = (65536.0 / size).to_u64()
+    let most = (from_.w - 2) << 16
+    let start = (std.num.max((x0.to_f32() + 0.5 - left) / size - 0.5, 0.0) * 65536.0).to_u64()
+    for row in y0..y1 {
+        let v = clamp_to((row.to_f32() + 0.5 - top) / size - 0.5, from_.h)
+        let fy = ((v - v.floor()) * 256.0).to_u32()
+        let line = v.to_u64() * from_.w
+        let u = start
+        for col in x0..x1 {
+            let at = line + (std.num.min(u, most) >> 16)
+            let fx = ((u >> 8) & 255).to_u32()
+            u += step
+            let (p, q, r, s) = (from_.px[at], from_.px[at + 1], from_.px[at + from_.w], from_.px[at + from_.w + 1])
+            if p | q | r | s == 0 { continue }
+            let even = between(between(p, q, fx), between(r, s, fx), fy)
+            let odd = between(between(p >> 8, q >> 8, fx), between(r >> 8, s >> 8, fx), fy)
+            c.px[row * c.w + col] = lay(c.px[row * c.w + col], even | (odd << 8), fade)
+        }
+    }
+}
+
+test "a zoom keeps an even field even and fades it" {
+    let from_ = Canvas {}
+    from_.cover(20, 10, 0xFF804020)
+    let c = Canvas {}
+    c.reset(30, 20)
+    c.zoom(from_, 2.5, 1.5, 0.9, 1.0, area(0.0, 0.0, 30.0, 20.0))
+    let p = c.px[6 * 30 + 10]
+    assert p >> 24 >= 253 && (p >> 16) & 255 >= 126
+    assert c.px[0] == 0
+}
+
+fn averaged(c: Canvas, u: f32, v: f32, sx: f32, sy: f32, n: u64) -> u32 {
+    let sums: [u32; 4] = [0; 4]
+    let step = 1.0 / n.to_f32()
+    for j in 0..n {
+        let y = v + (j.to_f32() + 0.5) * step * sy
+        if y < 0.0 || y >= c.h.to_f32() { continue }
+        for i in 0..n {
+            let x = u + (i.to_f32() + 0.5) * step * sx
+            if x < 0.0 || x >= c.w.to_f32() { continue }
+            let p = c.px[y.to_u64() * c.w + x.to_u64()]
+            sums[0] += p & 255
+            sums[1] += (p >> 8) & 255
+            sums[2] += (p >> 16) & 255
+            sums[3] += p >> 24
+        }
+    }
+    let d = (n * n).to_u32()
+    ((sums[3] / d) << 24) | ((sums[2] / d) << 16) | ((sums[1] / d) << 8) | (sums[0] / d)
+}
+
+fn soft(c: Canvas, u: f32, v: f32) -> u32 {
+    if u < -0.5 || v < -0.5 || u > c.w.to_f32() - 0.5 || v > c.h.to_f32() - 0.5 { return 0 }
+    let fx = clamp_to(u, c.w)
+    let fy = clamp_to(v, c.h)
+    let i = fx.to_u64()
+    let j = fy.to_u64()
+    let at = j * c.w + i
+    mix4(c.px[at], c.px[at + 1], c.px[at + c.w], c.px[at + c.w + 1], ((fx - i.to_f32()) * 256.0).to_u32(), ((fy - j.to_f32()) * 256.0).to_u32())
+}
+
+pub fn Canvas.slab(mut c: Canvas, b: Box2, r: f32, rgb: u32, line: f32) {
+    let (x0, x1) = span(b.x - 1.0, b.x + b.w + 1.0, c.w)
+    let (y0, y1) = span(b.y - 1.0, b.y + b.h + 1.0, c.h)
+    let edge = blend(rgb, 0xFFFFFF, line)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        let inner_y = y > b.y + r && y < b.y + b.h - r
+        for col in x0..x1 {
+            let x = col.to_f32() + 0.5
+            let i = row * c.w + col
+            if (inner_y && x > b.x + 2.0 && x < b.x + b.w - 2.0) || (x > b.x + r && x < b.x + b.w - r && y > b.y + 2.0 && y < b.y + b.h - 2.0) {
+                c.px[i] = 0xFF00_0000 | rgb
+                continue
+            }
+            let d = rounded(x, y, b, r)
+            let cover = clamp01(0.5 - d)
+            if cover > 0.0 { c.px[i] = over(c.px[i], blend(rgb, edge, clamp01(d + 1.6)), cover) }
+        }
+    }
+}
+
+pub fn Canvas.shadow(mut c: Canvas, b: Box2, r: f32, reach: f32, strength: f32) {
+    let (x0, x1) = span(b.x - reach, b.x + b.w + reach, c.w)
+    let (y0, y1) = span(b.y - reach, b.y + b.h + reach, c.h)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        let inner = y > b.y + r && y < b.y + b.h - r
+        for col in x0..x1 {
+            let x = col.to_f32() + 0.5
+            if inner && x > b.x + r && x < b.x + b.w - r { continue }
+            let d = rounded(x, y, b, r)
+            if d >= reach { continue }
+            let t = if d <= 0.0 { 1.0 } else { 1.0 - d / reach }
+            let i = row * c.w + col
+            c.px[i] = over(c.px[i], 0x000000, t * t * strength)
+        }
+    }
+}
+
+pub fn Canvas.aura(mut c: Canvas, x: f32, y: f32, r: f32, rgb: u32, strength: f32, clip: Box2) {
+    let (x0, x1) = span(if x - r > clip.x { x - r } else { clip.x }, if x + r < clip.x + clip.w { x + r } else { clip.x + clip.w }, c.w)
+    let (y0, y1) = span(if y - r > clip.y { y - r } else { clip.y }, if y + r < clip.y + clip.h { y + r } else { clip.y + clip.h }, c.h)
+    for row in y0..y1 {
+        for col in x0..x1 {
+            let dx = col.to_f32() - x
+            let dy = row.to_f32() - y
+            let t = 1.0 - (dx * dx + dy * dy) / (r * r)
+            if t <= 0.0 { continue }
+            let i = row * c.w + col
+            if c.px[i] >> 24 == 255 { c.px[i] = over(c.px[i], rgb, t * t * strength) }
+        }
+    }
+}
+
+fn mix4(a: u32, b: u32, c: u32, d: u32, u: u32, v: u32) -> u32 {
+    let out: u32 = 0
+    for shift in [0u32, 8, 16, 24] {
+        let top = ((a >> shift) & 255) * (256 - u) + ((b >> shift) & 255) * u
+        let low = ((c >> shift) & 255) * (256 - u) + ((d >> shift) & 255) * u
+        out |= (((top * (256 - v) + low * v) >> 16) & 255) << shift
+    }
+    out
+}
+
+fn clamp_to(v: f32, n: u64) -> f32 {
+    let most = n.to_f32() - 1.01
+    if v < 0.0 { 0.0 } else if v > most { most } else { v }
+}
+
+fn even(a: u32, b: u32, t: u32) -> u32 {
+    let low = (((a & 0xFF_00FF) * (256 - t) + (b & 0xFF_00FF) * t) >> 8) & 0xFF_00FF
+    let high = (((a >> 8) & 0xFF_00FF) * (256 - t) + ((b >> 8) & 0xFF_00FF) * t) & 0xFF00_FF00
+    high | low
+}
+
+fn wall_line(wall: Canvas, y: f32, mut line: Vec<u32>) {
+    let v = clamp_to(y * 0.25 - 0.5, wall.h)
+    let j = v.to_u64()
+    let t = ((v - j.to_f32()) * 256.0).to_u32()
+    for i in 0..wall.w { line[i] = even(wall.px[j * wall.w + i], wall.px[(j + 1) * wall.w + i], t) }
+}
+
+pub fn Canvas.slate(mut c: Canvas, b: Box2, r: f32, high: u32, low: u32, alpha: f32, wall: Canvas, from_: Spot) {
+    let (x0, x1) = span(b.x - 1.0, b.x + b.w + 1.0, c.w)
+    let (y0, y1) = span(b.y - 1.0, b.y + b.h + 1.0, c.h)
+    let solid = alpha > 0.996
+    let glass = wall.w > 1 && wall.h > 1
+    let line: Vec<u32> = Vec.filled(wall.w + 1, 0)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        let plain = blend(high, low, (y - b.y) / b.h)
+        if glass { wall_line(wall, y + from_.y, mut line) }
+        let level = y > b.y + r && y < b.y + b.h - r
+        for col in x0..x1 {
+            let x = col.to_f32() + 0.5
+            let i = row * c.w + col
+            let inside = (level && x > b.x + 1.0 && x < b.x + b.w - 1.0) || (x > b.x + r && x < b.x + b.w - r && y > b.y + 1.0 && y < b.y + b.h - 1.0)
+            let cover = if inside { 1.0 } else { clamp01(0.5 - rounded(x, y, b, r)) }
+            if cover <= 0.0 { continue }
+            let rgb = if !glass { plain } else {
+                let u = clamp_to((x + from_.x) * 0.25 - 0.5, wall.w)
+                let n = u.to_u64()
+                even(line[n], line[n + 1], ((u - n.to_f32()) * 256.0).to_u32()) & 0xFF_FFFF
+            }
+            c.px[i] = if solid && inside { 0xFF00_0000 | rgb } else { over(c.px[i], rgb, cover * alpha) }
+        }
+    }
+}
+
+pub fn Canvas.veil(mut c: Canvas, b: Box2, r: f32, high: u32, low: u32, alpha: f32) {
+    let (x0, x1) = span(b.x - 1.0, b.x + b.w + 1.0, c.w)
+    let (y0, y1) = span(b.y - 1.0, b.y + b.h + 1.0, c.h)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        let shade = over(0, blend(high, low, (y - b.y) / b.h), alpha)
+        let level = y > b.y + r && y < b.y + b.h - r
+        let flat = y > b.y + 1.0 && y < b.y + b.h - 1.0
+        for col in x0..x1 {
+            let x = col.to_f32() + 0.5
+            let i = row * c.w + col
+            if (level && x > b.x + 1.0 && x < b.x + b.w - 1.0) || (flat && x > b.x + r && x < b.x + b.w - r) { c.px[i] = shade; continue }
+            let cover = clamp01(0.5 - rounded(x, y, b, r))
+            if cover > 0.0 { c.px[i] = lay(lay(0, c.px[i], ((1.0 - cover) * 256.0).to_u32()), shade, (cover * 256.0).to_u32()) }
+        }
+    }
+}
+
+pub fn Canvas.take_rows(mut c: Canvas, from_: Canvas, first: u64, past: u64) {
+    if c.w != from_.w || c.h != from_.h { c.w = from_.w; c.h = from_.h; c.px = from_.px.clone(); return }
+    for i in first * c.w..std.num.min(past, c.h) * c.w { c.px[i] = from_.px[i] }
+}
+
+pub fn Canvas.tile(mut c: Canvas, from_: Canvas, b: Box2, r: f32, melt: f32) {
+    if melt >= 1.0 && c.upright.len() < 400 { c.upright.push(b) }
+    if from_.w < 2 { return }
+    let sx = from_.w.to_f32() / b.w
+    let sy = from_.h.to_f32() / b.h
+    let n = if sx > 1.05 { (sx + 0.99).to_u64() } else { 1 }
+    let (x0, x1) = span(b.x - 1.0, b.x + b.w + 1.0, c.w)
+    let (y0, y1) = span(b.y - 1.0, b.y + b.h + 1.0, c.h)
+    for row in y0..y1 {
+        for col in x0..x1 {
+            let cover = clamp01(0.5 - rounded(col.to_f32() + 0.5, row.to_f32() + 0.5, b, r))
+            if cover <= 0.0 { continue }
+            let p = averaged(from_, (col.to_f32() - b.x) * sx, (row.to_f32() - b.y) * sy, sx, sy, n)
+            let far = if melt >= 1.0 { 1.0 } else { 1.0 - ease(melt, 1.0, (col.to_f32() - b.x) / b.w) }
+            c.px[row * c.w + col] = over(c.px[row * c.w + col], p & 0xFFFFFF, cover * far)
+        }
+    }
+}
+
+pub fn Canvas.border(c: Canvas, b: Box2, r: f32) -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = []
+    let (x0, x1) = span(b.x - 1.0, b.x + b.w + 1.0, c.w)
+    let (y0, y1) = span(b.y - 1.0, b.y + b.h + 1.0, c.h)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        let level = y > b.y + r && y < b.y + b.h - r
+        for col in x0..x1 {
+            let x = col.to_f32() + 0.5
+            if level && x > b.x + 1.0 && x < b.x + b.w - 1.0 { continue }
+            let d = rounded(x, y, b, r)
+            if d > -0.5 { out.push((row * c.w + col, c.px[row * c.w + col])) }
+        }
+    }
+    out
+}
+
+pub fn Canvas.mend(mut c: Canvas, kept: [(u64, u32)]) { for (i, p) in kept { c.px[i] = p } }
+
+pub fn Canvas.rim(mut c: Canvas, b: Box2, r: f32, rgb: u32, alpha: f32) { c.edge_line(b, r, rgb, alpha, alpha) }
+
+pub fn Canvas.lit_rim(mut c: Canvas, b: Box2, r: f32, rgb: u32, alpha: f32) { c.edge_line(b, r, rgb, alpha * 1.7, alpha * 0.55) }
+
+fn Canvas.edge_line(mut c: Canvas, b: Box2, r: f32, rgb: u32, top: f32, low: f32) {
+    let (x0, x1) = span(b.x, b.x + b.w, c.w)
+    let (y0, y1) = span(b.y, b.y + b.h, c.h)
+    for row in y0..y1 {
+        let y = row.to_f32() + 0.5
+        let strength = top + (low - top) * clamp01((y - b.y) / b.h)
+        let level = y > b.y + r && y < b.y + b.h - r
+        let col = x0
+        while col < x1 {
+            let x = col.to_f32() + 0.5
+            if (level && x > b.x + 2.0 && x < b.x + b.w - 2.0) || (y > b.y + 2.0 && y < b.y + b.h - 2.0 && x > b.x + r && x < b.x + b.w - r) {
+                let jump = if level { b.x + b.w - 2.0 } else { b.x + b.w - r }
+                col = std.num.max(col + 1, jump.to_u64())
+                continue
+            }
+            let d = rounded(x, y, b, r)
+            let line = clamp01(1.0 - (d + 0.5).abs())
+            if line > 0.0 { c.px[row * c.w + col] = over(c.px[row * c.w + col], rgb, line * strength) }
+            col += 1
+        }
+    }
+}
+
+pub fn Canvas.glow_at(mut c: Canvas, side: bool, x: f32, floor: f32, up: bool, reach: f32, rgb: u32, power: f32, b: Box2, r: f32) {
+    if !side { c.glow(x, floor, up, reach, rgb, power, b, r); return }
+    if power < 0.01 || reach < 1.0 { return }
+    let deep = reach * 0.82
+    let (y0, y1) = span(std.num.max(x - reach, b.y), std.num.min(x + reach, b.y + b.h), c.h)
+    let (x0, x1) = if up { span(std.num.max(floor - deep, b.x), floor, c.w) } else { span(floor, std.num.min(floor + deep, b.x + b.w), c.w) }
+    for row in y0..y1 {
+        let py = row.to_f32() + 0.5
+        let u = (py - x) / reach
+        for col in x0..x1 {
+            let px = col.to_f32() + 0.5
+            let away = (px - floor).abs()
+            let v = away / deep
+            let d = (u * u + v * v).sqrt()
+            if d >= 1.0 { continue }
+            let t = 1.0 - d
+            let a = power * 0.78 * t * t * (0.6 + 0.4 * t)
+            if away < 1.7 { a += power * 0.75 * clamp01(1.0 - u.abs() * 1.55) }
+            let i = row * c.w + col
+            c.px[i] = over(c.px[i], rgb, a * clamp01(0.5 - rounded(px, py, b, r)))
+        }
+    }
+}
+
+pub fn Canvas.glow(mut c: Canvas, x: f32, floor: f32, up: bool, reach: f32, rgb: u32, power: f32, b: Box2, r: f32) {
+    if power < 0.01 || reach < 1.0 { return }
+    let tall = reach * 0.82
+    let (x0, x1) = span(if x - reach > b.x { x - reach } else { b.x }, if x + reach < b.x + b.w { x + reach } else { b.x + b.w }, c.w)
+    let (y0, y1) = if up { span(if floor - tall > b.y { floor - tall } else { b.y }, floor, c.h) } else { span(floor, if floor + tall < b.y + b.h { floor + tall } else { b.y + b.h }, c.h) }
+    for row in y0..y1 {
+        let py = row.to_f32() + 0.5
+        let away = (py - floor).abs()
+        let v = away / tall
+        for col in x0..x1 {
+            let px = col.to_f32() + 0.5
+            let u = (px - x) / reach
+            let d = (u * u + v * v).sqrt()
+            if d >= 1.0 { continue }
+            let t = 1.0 - d
+            let a = power * 0.78 * t * t * (0.6 + 0.4 * t)
+            if away < 1.7 { a += power * 0.75 * clamp01(1.0 - u.abs() * 1.55) }
+            let near_corner = px < b.x + r || px > b.x + b.w - r
+            let cover = if near_corner { clamp01(0.5 - rounded(px, py, b, r)) } else { 1.0 }
+            let i = row * c.w + col
+            c.px[i] = over(c.px[i], rgb, a * cover)
+        }
+    }
+}
+
+pub fn Canvas.part(c: Canvas, n: u64, of: u64) -> Canvas {
+    let wide = c.w / of
+    let out = Canvas {}
+    out.reset(wide, c.h)
+    for y in 0..c.h { for x in 0..wide { out.px[y * wide + x] = c.px[y * c.w + n * wide + x] } }
+    out
+}
+
+pub fn softened(from_: Canvas, w: u64, h: u64, dark: u32, amount: f32) -> Canvas {
+    let small = Canvas {}
+    small.reset(w, h)
+    if from_.w < 2 || from_.h < 2 { return small }
+    let scale_w = from_.w.to_f32() / w.to_f32()
+    let scale_h = from_.h.to_f32() / h.to_f32()
+    let s = if scale_w < scale_h { scale_w } else { scale_h }
+    let left = (from_.w.to_f32() - w.to_f32() * s) * 0.5
+    let top = (from_.h.to_f32() - h.to_f32() * s) * 0.5
+    for y in 0..h { for x in 0..w { small.px[y * w + x] = soft(from_, left + x.to_f32() * s, top + y.to_f32() * s) } }
+    for _ in 0..3 { small.smear(1, w, h); small.smear(w, h, w) }
+    for p in mut small.px { p = glazed(vivid(p & 0xFFFFFF, 1.35), dark, amount) }
+    small
+}
+
+fn glazed(rgb: u32, base: u32, amount: f32) -> u32 {
+    let v = blend(rgb, base, amount)
+    let light = (((v >> 16) & 255) * 3 + ((v >> 8) & 255) * 6 + (v & 255)).to_f32() / 10.0
+    if base & 255 < 128 { if light > 74.0 { blend(v, 0x000000, 1.0 - 74.0 / light) } else { v } } else if light < 228.0 { blend(v, 0xFFFFFF, (228.0 - light) / (255.0 - light)) } else { v }
+}
+
+fn Canvas.smear(mut c: Canvas, step: u64, n: u64, lines: u64) {
+    let reach: u64 = 6
+    let skip = if step == 1 { c.w } else { 1 }
+    let line: Vec<u32> = Vec.filled(n, 0)
+    for k in 0..lines {
+        for i in 0..n { line[i] = c.px[k * skip + i * step] }
+        for i in 0..n {
+            let sums: [u32; 3] = [0; 3]
+            for j in 0..reach * 2 + 1 {
+                let at = if i + j < reach { 0 } else { std.num.min(i + j - reach, n - 1) }
+                sums[0] += (line[at] >> 16) & 255
+                sums[1] += (line[at] >> 8) & 255
+                sums[2] += line[at] & 255
+            }
+            let d = (reach * 2 + 1).to_u32()
+            c.px[k * skip + i * step] = 0xFF00_0000 | ((sums[0] / d) << 16) | ((sums[1] / d) << 8) | (sums[2] / d)
+        }
+    }
+}
+
+fn meets(a: Box2, b: Box2) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+fn both(a: Box2, b: Box2) -> Box2 {
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    area(x, y, std.num.max(a.x + a.w, b.x + b.w) - x, std.num.max(a.y + a.h, b.y + b.h) - y)
+}
+
+fn Canvas.flip_part(mut c: Canvas, x0: u64, x1: u64, y0: u64, y1: u64) {
+    if x1 <= x0 { return }
+    for y in y0..y1 { for i in 0..(x1 - x0) / 2 { c.px.swap(y * c.w + x0 + i, y * c.w + x1 - 1 - i) } }
+}
+
+pub fn Canvas.flipped(c: Canvas) -> Canvas { let out = c.clone(); out.flip_part(0, c.w, 0, c.h); out }
+
+pub fn Canvas.mirror(mut c: Canvas) {
+    let kept: Vec<Box2> = []
+    for b in c.upright {
+        let whole = b
+        loop {
+            let i = kept.find_index({ k => meets(k, whole) }) ?? break
+            whole = both(whole, kept[i])
+            let _ = kept.remove(i) catch { _ => break }
+        }
+        kept.push(whole)
+    }
+    c.flip_part(0, c.w, 0, c.h)
+    for b in kept {
+        let (y0, y1) = span(b.y, b.y + b.h, c.h)
+        let (x0, x1) = span(c.w.to_f32() - b.x - b.w, c.w.to_f32() - b.x, c.w)
+        c.flip_part(x0, x1, y0, y1)
+    }
+    c.upright.clear()
+}
+
+test "a mirrored card keeps its words and pictures readable" {
+    let c = Canvas {}
+    c.reset(10, 1)
+    for i in 0..10 { c.px[i] = i.to_u32() }
+    c.upright.push(area(1.0, 0.0, 3.0, 1.0))
+    c.mirror()
+    assert c.px[0] == 9 && c.px[9] == 0
+    assert c.px[6] == 1 && c.px[7] == 2 && c.px[8] == 3
+}
+
+test "light is strongest at the floor of a pane and stays inside it" {
+    let c = Canvas {}
+    c.reset(100, 60)
+    let b = area(10.0, 5.0, 80.0, 50.0)
+    c.slate(b, 8.0, 0x000000, 0x000000, 1.0, .{}, at(0.0, 0.0))
+    c.glow(50.0, 55.0, true, 40.0, 0xFFFFFF, 1.0, b, 8.0)
+    assert (c.px[54 * 100 + 50] & 255) > (c.px[40 * 100 + 50] & 255)
+    assert (c.px[40 * 100 + 50] & 255) > (c.px[26 * 100 + 50] & 255)
+    assert c.px[57 * 100 + 50] == 0
+    assert c.px[30 * 100 + 4] == 0
+}
+
+test "glass keeps the hue of the wallpaper and stays dark or light enough to read on" {
+    let c = Canvas { w: 40, h: 30, px: Vec.filled(1200, 0xFF80_4020) }
+    let dark = softened(c, 16, 9, 0x000000, 0.5)
+    let p = dark.px[70]
+    assert (p >> 16) & 255 > (p >> 8) & 255
+    assert (p >> 8) & 255 > p & 255
+    let white = Canvas { w: 40, h: 30, px: Vec.filled(1200, 0xFFFF_FFFF) }
+    assert (softened(white, 16, 9, 0x000000, 0.5).px[70] & 255) <= 76
+    let black = Canvas { w: 40, h: 30, px: Vec.filled(1200, 0xFF00_0000) }
+    assert (softened(black, 16, 9, 0xFFFFFF, 0.62).px[70] & 255) >= 225
+}
+
+test "a ring turns clockwise from the top" {
+    assert turn(0.0, -1.0) < 0.01
+    assert (turn(1.0, 0.0) - 0.25).abs() < 0.01
+    assert (turn(0.0, 1.0) - 0.5).abs() < 0.01
+    assert (turn(-1.0, 0.0) - 0.75).abs() < 0.01
+    assert (turn(1.0, -1.0) - 0.125).abs() < 0.01
+}

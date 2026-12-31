@@ -1,0 +1,168 @@
+/// What the bar tells by itself: notifications, login codes, screenshots, downloads, drives, power, network, and files dropped on it.
+namespace float.app
+
+fn App.offer(mut a: App, b: float.panel.Bubble, kind: u8, what: str, ms: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.desk_.go = what.clone()
+    a.desk_.go_kind = kind
+    let b = b.clone()
+    b.act = .Day(.Go)
+    a.tell(b, ms)
+}
+
+fn App.go(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let what = a.desk_.go.clone()
+    let kind = a.desk_.go_kind
+    a.shut()
+    match kind {
+        1 => a.open_thing(what)
+        2 => { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide("explorer.exe"), float.win.wide("/select,\"$what\""), 0, 1) }
+        3 => { float.clipboard.put(a.main_window(), what); a.say("The code is copied") }
+        4 => { let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide("mspaint.exe"), float.win.wide("\"$what\""), 0, 1) }
+        _ => {}
+    }
+}
+
+pub fn changed_at(file: str) -> u64 needs { float.win.Win } {
+    let facts: [u8; 36] = [0; 36]
+    if float.win.Win.file_facts(float.win.wide(file), 0, mut facts) == 0 { return 0 }
+    let v: u64 = 0
+    for i in 0..8 { v |= facts[20 + i].to_u64() << (i * 8) }
+    v
+}
+
+fn App.watch_signs(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.second || a.desk_.home.is_empty() { return }
+    if a.look.news {
+        let file = "${a.desk_.home}\\AppData\\Local\\Microsoft\\Windows\\Notifications\\wpndatabase.db"
+        let at = std.num.max(changed_at("$file-wal"), changed_at(file))
+        if at != a.desk_.news_at { a.desk_.news_at = at; a.errands.push(.News { file, away: away() }) }
+    } else { a.desk_.news.clear() }
+    a.mind_popups()
+    if a.beats % 2 != 0 { return }
+    let ears = if a.look.usage { float.signs.users("microphone") } else { [] }
+    let eyes = if a.look.usage { float.signs.users("webcam") } else { [] }
+    if ears.is_empty() != a.desk_.ears.is_empty() || eyes.is_empty() != a.desk_.eyes.is_empty() { a.stale = true }
+    a.desk_.ears = move ears
+    a.desk_.eyes = move eyes
+    if !a.look.changes { return }
+    let folder = "${a.desk_.home}\\Downloads"
+    let at = changed_at(folder)
+    if at != a.desk_.loads_at { a.desk_.loads_at = at; a.errands.push(.Listing(folder)) }
+    let bits = float.win.Win.drives()
+    if a.desk_.drives != 0 && bits != a.desk_.drives {
+        let came = bits & (a.desk_.drives ^ 0xFFFF_FFFF)
+        for i in 0u32..26 { if came >> i & 1 == 1 { let l = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i.to_u64()..i.to_u64() + 1].clone(); a.offer(.{ icon: "\u{E88E}", title: "Drive $l: is ready", button: "Open" }, 1, "$l:\\", 6_000) } }
+    }
+    a.desk_.drives = bits
+}
+
+fn App.power_changed(mut a: App, level: u32, charging: bool, online: bool) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if !a.look.changes || a.beats < 3 { return }
+    if online != a.online { a.tell(.{ icon: float.status.net_icon(online), title: if online { "Connected" } else { "No internet" } }, 3_000) }
+    if a.level == 255 || level == 255 { return }
+    if charging != a.charging { a.tell(.{ icon: float.status.battery_icon(level, charging), title: if charging { "Charging" } else { "On battery" }, body: "$level% left", rgb: if charging { GREEN } else { WHITE }, share: level.to_f32() / 100.0 }, 3_500) } else if !charging && ((level <= 20 && a.level > 20) || (level <= 10 && a.level > 10)) { a.tell(.{ icon: float.status.battery_icon(level, false), title: "Battery is low", body: "$level% left", rgb: RED, share: level.to_f32() / 100.0 }, 8_000) }
+}
+
+fn App.tells_news(a: App) -> bool { a.look.news && !a.second && (if a.look.island { a.look.isle_news } else { a.look.banners }) }
+
+fn App.mind_popups(mut a: App) needs { float.win.Win } {
+    if a.alone || a.second { return }
+    if a.tells_news() && !a.hidden && a.desk_.newest > 0 && a.now >= a.rings_until {
+        if a.popups == 0 || a.beats % 5 == 0 { a.popups = float.tray.popups() }
+        if a.popups != 0 { float.tray.hush_popups(a.popups) }
+    } else if a.popups != 0 { float.tray.free_popups(a.popups); a.popups = 0 }
+}
+
+fn App.take_news(mut a: App, all: [float.panel.Note]) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let first = a.desk_.newest == 0
+    let last = a.desk_.newest
+    a.desk_.news.clear()
+    for n in all {
+        if n.id > a.desk_.newest { a.desk_.newest = n.id }
+        if a.texts.quiet.contains(n.app) || a.desk_.hushed.contains(n.id) { continue }
+        if !a.desk_.seen.contains(n.app) { a.desk_.seen.push(n.app.clone()) }
+        a.desk_.news.push(n.clone())
+        if !a.faces.contains(n.app) { a.faces.insert(n.app.clone(), .{}); a.dock.orders.push(float.icons.Order { key: "face|${n.app}", sources: ["shell:AppsFolder\\${n.app}", n.app.clone()], size: 64 }) }
+        if first || n.id <= last { continue }
+        if n.rings { a.rings_until = a.now + 60_000; a.mind_popups(); continue }
+        let code = float.kept.code_in(n.title, n.body)
+        if !code.is_empty() {
+            a.keep(float.kept.Item { text: code.clone(), at: n.at, code: true })
+            a.offer(.{ icon: "\u{E8D7}", title: code.clone(), body: "Code from ${n.title}", button: "Copy" }, 3, code, 20_000)
+        } else if a.tells_news() { a.tell(.{ face: n.app.clone(), title: n.title.clone(), body: n.body.clone(), button: "Open", act: .Day(.News(a.desk_.news.len() - 1)) }, 7_000) }
+    }
+    a.stale = true
+}
+
+fn App.open_news(mut a: App, i: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if i >= a.desk_.news.len() { return }
+    let n = a.desk_.news[i].clone()
+    a.hush_news(n.id)
+    a.shut()
+    a.open_thing(if n.link.is_empty() { "shell:AppsFolder\\${n.app}" } else { n.link })
+}
+
+fn App.hush_news(mut a: App, id: i64) {
+    if id == 0 { for n in a.desk_.news { a.desk_.hushed.push(n.id) }; a.desk_.news.clear(); return }
+    a.desk_.hushed.push(id)
+    if a.desk_.news.find_index({ n => n.id == id }) is .Some(i) { let _ = a.desk_.news.remove(i) catch { _ => return } }
+}
+
+fn App.take_listing(mut a: App, folder: str, names: [str]) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let done = if a.desk_.listed { float.signs.finished(a.desk_.loads, names) } else { [] }
+    a.desk_.listed = true
+    a.desk_.loads = names.to_vec()
+    if done.is_empty() { return }
+    let file = "$folder\\${done[0]}"
+    let starts = [".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".lnk", ".reg"].find_index({ e => file.lower().ends_with(e) }) is .Some(_)
+    a.offer(.{ icon: "\u{E896}", title: done[0].clone(), body: "Download finished", button: if starts { "Show" } else { "Open" } }, if starts { 2 } else { 1 }, file, 10_000)
+}
+
+pub fn App.drop_files(mut a: App, drop: u64) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let files = float.clips.dropped(drop)
+    float.win.Win.drop_done(drop)
+    if files.is_empty() { return }
+    if a.under_mouse() == .Piece(.Bin) { a.throw_away(files); return }
+    let spot = a.under_mouse()
+    if spot is .App(i) && i < a.dock.items.len() && !a.dock.items[i].pin.path.is_empty() && !can_start(files[0]) {
+        let words = ""
+        for f in files { words.push("\"$f\" ") }
+        let _ = float.win.Win.open_program(a.main_window(), float.win.wide("open"), float.win.wide(a.dock.items[i].pin.path), float.win.wide(words), 0, 1)
+        a.dock.items[i].launched = a.now
+        return
+    }
+    if spot is .App(_) && can_start(files[0]) {
+        for f in files {
+            if !can_start(f) { continue }
+            let link = f.lower().ends_with(".lnk")
+            let (path, app) = if link { float.shell.link(f) } else { (f.clone(), "") }
+            let name = float.desk.file_name(f)
+            a.dock.add_pin(float.dock.Pin { name: name[0..name.len() - 4].clone(), link: if link { f.clone() } else { "" }, path, app })
+        }
+        a.changed = true
+        a.stale = true
+        return
+    }
+    a.keep(float.kept.Item { kind: .Files, text: float.clips.joined(files), at: minutes_now(), pinned: true })
+    a.offer(.{ icon: "\u{E8A5}", title: if files.len() == 1 { float.desk.file_name(files[0]) } else { "${files.len()} files" }, body: "Waits under Copied, drag it out when you need it" }, 0, "", 4_000)
+}
+
+fn can_start(file: str) -> bool { file.lower().ends_with(".exe") || file.lower().ends_with(".lnk") }
+
+fn App.pull_out(mut a: App) -> bool needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.pressed != .Page || float.win.Win.key_down(1) >= 0 { return false }
+    if (a.mouse.x - a.grab.x.to_f32()).abs() < 9.0 && (a.mouse.y - a.grab.y.to_f32()).abs() < 9.0 { return false }
+    let .Some(h) = a.over_hit else { return false }
+    if h >= a.live.page.hits.len() { return false }
+    if a.live.page.hits[h].act is .Bring(hwnd) { a.shut(); float.desk.bring(hwnd); if float.win.Win.is_large(hwnd) != 0 { let _ = float.win.Win.show_soon(hwnd, 9) }; a.moving = hwnd; return true }
+    let i = match a.live.page.hits[h].act { .Clip(.Pick(i)) => i, .Clip(.Use(i)) => i, _ => return false }
+    let .Some(j) = a.kept_at(i) else { return false }
+    let one = a.desk_.kept[j].clone()
+    let files: Vec<str> = match one.kind { .Picture => [one.file.clone()], .Files => { let out: Vec<str> = []; for f in one.text.split("\n") { out.push(f.clone()) }; out }, _ => return false }
+    a.pressed = .Nothing
+    let _ = float.win.Win.release_capture()
+    float.signs.drag(a.main_window(), files)
+    true
+}
+
+fn from_snipper(path: str) -> bool { let n = float.desk.file_name(path).lower(); ["screenclippinghost.exe", "snippingtool.exe", "sharex.exe", "lightshot.exe", "greenshot.exe", "flameshot.exe"].find_index({ s => s == n }) is .Some(_) }

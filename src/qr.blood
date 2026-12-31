@@ -1,0 +1,211 @@
+/// QR codes: bytes at the lowest correction level, up to version 20, with the best of the eight masks.
+namespace float.qr
+
+pub struct Code { side: u64, dark: Vec<bool> }
+
+const TOTAL: [u64; 20] = [26, 44, 70, 100, 134, 172, 196, 242, 292, 346, 404, 466, 532, 581, 655, 733, 815, 901, 991, 1085]
+const CHECK: [u64; 20] = [7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28]
+const BLOCKS: [u64; 20] = [1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8]
+
+fn times(a: u32, b: u32) -> u32 {
+    let z: u32 = 0
+    for i in 0u32..8 { z = ((z << 1) ^ ((z >> 7) * 0x11D)) ^ (((b >> (7 - i)) & 1) * a) }
+    z & 255
+}
+
+fn remainder(data: [u8], n: u64) -> Vec<u8> {
+    let poly: Vec<u32> = Vec.filled(n, 0)
+    poly[n - 1] = 1
+    let root: u32 = 1
+    for _ in 0..n {
+        for j in 0..n { poly[j] = times(poly[j], root); if j + 1 < n { poly[j] ^= poly[j + 1] } }
+        root = times(root, 2)
+    }
+    let out: Vec<u32> = Vec.filled(n, 0)
+    for b in data {
+        let f = b.to_u32() ^ out[0]
+        for j in 0..n - 1 { out[j] = out[j + 1] }
+        out[n - 1] = 0
+        for j in 0..n { out[j] ^= times(poly[j], f) }
+    }
+    let r: Vec<u8> = []
+    for v in out { r.push(v.to_u8()) }
+    r
+}
+
+fn put(mut bits: Vec<bool>, v: u64, n: u64) { for i in 0..n { bits.push((v >> (n - 1 - i)) & 1 == 1) } }
+
+fn stream(data: [u8], version: u64) -> Vec<u8> {
+    let room = TOTAL[version - 1] - CHECK[version - 1] * BLOCKS[version - 1]
+    let bits: Vec<bool> = []
+    put(mut bits, 4, 4)
+    put(mut bits, data.len(), if version < 10 { 8 } else { 16 })
+    for b in data { put(mut bits, b.to_u64(), 8) }
+    put(mut bits, 0, std.num.min(4, room * 8 - bits.len()))
+    put(mut bits, 0, (8 - bits.len() % 8) % 8)
+    let words: Vec<u8> = []
+    for i in 0..bits.len() / 8 {
+        let v: u32 = 0
+        for j in 0..8 { v = (v << 1) | (if bits[i * 8 + j] { 1 } else { 0 }) }
+        words.push(v.to_u8())
+    }
+    let turn = false
+    while words.len() < room { words.push(if turn { 0x11 } else { 0xEC }); turn = !turn }
+    let blocks = BLOCKS[version - 1]
+    let check = CHECK[version - 1]
+    let short = blocks - room % blocks
+    let parts: Vec<Vec<u8>> = []
+    let ends: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    for b in 0..blocks {
+        let n = room / blocks + (if b < short { 0 } else { 1 })
+        let part = words.view_of()[at..at + n].to_vec()
+        ends.push(remainder(part, check))
+        parts.push(part)
+        at += n
+    }
+    let out: Vec<u8> = []
+    for i in 0..room / blocks + 1 { for p in parts { if i < p.len() { out.push(p[i]) } } }
+    for i in 0..check { for e in ends { out.push(e[i]) } }
+    out
+}
+
+struct Grid { side: u64, dark: Vec<bool>, fixed: Vec<bool> }
+
+fn Grid.set(mut g: Grid, x: u64, y: u64, on: bool) { g.dark[y * g.side + x] = on; g.fixed[y * g.side + x] = true }
+
+fn far(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+fn centres(version: u64) -> Vec<u64> {
+    if version == 1 { return [] }
+    let n = version / 7 + 2
+    let step = (version * 8 + n * 3 + 5) / (n * 4 - 4) * 2
+    let out: Vec<u64> = Vec.filled(n, 6)
+    for i in 0..n - 1 { out[n - 1 - i] = version * 4 + 10 - i * step }
+    out
+}
+
+fn frame(version: u64) -> Grid {
+    let side = version * 4 + 17
+    let g = Grid { side, dark: Vec.filled(side * side, false), fixed: Vec.filled(side * side, false) }
+    for i in 0..side { g.set(6, i, i % 2 == 0); g.set(i, 6, i % 2 == 0) }
+    for (cx, cy) in [(3u64, 3u64), (side - 4, 3), (3, side - 4)] {
+        for y in 0..side { for x in 0..side {
+            let d = std.num.max(far(x, cx), far(y, cy))
+            if d <= 4 { g.set(x, y, d != 2 && d != 4) }
+        } }
+    }
+    let all = centres(version)
+    for i in 0..all.len() { for j in 0..all.len() {
+        if (i == 0 && j == 0) || (i == 0 && j == all.len() - 1) || (i == all.len() - 1 && j == 0) { continue }
+        for dy in 0..5 { for dx in 0..5 { g.set(all[i] + dx - 2, all[j] + dy - 2, std.num.max(far(dx, 2), far(dy, 2)) != 1) } }
+    } }
+    if version >= 7 {
+        let r = version
+        for _ in 0..12 { r = (r << 1) ^ ((r >> 11) * 0x1F25) }
+        let v = (version << 12) | r
+        for i in 0..18 { let on = (v >> i) & 1 == 1; g.set(side - 11 + i % 3, i / 3, on); g.set(i / 3, side - 11 + i % 3, on) }
+    }
+    g
+}
+
+fn Grid.sign(mut g: Grid, mask: u64) {
+    let v = 8 | mask
+    let r = v
+    for _ in 0..10 { r = (r << 1) ^ ((r >> 9) * 0x537) }
+    let bits = ((v << 10) | r) ^ 0x5412
+    for i in 0..6 { g.set(8, i, (bits >> i) & 1 == 1) }
+    g.set(8, 7, (bits >> 6) & 1 == 1)
+    g.set(8, 8, (bits >> 7) & 1 == 1)
+    g.set(7, 8, (bits >> 8) & 1 == 1)
+    for i in 9..15 { g.set(14 - i, 8, (bits >> i) & 1 == 1) }
+    for i in 0..8 { g.set(g.side - 1 - i, 8, (bits >> i) & 1 == 1) }
+    for i in 8..15 { g.set(8, g.side + i - 15, (bits >> i) & 1 == 1) }
+    g.set(8, g.side - 8, true)
+}
+
+fn flips(mask: u64, x: u64, y: u64) -> bool {
+    match mask {
+        0 => (x + y) % 2 == 0
+        1 => y % 2 == 0
+        2 => x % 3 == 0
+        3 => (x + y) % 3 == 0
+        4 => (x / 3 + y / 2) % 2 == 0
+        5 => x * y % 2 + x * y % 3 == 0
+        6 => (x * y % 2 + x * y % 3) % 2 == 0
+        _ => ((x + y) % 2 + x * y % 3) % 2 == 0
+    }
+}
+
+fn Grid.fill(mut g: Grid, words: [u8], mask: u64) {
+    let i: u64 = 0
+    let right = g.side - 1
+    loop {
+        if right == 6 { right = 5 }
+        for n in 0..g.side {
+            for j in 0..2 {
+                let x = right - j
+                let up = (right + 1) & 2 == 0
+                let y = if up { g.side - 1 - n } else { n }
+                if g.fixed[y * g.side + x] { continue }
+                let bit = i < words.len() * 8 && (words[i / 8] >> (7 - i % 8).to_u8()) & 1 == 1
+                g.dark[y * g.side + x] = bit != flips(mask, x, y)
+                i += 1
+            }
+        }
+        if right < 2 { break }
+        right -= 2
+    }
+}
+
+fn Grid.cost(g: Grid) -> u64 {
+    let total: u64 = 0
+    let on: u64 = 0
+    for turned in [false, true] {
+        for a in 0..g.side {
+            let same: u64 = 0
+            let last = false
+            for b in 0..g.side {
+                let v = if turned { g.dark[b * g.side + a] } else { g.dark[a * g.side + b] }
+                if b > 0 && v == last { same += 1; if same == 5 { total += 3 } else if same > 5 { total += 1 } } else { same = 1 }
+                last = v
+                if v && !turned { on += 1 }
+            }
+        }
+    }
+    for y in 0..g.side - 1 { for x in 0..g.side - 1 { let v = g.dark[y * g.side + x]; if v == g.dark[y * g.side + x + 1] && v == g.dark[(y + 1) * g.side + x] && v == g.dark[(y + 1) * g.side + x + 1] { total += 3 } } }
+    total + far(on * 20, g.side * g.side * 10) / (g.side * g.side) * 10
+}
+
+pub fn make(text: str) -> Option<Code> {
+    let data = std.bytes.of_str(text)
+    let version: u64 = 0
+    for v in 1..21 { if data.len() * 8 + 4 + (if v < 10 { 8 } else { 16 }) <= (TOTAL[v - 1] - CHECK[v - 1] * BLOCKS[v - 1]) * 8 { version = v; break } }
+    if version == 0 || data.is_empty() { return .None }
+    let words = stream(data, version)
+    let best: Option<Grid> = .None
+    let least: u64 = 0xFFFF_FFFF
+    for mask in 0..8 {
+        let g = frame(version)
+        g.sign(mask)
+        g.fill(words, mask)
+        let c = g.cost()
+        if c < least { least = c; best = .Some(g) }
+    }
+    if best is .Some(g) { .Some(Code { side: g.side, dark: g.dark.clone() }) } else { .None }
+}
+
+test "check bytes match the example in the standard" {
+    let r = remainder([0x10, 0x20, 0x0C, 0x56, 0x61, 0x80, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11, 0xEC, 0x11], 10)
+    assert r[0] == 0xA5
+    assert r[1] == 0x24
+    assert r[9] == 0x55
+}
+
+test "the size grows with the text and stops at the largest" {
+    let a = make("hello") ?? Code { side: 0, dark: [] }
+    assert a.side == 21
+    let b = make("x".repeat(300)) ?? Code { side: 0, dark: [] }
+    assert b.side > 50
+    assert make("x".repeat(3000)) is .None
+}
