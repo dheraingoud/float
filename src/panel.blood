@@ -33,7 +33,7 @@ test "the accent stays readable on dark and on light" {
 pub enum Deep { None, Sound, Wifi, Blue, Power, Off }
 
 @derive(Copy, Eq)
-pub enum StartAct { Back, Pin, Bar, Admin, Where, Uninstall, Apart, Rename, Folder(u64), Place(u8), Letter(u8), Powers, Open }
+pub enum StartAct { Back, Pin, Bar, Admin, Where, Uninstall, Apart, Rename, Folder(u64), Place(u8), Letter(u8), Powers, Still, Open }
 
 @derive(Copy, Eq)
 pub enum Act { Bring(u64), Close(u64), Open, Pin, Unpin, CloseAll, Stay, Windows, Quit, Volume, Bright, Mute, Blend, Tile(u64), Deep(Deep), Row(u64), Voice(u64), Hush(u64), Eject(u64), Choose(u64), Quiet(u64), Begin(StartAct), Crew(CrewAct), Jump(u64), Conceal, Run(u8), Tool(u64), Own(u8), Task(u64), Lamp(u64), Guest(u64), Host(u64), Ask(AskAct), Icon, Reveal(u64), Wall(u64), End(u64), Gauge(GaugeAct), Day(DayAct), Clip(ClipAct), Edit, Done, Preset(u64), Section(u8), Set(float.prefs.Field, f32), Range(float.prefs.Field), Take(float.layout.Piece), Found(u64), Power(u8), Write(float.prefs.Field), Play, Next, Back, Seek, Isle(u8) }
@@ -44,7 +44,7 @@ pub struct Hit { place: float.paint.Box2, act: Act, round: f32 = 8.0, inner: boo
 @derive(Copy)
 pub struct Glass { thumb: u64, place: float.paint.Box2 }
 
-pub struct Page { canvas: float.paint.Canvas = .{}, w: f32 = 0.0, h: f32 = 0.0, hits: Vec<Hit> = [], glasses: Vec<Glass> = [], inner: float.paint.Canvas = .{}, window: float.paint.Box2 = float.paint.Box2 { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, tall: f32 = 0.0, shift: f32 = 0.0 }
+pub struct Page { canvas: float.paint.Canvas = .{}, w: f32 = 0.0, h: f32 = 0.0, hits: Vec<Hit> = [], glasses: Vec<Glass> = [], inner: float.paint.Canvas = .{}, window: float.paint.Box2 = float.paint.Box2 { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, tall: f32 = 0.0, shift: f32 = 0.0, lid: float.paint.Canvas = .{}, lid_at: float.paint.Box2 = float.paint.Box2 { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, lid_from: u64 = 0 }
 
 @derive(Copy)
 pub struct Preview { hwnd: u64, thumb: u64, w: f32, h: f32 }
@@ -64,6 +64,15 @@ pub fn Page.nest(mut p: Page, move q: Page, window: float.paint.Box2) {
     std.mem.swap(mut p.inner, mut q.canvas)
 }
 
+pub fn Page.cover(mut p: Page, move q: Page, x: f32, y: f32, close: Act) {
+    p.hits.push(Hit { place: float.paint.area(0.0, 0.0, p.w, p.h), act: close, round: 0.0 })
+    p.lid_from = p.hits.len()
+    p.lid_at = float.paint.area(x, y, q.w, q.h)
+    p.hits.push(Hit { place: p.lid_at, act: .Begin(.Still), round: 0.0 })
+    for h in q.hits { p.hits.push(Hit { place: float.paint.area(h.place.x + x, h.place.y + y, h.place.w, h.place.h), act: h.act, round: h.round }) }
+    std.mem.swap(mut p.lid, mut q.canvas)
+}
+
 pub fn Page.crop(mut p: Page, h: f32, k: f32) {
     p.h = h
     p.canvas.h = std.num.min((h * k).ceil().to_u64(), p.canvas.h)
@@ -79,6 +88,17 @@ pub fn Page.at(p: Page, x: f32, y: f32) -> Option<u64> {
         if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h { found = .Some(i) }
     }
     found
+}
+
+test "a card on top takes the clicks, and a click beside it closes it" {
+    let p = blank(200.0, 200.0, 1.0)
+    p.hits.push(Hit { place: float.paint.area(0.0, 0.0, 200.0, 200.0), act: .Edit })
+    let q = blank(80.0, 60.0, 1.0)
+    q.hits.push(Hit { place: float.paint.area(6.0, 6.0, 68.0, 40.0), act: .Power(1) })
+    p.cover(move q, 100.0, 100.0, .Begin(.Powers))
+    assert p.hits[p.at(120.0, 120.0) ?? 0].act == .Power(1)
+    assert p.hits[p.at(102.0, 102.0) ?? 0].act == .Begin(.Still)
+    assert p.hits[p.at(20.0, 20.0) ?? 0].act == .Begin(.Powers)
 }
 
 test "what is scrolled away cannot be pressed" {

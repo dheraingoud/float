@@ -119,7 +119,7 @@ Press <kbd>Win</kbd> and type. Search finds apps, settings, files, games, Window
 - units and dates
 - short commands: `lock`, `sleep`, `restart`, `off`, `dark`, `mute`, `colour`, `shot`, `kept`, `settings`, `focus`, `bin`
 
-Start holds pins, folders, recent files and all apps. If you prefer the Windows Start menu, switch **Start opens** to **Windows' own**.
+Start holds pins, folders, recent files and all apps. The power button at the bottom opens a card with **Lock**, **Sign out**, **Sleep**, **Hibernate**, **Restart** and **Shut down**. One click does it, and the arrow keys and <kbd>Enter</kbd> work too. Hibernate is there when Windows has it switched on. If you prefer the Windows Start menu, switch **Start opens** to **Windows' own**.
 
 ## Your day
 

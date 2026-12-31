@@ -62,6 +62,8 @@ pub shareable extern service Call {
     @indirect fn date_write(at: u64, form: u64, when_: f64, @ptr mut out: [u16], room: i32, place: u64, mut status: i32) -> i32
     @indirect fn date_shut(at: u64, form: u64)
     @indirect fn power_get(at: u64, mut mode: Guid) -> u32
+    @indirect fn suspend(at: u64, deep: u8, force: u8, no_wake: u8) -> u8
+    @indirect fn yes(at: u64) -> u8
     @indirect fn power_set(at: u64, mode: Guid) -> u32
     @indirect fn value(at: u64, me: u64, key: Key, mut out: Variant) -> i32
 }

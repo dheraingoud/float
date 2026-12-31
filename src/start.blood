@@ -32,6 +32,7 @@ pub struct Start {
     asked: bool = false
     armed: u8 = 0
     powers: bool = false
+    sleeps_deep: bool = false
     walked: bool = false
     across: u64 = 6
     list: bool = false
@@ -225,6 +226,11 @@ pub fn Start.page(s: Start, hello: str, who: str, faces: Map<str, float.paint.Ca
     if empty && s.inside is .None { s.rail(mut p, window, wide, ink, mut t, k) }
     s.foot(mut p, wide, tall, hello, who, ink, mut t, k)
     if subject is .Some(c) { s.side(mut p, c, wide, tall, faces, renaming, ink, mut t, k) } else if !empty { s.plain_side(mut p, wide, tall, ink, mut t, k) }
+    if s.powers && empty {
+        let q = s.ways_out(ink, mut t, k)
+        let (x, y) = (wide - 14.0 - q.w, tall - 62.0 - q.h)
+        p.cover(move q, x, y, .Begin(.Powers))
+    }
     p
 }
 
@@ -286,6 +292,49 @@ fn Start.rail(s: Start, mut p: float.panel.Page, window: float.paint.Box2, wide:
     }
 }
 
+pub fn Start.leaving(s: Start) -> Vec<u8> { if s.sleeps_deep { [0, 5, 1, 4, 2, 3] } else { [0, 5, 1, 2, 3] } }
+
+pub fn Start.next_leaving(mut s: Start, down: bool) -> u8 {
+    let all = s.leaving()
+    let n = all.len()
+    let at = if s.armed == 0 { if down { n - 1 } else { 0 } } else { all.find_index({ x => x + 1 == s.armed }) ?? 0 }
+    let to = if down { (at + 1) % n } else { (at + n - 1) % n }
+    s.armed = all[to] + 1
+    all[to]
+}
+
+test "the arrows walk through the ways to leave, around the ends" {
+    let s = Start {}
+    assert s.next_leaving(true) == 0 && s.next_leaving(true) == 5 && s.next_leaving(false) == 0 && s.next_leaving(false) == 3
+    s.armed = 0
+    assert s.next_leaving(false) == 3
+    assert !s.leaving().contains(4)
+    s.sleeps_deep = true
+    assert s.leaving().contains(4)
+}
+
+fn way_out(n: u8) -> (str, str) {
+    match n { 0 => ("\u{E72E}", "Lock"), 1 => ("\u{E708}", "Sleep"), 2 => ("\u{E777}", "Restart"), 4 => ("\u{E823}", "Hibernate"), 5 => ("\u{F3B1}", "Sign out"), _ => ("\u{E7E8}", "Shut down") }
+}
+
+fn Start.ways_out(s: Start, ink: float.panel.Ink, mut t: float.text.Type, k: f32) -> float.panel.Page needs { float.win.Win } {
+    let all = s.leaving()
+    let wide: f32 = 200.0
+    let q = float.panel.blank(wide, 12.0 + all.len().to_f32() * 40.0 + 18.0, k)
+    let y: f32 = 6.0
+    for n in all {
+        if n == 1 || n == 2 { q.canvas.fill(float.paint.area(18.0 * k, ((y + 4.0) * k).floor(), (wide - 36.0) * k, 1.0), 0.0, ink.text, 0.1); y += 9.0 }
+        let (icon, name) = way_out(n)
+        let on = s.armed == n + 1
+        if on { q.canvas.fill(float.paint.area(6.0 * k, y * k, (wide - 12.0) * k, 40.0 * k), 10.0 * k, ink.accent, 0.26) }
+        float.panel.middle(mut q, .Icon, 27.0, y + 26.0, 24.0, icon, if on { ink.accent } else { ink.text }, 0.95, mut t, k)
+        let _ = t.draw(mut q.canvas, .Body, 50.0 * k, (y + 25.0) * k, (wide - 60.0) * k, name, ink.text, 1.0)
+        q.hits.push(float.panel.Hit { place: float.paint.area(6.0, y, wide - 12.0, 40.0), act: .Power(n), round: 10.0 })
+        y += 40.0
+    }
+    q
+}
+
 fn Start.foot(s: Start, mut p: float.panel.Page, wide: f32, tall: f32, hello: str, who: str, ink: float.panel.Ink, mut t: float.text.Type, k: f32) needs { float.win.Win } {
     let y = tall - 54.0
     p.canvas.fill(float.paint.area(18.0 * k, ((y - 8.0) * k).floor(), (wide - 36.0) * k, 1.0), 0.0, ink.text, 0.07)
@@ -300,28 +349,12 @@ fn Start.foot(s: Start, mut p: float.panel.Page, wide: f32, tall: f32, hello: st
         }
         return
     }
-    if s.powers {
-        let names: [(str, str); 3] = [("\u{E708}", "Sleep"), ("\u{E777}", "Restart"), ("\u{E7E8}", "Shut down")]
-        float.panel.corner(mut p, 18.0, y + 3.0, "\u{E72B}", .Begin(.Powers), ink, mut t, k)
-        let w = (wide - 36.0 - 40.0) / 3.0
-        for i in 0..3 {
-            let x = 58.0 + i.to_f32() * w
-            let armed = s.armed == i.to_u8() + 2
-            p.canvas.fill(float.paint.area(x * k, (y + 1.0) * k, (w - 6.0) * k, 36.0 * k), 11.0 * k, if armed { ink.accent } else { ink.text }, if armed { 1.0 } else { 0.1 })
-            let words = t.width(.Strong, names[i].1) / k + 26.0
-            let at = x + (w - 6.0 - words) * 0.5
-            let rgb = if armed { ink.fill_text } else { ink.text }
-            let _ = t.draw(mut p.canvas, .Icon, at * k, (y + 25.5) * k, 24.0 * k, names[i].0, rgb, 1.0)
-            let _ = t.draw(mut p.canvas, .Strong, (at + 26.0) * k, (y + 24.0) * k, w * k, names[i].1, rgb, 1.0)
-            p.hits.push(float.panel.Hit { place: float.paint.area(x, y + 1.0, w - 6.0, 36.0), act: .Power(i.to_u8() + 1), round: 11.0 })
-        }
-        return
-    }
     let first = if who.is_empty() { "F" } else { let out = ""; for c in who.upper().chars() { std.text.push_char(mut out, c); break }; out }
     p.canvas.fill(float.paint.area(20.0 * k, (y + 3.0) * k, 32.0 * k, 32.0 * k), 11.0 * k, ink.accent, 1.0)
     float.panel.middle(mut p, .Strong, 36.0, y + 24.0, 30.0, first, ink.fill_text, 1.0, mut t, k)
     let _ = t.draw(mut p.canvas, .Strong, 62.0 * k, (y + 24.0) * k, (wide - 62.0 - 210.0) * k, hello, ink.text, 1.0)
     let ends: [(str, float.panel.Act); 5] = [("\u{E8A5}", .Begin(.Place(0))), ("\u{E896}", .Begin(.Place(1))), ("\u{E713}", .Edit), ("\u{E72E}", .Power(0)), ("\u{E7E8}", .Begin(.Powers))]
+    if s.powers { p.canvas.fill(float.paint.area((wide - 18.0 - 38.0) * k, (y + 3.0) * k, 34.0 * k, 34.0 * k), 11.0 * k, ink.accent, 0.3) }
     for i in 0..5 { let (icon, act) = ends[i].clone(); float.panel.corner(mut p, wide - 18.0 - (5 - i).to_f32() * 38.0, y + 3.0, icon, act, ink, mut t, k) }
 }
 

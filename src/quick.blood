@@ -35,6 +35,16 @@ fn power_call(name: str) -> u64 needs { float.win.Win } {
     float.win.Win.address(float.win.Win.library(float.win.wide("powrprof.dll")), bytes)
 }
 
+fn hibernates() -> bool needs { float.shell.Call, float.win.Win } {
+    let at = power_call("IsPwrHibernateAllowed")
+    at != 0 && float.shell.Call.yes(at) != 0
+}
+
+pub fn suspend(deep: bool) needs { float.shell.Call, float.win.Win } {
+    let at = power_call("SetSuspendState")
+    if at != 0 { let _ = float.shell.Call.suspend(at, if deep { 1 } else { 0 }, 0, 0) }
+}
+
 fn App.drop_voices(mut a: App) needs { float.shell.Ole, float.shell.Call } {
     for v in a.voices { float.shell.drop_(v.knob) }
     a.voices.clear()

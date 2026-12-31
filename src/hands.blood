@@ -177,7 +177,7 @@ fn App.act_words(a: App, act: float.panel.Act) -> str {
         .Write(f) => "${a.row_words(f, 0.0)} ${a.texts.get(f)}"
         .Take(p) => "Put ${p.name()} on the bar with the mouse"
         .Found(i) => if a.start.chosen(i) is .Some(f) { f.name.clone() } else { "" }
-        .Power(n) => match n { 0 => "Lock", 1 => "Sleep", 2 => "Restart", _ => "Shut down" }
+        .Power(n) => match n { 0 => "Lock", 1 => "Sleep", 2 => "Restart", 4 => "Hibernate", 5 => "Sign out", _ => "Shut down" }
         .End(n) => if n < a.load.top.len() { "End ${a.load.top[n].name}" } else { "" }
         .Jump(n) => if n < a.jumps.len() { float.desk.file_name(a.jumps[n]) } else { "" }
         .Edit => "Settings"

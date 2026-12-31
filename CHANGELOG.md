@@ -2,6 +2,8 @@
 
 ## Next
 
+- The power button in Start opens a card with Lock, Sign out, Sleep, Hibernate, Restart and Shut down
+- Sleep really sleeps on PCs that can also hibernate
 - About Float begins with your version, and Update now puts a new one in at once
 - Every copy of Float updates itself, also one that was never installed
 

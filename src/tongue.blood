@@ -242,6 +242,8 @@ Tool|Werkzeug|Herramienta|Outil|Ferramenta|टूल|ツール|工具|أداة|�
 Command|Befehl|Orden|Commande|Comando|आदेश|コマンド|命令|أمر|פקודה
 Lock|Sperren|Bloquear|Verrouiller|Bloquear|लॉक|ロック|锁定|قفل|נעילה
 Sleep|Energie sparen|Suspender|Veille|Suspender|स्लीप|スリープ|睡眠|سكون|שינה
+Hibernate|Ruhezustand|Hibernar|Veille prolongée|Hibernar|हाइबरनेट|休止状態|休眠|إسبات|מצב שינה עמוקה
+Sign out|Abmelden|Cerrar sesión|Se déconnecter|Sair|साइन आउट|サインアウト|注销|تسجيل الخروج|יציאה
 Restart|Neu starten|Reiniciar|Redémarrer|Reiniciar|फिर शुरू|再起動|重启|إعادة التشغيل|הפעלה מחדש
 Shut down|Herunterfahren|Apagar|Éteindre|Desligar|बंद करें|シャットダウン|关机|إيقاف التشغيل|כיבוי
 Pin to Start|An Start anheften|Fijar a Inicio|Épingler à Démarrer|Fixar em Iniciar|स्टार्ट पर पिन करें|スタートにピン留め|固定到开始|تثبيت في ابدأ|הצמדה להתחל

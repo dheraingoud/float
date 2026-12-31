@@ -10,7 +10,7 @@ const MARGIN: f32 = 40.0
 const LEVEL_MS: u64 = 1_500
 
 @derive(Copy)
-pub struct Sheet { x: motion.Value = REST, y: motion.Value = REST, w: motion.Value = REST, h: motion.Value = REST, rise: motion.Value = REST, ready: bool = false, stale: bool = false, slid: bool = false, moved: bool = false }
+pub struct Sheet { x: motion.Value = REST, y: motion.Value = REST, w: motion.Value = REST, h: motion.Value = REST, rise: motion.Value = REST, ready: bool = false, stale: bool = false, slid: bool = false, moved: bool = false, lid: motion.Value = REST }
 
 @derive(Copy)
 pub struct Level { until: u64 = 0, rise: motion.Value = REST, fill: motion.Value = REST, x: motion.Value = REST }
@@ -90,6 +90,7 @@ fn App.step_sheet(mut a: App, dt: f32) -> bool needs { float.win.Win } {
     let sliding = go(mut a.slip, FOLLOW, dt)
     a.live.page.shift = a.slip.x
     if sliding { a.sheet.slid = true }
+    if a.live.page.lid.w == 0 { a.sheet.lid = REST } else { a.sheet.lid.to = 1.0; if go(mut a.sheet.lid, HINT, dt) { a.sheet.slid = true } }
     a.sheet.moved = go(mut a.sheet.rise, if there { RISE } else { SINK }, dt)
     if !there && a.sheet.ready && a.sheet.rise.x < 0.02 {
         a.sheet = .{}
@@ -162,14 +163,18 @@ fn App.draw_sheet(mut a: App) needs { float.win.Win } {
     if whole { a.sheet.stale = false; a.paint_base(b, left, top) }
     if whole || a.sheet.slid {
         a.sheet.slid = false
+        let lidded = a.live.page.lid.w > 0
+        if lidded { a.hovered_out = true }
         let nested = a.live.page.inner.w > 0
         let first = if nested && !whole { (b.y + a.live.page.window.y * k).to_u64() } else { 0 }
         let past = if nested && !whole { (b.y + (a.live.page.window.y + a.live.page.window.h) * k + 1.0).to_u64() } else { a.ground.h }
         a.views[SHEET].frame.take_rows(a.ground, if a.hovered_out { 0 } else { first }, if a.hovered_out { a.ground.h } else { past })
         a.hovered_out = false
-        a.paint_hover(b)
+        let above = lidded && a.over_hit is .Some(h) && h >= a.live.page.lid_from
+        if !above { a.paint_hover(b) }
         a.views[SHEET].stamp_inner(a.live.page, b, a.live.fade.x, k)
         a.draw_thumb(b)
+        if lidded { a.draw_lid(b); if above { a.paint_hover(b) } }
         a.views[SHEET].fresh = true
     }
     let away = (1.0 - a.sheet.rise.x) * LIFT * k
@@ -182,6 +187,20 @@ fn App.draw_sheet(mut a: App) needs { float.win.Win } {
     a.views[SHEET].present_faint(seen)
     a.show_view(SHEET)
     a.set_glass(pad, seen)
+}
+
+fn App.draw_lid(mut a: App, b: float.paint.Box2) {
+    let k = a.k()
+    let ink = a.ink()
+    let o = float.paint.ease(0.0, 0.3, a.sheet.lid.x)
+    let p = a.live.page.lid_at
+    let at = float.paint.area((b.x + p.x * k).floor(), (b.y + (p.y + (1.0 - a.sheet.lid.x) * 14.0) * k).floor(), p.w * k, p.h * k)
+    a.views[SHEET].frame.shadow(float.paint.area(at.x, at.y + 5.0 * k, at.w, at.h), 14.0 * k, 18.0 * k, 0.34 * o)
+    a.views[SHEET].frame.fill(at, 14.0 * k, ink.low, 0.97 * o)
+    a.views[SHEET].frame.fill(at, 14.0 * k, ink.high, 0.5 * o)
+    a.views[SHEET].frame.fill(at, 14.0 * k, ink.text, 0.05 * o)
+    a.views[SHEET].frame.lit_rim(at, 14.0 * k, ink.rim, ink.rim_power * o)
+    a.views[SHEET].frame.stamp_in(a.live.page.lid, at.x.to_i64(), at.y.to_i64(), o, at)
 }
 
 fn App.paint_base(mut a: App, b: float.paint.Box2, left: f32, top: f32) {

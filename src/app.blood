@@ -2121,6 +2121,11 @@ pub fn App.key_down(mut a: App, vk: u32) needs { float.win.Win, float.shell.Ole,
     if a.edit { if a.writing is .Some(_) { if vk == 13 || vk == 27 { a.stop_writing(); a.focus_on(SHEET) } } else { let _ = a.hand_key(vk) }; return }
     if a.writing is .Some(_) { if vk == 13 { a.add_line() } else if vk == 27 { a.stop_writing() }; return }
     if a.hand != 0 && a.open != .Piece(.Start) && a.open != .Piece(.Ask) && a.open != .Kept && a.hand_key(vk) { return }
+    if a.open == .Piece(.Start) && a.start.powers && a.start.query.is_empty() {
+        if vk == 27 { a.start_act(.Powers) } else if vk == 38 || vk == 40 { let n = a.start.next_leaving(vk == 40); a.speak(a.act_words(.Power(n))); a.page_stale = true } else if vk == 13 && a.start.armed != 0 { a.power(a.start.armed - 1) }
+        a.stale = true
+        return
+    }
     if vk == 27 && a.open == .Piece(.Start) && (a.start.menu is .Some(_) || a.start.inside is .Some(_)) { a.start_act(.Back); return }
     if vk == 27 { a.shut(); return }
     if a.open == .Kept { a.kept_key(vk); return }
@@ -2154,11 +2159,14 @@ fn App.run_hidden(a: App, program: str, words: str) needs { float.win.Win } { le
 
 fn App.power(mut a: App, n: u8) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
     if n == 0 { a.shut(); let _ = float.win.Win.lock(); return }
+    let chosen = a.open == .Piece(.Start) && a.start.powers
     a.start.powers = true
-    if a.start.armed != n + 1 { a.start.armed = n + 1; a.page_stale = true; a.stale = true; return }
+    a.start.sleeps_deep = hibernates()
+    if !chosen && a.start.armed != n + 1 { a.start.armed = n + 1; a.page_stale = true; a.stale = true; return }
     a.shut()
     match n {
-        1 => a.run_hidden("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0")
+        1 | 4 => a.errands.push(.Suspend(n == 4))
+        5 => a.run_hidden("shutdown.exe", "/l")
         2 => a.run_hidden("shutdown.exe", "/r /t 0")
         _ => a.run_hidden("shutdown.exe", "/s /t 0")
     }

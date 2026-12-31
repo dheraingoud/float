@@ -26,7 +26,8 @@ fn App.start_act(mut a: App, act: float.panel.StartAct) needs { float.shell.Call
     if act is .Place(n) { a.before = 0; a.shut(); a.open_thing(float.finder.folder(if n == 0 { "Personal" } else { "{374DE290-123F-4565-9164-39C4925E467B}" })); return }
     if act == .Back { if a.start.menu is .Some(_) { a.start.menu = .None } else { a.start.inside = .None; a.start.pick = 0; a.slip = REST }; a.ask_start(); return }
     if act is .Letter(n) { for (one, y) in a.start.letters() { if one == n { a.slip.to = std.num.min(y, a.live.page.slack()); a.ask_start() } }; return }
-    if act == .Powers { a.start.powers = !a.start.powers; a.start.armed = 0; return }
+    if act == .Still { return }
+    if act == .Powers { a.start.powers = !a.start.powers; a.start.armed = 0; a.start.sleeps_deep = hibernates(); return }
     let c = a.start.subject() ?? return
     if act == .Open { let kind: float.search.Kind = match c.kind { .App => .App, .File => .File, .Folder => .Folder }; a.open_found(float.search.Found { kind, name: c.name.clone(), note: "", target: c.id.clone() }); return }
     let whole = "shell:AppsFolder\\${c.id}"
@@ -62,7 +63,7 @@ fn App.command(mut a: App, what: str) needs { float.shell.Call, float.shell.Ole,
     if what.lower().starts_with("timer ") { if float.day.understand(what, minutes_now()) is .Timer { seconds, name } { a.start_timer(seconds, name, 0) }; return }
     match what {
         "lock" => a.power(0)
-        "sleep" => a.run_hidden("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0")
+        "sleep" => a.errands.push(.Suspend(false))
         "restart" | "off" => { a.toggle_start(); a.power(if what == "off" { 3 } else { 2 }) }
         "dark" => a.flip_dark()
         "mute" => a.act(.Mute)
