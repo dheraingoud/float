@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 0.1.2
 
 - The power button in Start opens a card with Lock, Sign out, Sleep, Hibernate, Restart and Shut down
 - Sleep really sleeps on PCs that can also hibernate

@@ -1,6 +1,6 @@
 Package {
     name: "float"
-    version: "0.1.1"
+    version: "0.1.2"
     entry: "float.main"
     src: "src"
     deps: [Dep { name: "motion", source: .Blood }]
