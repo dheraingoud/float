@@ -201,6 +201,12 @@ fn keep_falls() needs { std.sys.Env, std.sys.Fs, float.win.Win } {
     let _ = float.win.Win.std_handle(0xFFFF_FFF4, file)
 }
 
+fn take_tray(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win } {
+    if !a.tray_came { return }
+    a.tray_came = false
+    if !a.alone && !a.lent { a.tray_was = float.tray.take() }
+}
+
 fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float.frost.Glass, float.win.Win, float.shell.Ole, float.shell.Call, std.tasks.Tasks, std.sys.Env, std.sys.Fs } {
     let _ = float.shell.Ole.init(0, 2)
     let a = float.app.App.start()
@@ -208,10 +214,11 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
     a.trial = alone && screen is .None
     if screen is .Some(n) { let all = float.screens.others(); if n >= all.len() { return }; a.place_no = n; a.settle_on(all[n], float.win.Win.open_process(0x100000, 0, parent)) }
     if !alone { a.keys = float.board.open() }
-    a.alone = alone || !float.tray.shown()
+    a.alone = alone
     keep_falls()
     restore(mut a)
-    if !a.alone { a.tray_was = float.tray.take() }
+    a.watch_desktop()
+    take_tray(mut a)
     if !a.alone { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(own_path()), float.win.wide("guard ${float.win.Win.my_id()} $falls"), 0, 0) }
     let orders: std.sync.Channel<float.icons.Order> = std.sync.Channel.new(0)
     let icons: std.sync.Channel<float.icons.Icon> = std.sync.Channel.new(0)
@@ -264,6 +271,7 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
                 handle(mut a, m)
             }
             while float.win.Win.peek_message(mut m, 0, 0, 0, 1) != 0 { handle(mut a, m) }
+            take_tray(mut a)
             while icons.try_recv() is .Ok(icon) { a.take_icon(move icon) }
             while news.try_recv() is .Ok(n) { a.hear(move n) }
             while voices.try_recv() is .Ok(h) { a.heard(h) }
@@ -291,7 +299,7 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
         }
         a.leave_agents()
         a.leave()
-        if !a.alone { float.tray.give() }
+        if !a.alone { float.board.own(a.keys, 0); float.tray.give() }
         float.win.Win.exit(0)
         std.tasks.Task.cancel(move loader)
         std.tasks.Task.cancel(move listener)

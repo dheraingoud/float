@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "keys"
     ffi: Ffi {
-        symbols: ["float_key", "float_tray", "float_shown", "GlobalAlloc", "CopyIcon", "SendMessageTimeoutW", "DefWindowProcW", "SetWindowPos", "PostQuitMessage", "GetClassNameW", "GetWindowRect", "GetSystemMetrics", "SetLayeredWindowAttributes", "CallNextHookEx", "RtlMoveMemory", "FindWindowW", "PostMessageW", "GetWindowLongPtrW", "SetWindowLongPtrW", "GetAsyncKeyState", "keybd_event"]
+        symbols: ["float_key", "float_tray", "float_shown", "GlobalAlloc", "CopyIcon", "SendMessageTimeoutW", "DefWindowProcW", "SetWindowPos", "ShowWindowAsync", "PostQuitMessage", "GetClassNameW", "GetWindowRect", "GetSystemMetrics", "SetLayeredWindowAttributes", "CallNextHookEx", "RtlMoveMemory", "FindWindowW", "PostMessageW", "GetWindowLongPtrW", "SetWindowLongPtrW", "GetAsyncKeyState", "keybd_event"]
         windows: Link { libs: ["user32", "kernel32"] }
     }
 }

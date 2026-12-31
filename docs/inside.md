@@ -34,7 +34,7 @@ The loop sleeps until Windows has something to say. It draws only while somethin
 
 ## Keeping Windows safe
 
-- The Windows taskbar is hidden while Float runs, and its earlier state is written to disk.
+- The Windows taskbar is hidden while Float runs, and its earlier state is written to disk. Float takes it whenever it appears, also when Windows starts it after Float or starts it again. If something shows it, a window event hides it at once.
 - A guard process waits for Float to end. If Float stops by itself, the guard gives the taskbar back and starts Float again.
 - `float restore` does the same by hand.
 - The keyboard hook only decides who gets a key. If a modifier key gets stuck, it is released with the next key press.

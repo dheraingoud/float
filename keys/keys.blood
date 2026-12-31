@@ -10,6 +10,7 @@ pub const OWNS_LETTERS: i64 = 512
 pub const OWNS_SWITCH: i64 = 1024
 pub const OWNS_SOUND: i64 = 2048
 pub const OWNS_BUBBLES: i64 = 4096
+pub const OWNS_TASKBAR: i64 = 8192
 
 pub const NEWS: u32 = 0x8003
 pub const START: u64 = 1
@@ -88,6 +89,7 @@ pub shareable extern service Sys {
     fn area(h: u64, @ptr mut out: [i32]) -> i32 = "GetWindowRect"
     fn metric(n: i32) -> i32 = "GetSystemMetrics"
     fn layered(h: u64, key: u32, alpha: u8, how: u32) -> i32 = "SetLayeredWindowAttributes"
+    fn hide(h: u64, how: i32) -> i32 = "ShowWindowAsync"
     fn class(h: u64, @ptr mut out: [u16], room: i32) -> i32 = "GetClassNameW"
     fn press(code: u8, scan: u8, flags: u32, extra: u64) = "keybd_event"
 }
@@ -147,14 +149,36 @@ pub fn float_tray(hwnd: u64, id: u32, w: u64, l: i64) -> i64 {
 
 const BUBBLE: [u16; 28] = [88, 97, 109, 108, 69, 120, 112, 108, 111, 114, 101, 114, 72, 111, 115, 116, 73, 115, 108, 97, 110, 100, 87, 105, 110, 100, 111, 119]
 
+const TASKBAR: [u16; 13] = [83, 104, 101, 108, 108, 95, 84, 114, 97, 121, 87, 110, 100]
+const OTHER_TASKBAR: [u16; 22] = [83, 104, 101, 108, 108, 95, 83, 101, 99, 111, 110, 100, 97, 114, 121, 84, 114, 97, 121, 87, 110, 100]
+
+fn same(name: [u16], n: i32, wanted: [u16]) -> bool {
+    if n.to_u64() != wanted.len() { return false }
+    for i in 0..wanted.len() { if name[i] != wanted[i] { return false } }
+    true
+}
+
+test "a taskbar is known by its whole name" {
+    let name: [u16; 40] = [0; 40]
+    for i in 0..13 { name[i] = TASKBAR[i] }
+    assert same(name, 13, TASKBAR)
+    assert !same(name, 13, OTHER_TASKBAR) && !same(name, 12, TASKBAR)
+    name[4] = 0
+    assert !same(name, 13, TASKBAR)
+}
+
 @export("float_shown")
 pub fn float_shown(hook: u64, event: u32, hwnd: u64, object: i32, child: i32, thread: u32, time: u32) {
     if object != 0 || hwnd == 0 { return }
     provide { Sys } {
         let name: [u16; 40] = [0; 40]
-        if Sys.class(hwnd, mut name, 40) != 28 { return }
-        for i in 0..28 { if name[i] != BUBBLE[i] { return } }
+        let n = Sys.class(hwnd, mut name, 40)
         let to = home()
+        if same(name, n, TASKBAR) || same(name, n, OTHER_TASKBAR) {
+            if to != 0 && Sys.bits(to, 16) & OWNS_TASKBAR != 0 { let _ = Sys.hide(hwnd, 0); let _ = Sys.post(to, NEWS, 8, 0) }
+            return
+        }
+        if !same(name, n, BUBBLE) { return }
         if to == 0 || Sys.bits(to, 16) & OWNS_BUBBLES == 0 { return }
         let r: [i32; 4] = [0; 4]
         if Sys.area(hwnd, mut r) == 0 || (r[2] - r[0]) * 3 >= Sys.metric(0) || (r[3] - r[1]) * 6 >= Sys.metric(1) { return }

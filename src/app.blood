@@ -226,8 +226,9 @@ pub struct App {
     news: u32 = 0
     beats: u64 = 0
     unseen: bool = false
-    alone: bool = false
-    lent: bool = false
+    pub alone: bool = false
+    pub lent: bool = false
+    pub tray_came: bool = false
     hand: u8 = 0
     size: f32 = 1.0
     font: str = ""
@@ -1172,7 +1173,7 @@ fn App.act(mut a: App, act: float.panel.Act) needs { float.win.Win, float.shell.
         .Pin | .Unpin => if mine is .Some(i) { a.dock.items[i].pinned = act is .Pin; a.changed = true }
         .CloseAll => if mine is .Some(i) { for hwnd in a.dock.items[i].windows { float.desk.close(hwnd) } }
         .Stay => { a.look.when = if a.look.when == 0 { 1 } else { 0 }; a.changed = true }
-        .Windows => { a.lent = !a.lent; if !a.alone { float.tray.show(a.lent); float.tray.set_hiding(if a.lent { a.tray_was } else { 1 }) } }
+        .Windows => { a.lent = !a.lent; a.claim_keys(); if !a.alone { float.tray.show(a.lent); float.tray.set_hiding(if a.lent { a.tray_was } else { 1 }) } }
         .Quit => a.quit = true
         .Edit => { a.begin_edit(); return }
         .Done => { a.finish(); return }
@@ -1946,10 +1947,10 @@ fn App.watch_room(mut a: App) needs { float.win.Win } {
     }
 }
 
-fn App.watch_desktop(mut a: App) needs { float.win.Win } {
+pub fn App.watch_desktop(mut a: App) needs { float.win.Win } {
     let tray = float.tray.real()
     if tray == 0 || tray == a.tray { return }
-    if a.tray != 0 && !a.alone && !a.lent { float.tray.set_hiding(1) }
+    a.tray_came = true
     if a.tray != 0 { a.taken = [0.0; 2]; let _ = float.win.Win.shell_news(a.main_window()); a.unseen = true }
     a.tray = tray
 }
@@ -2004,7 +2005,7 @@ fn App.chime(a: App) needs { float.win.Win } { if a.look.chime && !a.quiet { let
 
 fn App.claim_keys(a: App) needs { float.win.Win } {
     if a.keys == 0 { return }
-    let bits = (if a.look.win_key { float.board.OWNS_WIN } else { 0 }) | (if a.look.letters { float.board.OWNS_LETTERS } else { 0 }) | (if a.look.sound { float.board.OWNS_SOUND } else { 0 }) | (if a.look.switcher { float.board.OWNS_SWITCH } else { 0 }) | (if a.look.bars { float.board.OWNS_BUBBLES } else { 0 })
+    let bits = (if a.look.win_key { float.board.OWNS_WIN } else { 0 }) | (if a.look.letters { float.board.OWNS_LETTERS } else { 0 }) | (if a.look.sound { float.board.OWNS_SOUND } else { 0 }) | (if a.look.switcher { float.board.OWNS_SWITCH } else { 0 }) | (if a.look.bars { float.board.OWNS_BUBBLES } else { 0 }) | (if a.alone || a.lent { 0 } else { float.board.OWNS_TASKBAR })
     float.board.own(a.keys, bits)
     if !a.alone && !a.look.bars { float.tray.unveil() }
 }
@@ -2023,6 +2024,7 @@ pub fn App.key_news(mut a: App, what: u64, with: i64) needs { float.win.Win, flo
         4 => a.swap_end(true)
         6 => a.swap_key(with.to_u32())
         7 => a.hush_flyout(with.to_u64())
+        8 => if !a.alone && !a.lent { float.tray.set_hiding(1) }
         5 => {
             if with == 0xAD { a.quiet = !a.quiet; a.speaker.hush(a.quiet) } else {
                 a.volume = float.paint.clamp01(((a.volume * 50.0).round() + (if with == 0xAF { 1.0 } else { -1.0 })) / 50.0)

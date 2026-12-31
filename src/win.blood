@@ -339,6 +339,7 @@ pub shareable extern service Win {
     fn draw_icon(dc: u64, x: i32, y: i32, icon: u64, w: i32, h: i32, step: u32, brush: u64, how: u32) -> i32 = "DrawIconEx"
     fn drop_icon(icon: u64) -> i32 = "DestroyIcon"
     fn let_forward(process: u32) -> i32 = "AllowSetForegroundWindow"
+    fn unhear(ear: u64) -> i32 = "UnhookWinEvent"
     fn hear_shows(low: u32, high: u32, module: u64, handler: u64, process: u32, thread: u32, how: u32) -> u64 = "SetWinEventHook"
     fn pipe_pair(mut out: u64, mut in_: u64, how: float.win.Inherit, size: u32) -> i32 = "CreatePipe"
     fn handle_info(handle: u64, mask: u32, flags: u32) -> i32 = "SetHandleInformation"

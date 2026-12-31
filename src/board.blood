@@ -6,6 +6,7 @@ pub const OWNS_LETTERS: i64 = 512
 pub const OWNS_SWITCH: i64 = 1024
 pub const OWNS_SOUND: i64 = 2048
 pub const OWNS_BUBBLES: i64 = 4096
+pub const OWNS_TASKBAR: i64 = 8192
 
 pub fn open() -> u64 needs { float.win.Win } {
     float.win.Win.create_window(0, float.win.wide("#32770"), float.win.wide("Float keys"), 0, 0, 0, 1, 1, 0, 0, 0, 0)
@@ -38,6 +39,14 @@ pub fn unpack(beside: str, home: str) -> str needs { std.sys.Fs, float.win.Win }
     file
 }
 
+fn follow(was: u32, ear: u64, handler: u64) -> (u32, u64) needs { float.win.Win } {
+    let shell: u32 = 0
+    let _ = float.win.Win.owner_process(float.tray.real(), mut shell)
+    if shell == was || shell == 0 || handler == 0 { return (was, ear) }
+    if ear != 0 { let _ = float.win.Win.unhear(ear) }
+    (shell, float.win.Win.hear_shows(0x8002, 0x8002, 0, handler, shell, 0, 0))
+}
+
 pub fn serve(file: str) needs { float.win.Win } {
     let library = float.win.Win.library(float.win.wide(file))
     if library == 0 { return }
@@ -49,12 +58,14 @@ pub fn serve(file: str) needs { float.win.Win } {
     let watch: Vec<u8> = std.bytes.of_str("float_shown")
     watch.push(0)
     let seen = float.win.Win.address(library, watch)
-    let shell: u32 = 0
-    let _ = float.win.Win.owner_process(float.tray.real(), mut shell)
-    if seen != 0 && shell != 0 { let _ = float.win.Win.hear_shows(0x8002, 0x8002, 0, seen, shell, 0, 0) }
+    let (shell, ear) = follow(0, 0, seen)
+    let _ = float.win.Win.set_timer(0, 0, 1000, 0)
     let _ = float.win.Win.hurry(-2, 15)
     let hook = float.win.Win.hook(13, at, library, 0)
     let m = float.win.Message {}
-    while float.win.Win.get_message(mut m, 0, 0, 0) > 0 { let _ = float.win.Win.dispatch(m) }
+    while float.win.Win.get_message(mut m, 0, 0, 0) > 0 {
+        if m.hwnd == 0 && m.id == 0x0113 { let (now, heard) = follow(shell, ear, seen); shell = now; ear = heard }
+        let _ = float.win.Win.dispatch(m)
+    }
     let _ = float.win.Win.unhook(hook)
 }

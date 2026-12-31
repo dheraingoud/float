@@ -98,11 +98,6 @@ pub fn free_popups(one: u64) needs { float.win.Win } {
     let _ = float.win.Win.set_style(one, -20, how & (SEE_THROUGH ^ -1))
 }
 
-pub fn shown() -> bool needs { float.win.Win } {
-    let main_ = real()
-    main_ != 0 && float.win.Win.is_shown(main_) != 0
-}
-
 pub fn state() -> u32 needs { float.win.Win } { float.win.Win.app_bar(4, mut float.win.AppBar { hwnd: 0 }).to_u32() }
 
 pub fn set_hiding(how: u32) needs { float.win.Win } {
