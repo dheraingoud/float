@@ -191,6 +191,32 @@ fn words_in(mut p: Page, words: str, y: f32, ink: Ink, mut t: float.text.Type, k
     y + 4.0
 }
 
+fn version_card(mut p: Page, from_: f32, d: Desk, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
+    let y = from_
+    title(mut p, "This version", y, ink, mut t, k)
+    y += 40.0
+    slab(mut p, y, 58.0, ink, k)
+    let w = if d.fresh.button.is_empty() { 0.0 } else { button(mut p, d.fresh.button, END, y + 13.0, d.fresh.strong, .Own(d.fresh.act), ink, mut t, k) }
+    let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y + 25.0) * k, 300.0 * k, "Float ${float.updates.VERSION}", ink.text, 1.0)
+    let _ = t.draw(mut p.canvas, .Small, 18.0 * k, (y + 43.0) * k, (END - w - 30.0) * k, d.fresh.words, ink.text, 0.55)
+    y += 76.0
+    if !d.news.is_empty() {
+        title(mut p, "New in ${d.news_of}", y, ink, mut t, k)
+        y += 40.0
+        let lines: Vec<(str, bool)> = []
+        for one in d.news { let first = true; for l in t.wrap(.Small, one, (BODY_W - 52.0) * k) { if lines.len() < NEWS_LINES { lines.push((l.clone(), first)); first = false } } }
+        let h = lines.len().to_f32() * 19.0 + 66.0
+        slab(mut p, y, h, ink, k)
+        for i in 0..lines.len() {
+            if lines[i].1 { p.canvas.dot(21.0 * k, (y + 21.0 + i.to_f32() * 19.0) * k, 2.0 * k, ink.accent, 1.0) }
+            let _ = t.draw(mut p.canvas, .Small, 32.0 * k, (y + 25.0 + i.to_f32() * 19.0) * k, (BODY_W - 48.0) * k, lines[i].0, ink.text, 0.85)
+        }
+        choice(mut p, "All changes", 18.0, y + h - 44.0, 120.0, false, .Own(7), ink, mut t, k)
+        y += h + 18.0
+    }
+    y
+}
+
 fn extras_of(mut p: Page, section: u8, from_: f32, d: Desk, faces: Map<str, float.paint.Canvas>, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
     let y = from_
     match section {
@@ -265,29 +291,6 @@ fn extras_of(mut p: Page, section: u8, from_: f32, d: Desk, faces: Map<str, floa
             y = words_in(mut p, "Only what you switch on: weather from Open-Meteo, your calendar address, public GitHub squares, song words from LRCLIB, and the question whether there is a new version. There is no account and nobody counts you.", y + 34.0, ink, mut t, k)
         }
         12 => {
-            if !d.second {
-                title(mut p, "This version", y, ink, mut t, k)
-                y += 40.0
-                slab(mut p, y, 58.0, ink, k)
-                let w = if d.fresh.button.is_empty() { 0.0 } else { button(mut p, d.fresh.button, END, y + 13.0, d.fresh.strong, .Own(d.fresh.act), ink, mut t, k) }
-                let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y + 25.0) * k, 300.0 * k, "Float ${float.updates.VERSION}", ink.text, 1.0)
-                let _ = t.draw(mut p.canvas, .Small, 18.0 * k, (y + 43.0) * k, (END - w - 30.0) * k, d.fresh.words, ink.text, 0.55)
-                y += 76.0
-                if !d.news.is_empty() {
-                    title(mut p, "New in ${d.news_of}", y, ink, mut t, k)
-                    y += 40.0
-                    let lines: Vec<(str, bool)> = []
-                    for one in d.news { let first = true; for l in t.wrap(.Small, one, (BODY_W - 52.0) * k) { if lines.len() < NEWS_LINES { lines.push((l.clone(), first)); first = false } } }
-                    let h = lines.len().to_f32() * 19.0 + 66.0
-                    slab(mut p, y, h, ink, k)
-                    for i in 0..lines.len() {
-                        if lines[i].1 { p.canvas.dot(21.0 * k, (y + 21.0 + i.to_f32() * 19.0) * k, 2.0 * k, ink.accent, 1.0) }
-                        let _ = t.draw(mut p.canvas, .Small, 32.0 * k, (y + 25.0 + i.to_f32() * 19.0) * k, (BODY_W - 48.0) * k, lines[i].0, ink.text, 0.85)
-                    }
-                    choice(mut p, "All changes", 18.0, y + h - 44.0, 120.0, false, .Own(7), ink, mut t, k)
-                    y += h + 18.0
-                }
-            }
             title(mut p, "Your settings and this copy", y, ink, mut t, k)
             y += 40.0
             let shown: Vec<u64> = []
@@ -337,6 +340,7 @@ pub fn studio(section: u8, d: Desk, tall: f32, faces: Map<str, float.paint.Canva
     let q = blank(BODY_W, if finding { rows.len().to_f32() * 64.0 + 100.0 } else { MOST }, k)
     let y: f32 = 0.0
     if !finding && section == 2 { y = arrange(mut q, y, d, ink, mut t, k) }
+    if !finding && section == 12 && !d.second { y = version_card(mut q, y, d, ink, mut t, k) }
     y = list_rows(mut q, rows, y, d, ink, mut t, k)
     if finding && rows.is_empty() { y = words_in(mut q, "Nothing is called that. Try a shorter word.", 8.0, ink, mut t, k) }
     if !finding { y = extras_of(mut q, section, y, d, faces, ink, mut t, k) }

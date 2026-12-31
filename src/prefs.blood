@@ -288,7 +288,7 @@ pub fn rows(section: u8) -> Vec<Row> {
             row(.Bars, "Volume and brightness", .Switch),
             noted(.IsleNews, "New notifications", "In place of the pop-ups of Windows; calls and alarms keep theirs", .Switch),
         ]
-        12 => [head("Versions"), noted(.Fresh, "Look for new versions", "Asks GitHub a few times a day", .Switch), noted(.Renew, "Keep Float up to date by itself", "Fetched quietly, and put in when Float starts or while you are away", .Switch)]
+        12 => [head("Updates"), noted(.Fresh, "Look for new versions", "Asks GitHub a few times a day", .Switch), noted(.Renew, "Keep Float up to date by itself", "Fetched quietly, and put in when Float starts or while you are away", .Switch)]
         _ => []
     }
 }

@@ -35,7 +35,7 @@ pub fn run(e: Errand) -> Done needs { std.sys.Fs, float.win.Win, float.shell.Ole
         .Lamps => .Lamps(float.bright.others())
         .Lamp { n, v } => { float.bright.set_other(n, v); .Nothing }
         .Fresh => .Fresh(float.updates.look())
-        .Sweep { exe, home } => { float.install.sweep(exe[0..exe.len() - float.desk.file_name(exe).len() - 1]); float.plug.freshen(home, exe); .Nothing }
+        .Sweep { exe, home } => { float.install.sweep(exe); float.plug.freshen(home, exe); .Nothing }
         .Notes { folder, version, notes } => { float.updates.keep_notes(folder, version, notes); .Nothing }
         .Fetch { release, folder } => .Fetched(float.updates.fetch(release, folder))
         .Radios(set) => .Radios(float.radios.state(set))

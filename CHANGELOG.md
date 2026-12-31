@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- About Float begins with your version, and Update now puts a new one in at once
+- Every copy of Float updates itself, also one that was never installed
+
 ## 0.1.1
 
 - The Windows taskbar stays hidden, also when it appears after Float at sign-in
