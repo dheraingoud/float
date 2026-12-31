@@ -2,7 +2,7 @@
 /// They go in when Float next starts, see install.blood. A version that failed on this PC is never tried again.
 namespace float.updates
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 pub const PAGE: str = "https://api.github.com/repos/dheraingoud/float/releases/latest"
 pub const CHANGES: str = "https://github.com/dheraingoud/float/releases"
 

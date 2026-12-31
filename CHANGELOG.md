@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 0.1.1
 
 - The Windows taskbar stays hidden, also when it appears after Float at sign-in
 - The island shows several agents at once: their icons and a count, and those that need you first
