@@ -90,7 +90,10 @@ fn App.step_sheet(mut a: App, dt: f32) -> bool needs { float.win.Win } {
     let sliding = go(mut a.slip, FOLLOW, dt)
     a.live.page.shift = a.slip.x
     if sliding { a.sheet.slid = true }
-    if a.live.page.lid.w == 0 { a.sheet.lid = REST } else { a.sheet.lid.to = 1.0; if go(mut a.sheet.lid, HINT, dt) { a.sheet.slid = true } }
+    if a.live.page.lid.w == 0 { a.sheet.lid = REST }
+    a.sheet.lid.to = if a.live.page.lid.w > 0 { 1.0 } else { 0.0 }
+    let lifting = go(mut a.sheet.lid, HINT, dt)
+    if lifting { a.sheet.slid = true }
     a.sheet.moved = go(mut a.sheet.rise, if there { RISE } else { SINK }, dt)
     if !there && a.sheet.ready && a.sheet.rise.x < 0.02 {
         a.sheet = .{}
@@ -102,7 +105,7 @@ fn App.step_sheet(mut a: App, dt: f32) -> bool needs { float.win.Win } {
         a.ground = .{}
         a.bare = .{}
     }
-    alive || sliding || a.sheet.moved
+    alive || sliding || lifting || a.sheet.moved
 }
 
 fn App.veil_of(a: App, more: f32) -> f32 {

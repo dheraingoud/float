@@ -126,6 +126,8 @@ pub fn Page.mirror(mut p: Page) {
     for i in 0..p.hits.len() { p.hits[i].place.x = p.w - p.hits[i].place.x - p.hits[i].place.w }
     p.inner.mirror()
     p.window.x = p.w - p.window.x - p.window.w
+    p.lid.mirror()
+    p.lid_at.x = p.w - p.lid_at.x - p.lid_at.w
     for i in 0..p.glasses.len() { p.glasses[i].place.x = p.w - p.glasses[i].place.x - p.glasses[i].place.w }
 }
 

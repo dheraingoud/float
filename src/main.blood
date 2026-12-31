@@ -275,12 +275,13 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
         let watching = false
         let swaying = false
         let hosting = false
+        let drew = false
         let saved_at: u64 = 0
         let file = "${folder()}\\float.json"
         while !a.quit {
             if a.second { let at = float.app.changed_at(file); if saved_at != 0 && at != saved_at { reload(mut a) }; saved_at = at }
             let m = float.win.Message {}
-            if !a.busy() && !a.pending() {
+            if !a.busy() && !a.pending() && !drew {
                 if float.win.Win.get_message(mut m, 0, 0, 0) <= 0 { break }
                 let _ = a.tick()
                 handle(mut a, m)
@@ -308,9 +309,10 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
             a.step(dt)
             if a.wish != 0 { grant(mut a) }
             if a.changed { a.changed = false; remember(mut a) }
-            if a.busy() { a.draw() }
+            drew = a.busy()
+            if drew { a.draw() }
             a.pour_glass()
-            if a.busy() || a.pending() { let _ = float.win.Win.wait_for_frame() }
+            if a.busy() || a.pending() || drew { let _ = float.win.Win.wait_for_frame() }
         }
         a.leave_agents()
         a.leave()
