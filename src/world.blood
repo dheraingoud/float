@@ -47,6 +47,7 @@ pub struct World {
 
 const FORGET_MS: u64 = 21_600_000
 const LATE_MS: u64 = 2_000
+const QUIET_MS: u64 = 1_200_000
 const REMEMBERED: u64 = 256
 
 fn World.settle(mut w: World, session: str) -> Vec<u64> {
@@ -170,6 +171,51 @@ pub fn World.seen(w: World) -> Vec<Agent> {
     let sorted: Vec<Agent> = []
     for rank in 0u32..4 { for a in out { if urgency(a.mood) == rank { sorted.push(a.clone()) } } }
     sorted
+}
+
+pub fn World.ranked(w: World) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    let all = w.seen()
+    for rank in 0u32..4 { for a in all { if urgency(a.mood) == rank { out.push(a.clone()) } } }
+    out
+}
+
+pub fn in_front(app: str, path: str) -> bool {
+    let file = float.desk.file_name(path.lower())
+    match app {
+        "Claude desktop" => file == "claude.exe"
+        "Codex desktop" => file == "codex.exe" || path.lower().contains("\\openai.codex_")
+        "Cursor" => file == "cursor.exe"
+        _ => app.ends_with("in VS Code") && file == "code.exe"
+    }
+}
+
+pub fn World.away(w: World, front: str, now: u64) -> Vec<Agent> {
+    let out = w.seen()
+    out.retain({ a => a.mood is .Working && now - a.seen < QUIET_MS && !in_front(a.app, front) })
+    out
+}
+
+pub fn World.needy(w: World) -> Vec<Agent> {
+    let out = w.seen()
+    out.retain({ a => a.mood is .Waiting })
+    out
+}
+
+pub fn makers(all: [Agent]) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in all { if out.len() < 3 && !out.contains(a.app) { out.push(a.app.clone()) } }
+    out
+}
+
+pub fn summary(all: [Agent]) -> str {
+    let parts: Vec<str> = []
+    for (rank, word) in [(0u32, "waiting"), (1, "stopped"), (2, "working"), (3, "done")] {
+        let n: u64 = 0
+        for a in all { if urgency(a.mood) == rank { n += 1 } }
+        if n > 0 { parts.push(if all.len() == 1 { word.clone() } else { "$n $word" }) }
+    }
+    std.text.join(parts, ", ")
 }
 
 pub fn World.moods(w: World) -> Vec<Mood> {
@@ -302,6 +348,34 @@ test "with many agents, the ones that need you come first" {
     for name in ["a", "b", "c", "d", "e"] { let _ = w.hear(.{ kind: .Work, session: name.clone() }, 0, 1) }
     let _ = w.hear(.{ kind: .Wait, session: "f" }, 0, 2)
     assert w.moods()[0] is .Waiting && w.moods().len() == 6
+}
+
+test "an agent counts as working away from you unless its own app is in front or it went quiet" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Work, app: "Claude desktop", session: "a", name: "site" }, 0, 1)
+    let _ = w.hear(.{ kind: .Work, app: "Claude Code", session: "b", name: "api" }, 0, 1)
+    let _ = w.hear(.{ kind: .Work, app: "Codex desktop", session: "c" }, 0, 1)
+    let _ = w.hear(.{ kind: .Idle, app: "Codex desktop", session: "d" }, 0, 1)
+    assert w.away("C:\\Windows\\explorer.exe", 2).len() == 3
+    let rest = w.away("C:\\Program Files\\WindowsApps\\Claude_1\\app\\Claude.exe", 2)
+    assert rest.len() == 2 && rest[0].session == "b" && rest[1].session == "c"
+    let _ = w.hear(.{ kind: .Step, session: "b" }, 0, QUIET_MS)
+    assert w.away("", QUIET_MS + 1).len() == 1
+    assert !in_front("Claude Code", "C:\\x\\WindowsTerminal.exe") && in_front("Claude in VS Code", "C:\\x\\Code.exe")
+}
+
+test "several agents are summed up, those that need you first" {
+    let w = World {}
+    let _ = w.hear(.{ kind: .Idle, app: "Codex", session: "a" }, 0, 1)
+    let _ = w.hear(.{ kind: .Work, app: "Claude", session: "b" }, 0, 1)
+    let _ = w.hear(.{ kind: .Work, app: "Claude", session: "c" }, 0, 1)
+    let _ = w.hear(.{ kind: .Wait, app: "Codex", session: "d" }, 0, 1)
+    let all = w.ranked()
+    assert all[0].session == "d" && all[1].session == "b" && all[2].session == "c" && all[3].session == "a"
+    assert summary(all) == "1 waiting, 2 working, 1 done"
+    assert summary(all[0..1].to_vec()) == "waiting"
+    assert makers(all).len() == 2 && makers(all)[0] == "Codex"
+    assert w.needy().len() == 1
 }
 
 test "numbers read well" {

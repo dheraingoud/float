@@ -70,7 +70,7 @@ fn mood(m: float.world.Mood, ink: Ink) -> (str, u32, str) {
 
 pub fn crew(w: float.world.World, faces: Map<str, float.paint.Canvas>, connected: bool, now: u64, ink: Ink, mut t: float.text.Type, k: f32) -> Page needs { float.win.Win } {
     let wide: f32 = 400.0
-    let agents = w.seen()
+    let agents = w.ranked()
     let shown = std.num.min(agents.len(), 5)
     let asks: Vec<(Vec<str>, bool)> = []
     let tall: f32 = 52.0
@@ -81,7 +81,7 @@ pub fn crew(w: float.world.World, faces: Map<str, float.paint.Canvas>, connected
         tall += 98.0 + lines.len().to_f32() * 19.0 + (if all { 0.0 } else { 19.0 })
         asks.push((lines, all))
     }
-    tall += shown.to_f32() * 50.0 + (if agents.is_empty() { 60.0 } else { 0.0 })
+    tall += shown.to_f32() * 50.0 + (if agents.len() > shown { 24.0 } else { 0.0 }) + (if agents.is_empty() { 60.0 } else { 0.0 })
     let p = blank(wide, tall + 6.0, k)
     let _ = t.draw(mut p.canvas, .Title, 20.0 * k, 36.0 * k, 200.0 * k, "Agents", ink.text, 1.0)
     let _ = ending(mut p, .Small, wide - 20.0, 35.0, 200.0, if w.tokens == 0 { "" } else { "${float.world.compact(w.tokens)} tokens written" }, ink.text, 0.6, mut t, k)
@@ -112,6 +112,10 @@ pub fn crew(w: float.world.World, faces: Map<str, float.paint.Canvas>, connected
         let _ = t.draw(mut p.canvas, .Strong, 66.0 * k, (y + 21.0) * k, (wide - 96.0 - w) * k, if agents[i].name.is_empty() { agents[i].app } else { agents[i].name }, ink.text, 1.0)
         let _ = t.draw(mut p.canvas, .Small, 66.0 * k, (y + 37.0) * k, (wide - 88.0) * k, if agents[i].text.is_empty() { words } else { "$words: ${agents[i].text}" }, ink.text, 0.7)
         y += 50.0
+    }
+    if agents.len() > shown {
+        let rest = agents[shown..agents.len()].to_vec()
+        let _ = t.draw(mut p.canvas, .Small, 66.0 * k, (y + 14.0) * k, (wide - 88.0) * k, "${rest.len()} more: ${float.world.summary(rest)}", ink.text, 0.7)
     }
     if agents.is_empty() {
         let _ = t.draw(mut p.canvas, .Body, 20.0 * k, (y + 18.0) * k, (wide - 40.0) * k, if connected { "Nobody is working right now" } else { "No agent is connected yet" }, ink.text, 0.9)

@@ -27,7 +27,8 @@ At rest, the island is a slim lip at the top of the main screen. It comes out fo
 | A timer runs | A ring and the time left |
 | Volume or brightness changes | A level, in place of the Windows bubble |
 | An agent asks for permission | The command, with Allow and Deny |
-| An agent works, finishes or gets stuck | Its icon and what it is doing |
+| An agent works while you are elsewhere | Its icon and project, or the icons and a count when there are several |
+| An agent finishes or gets stuck | Its icon and its last words |
 | A notification arrives | Icon, title and text, with a button to open it |
 | Power, network, sound output, drives, downloads | One short line |
 | Something uses the microphone or camera | An orange or green dot |
@@ -43,7 +44,7 @@ Point at the lip to open the island. It closes when you leave. Its tabs are:
 
 To move **Agents** or **AI limits** from the bar into the island, open Settings and drag the piece onto the island. Drag it back the same way.
 
-If a window is under the island, music, timers and working agents shrink to a coloured line on the lip. The island hides in full-screen apps.
+If a window is under the island, music, timers and working agents shrink to a coloured line on the lip, with one segment for each working agent. The island hides in full-screen apps.
 
 To turn the island off, right-click the bar and choose **Turn off the island**, or use the first switch in **Settings > Island**. The bar then shows volume, brightness and messages itself.
 
@@ -77,6 +78,12 @@ The bar is a row of panes. To change it, right-click the bar, choose **Settings*
 Open **Settings > Agents and limits** and click an agent under **Connected agents**. Float adds its own hook to that agent's settings, and a second click takes it out. Codex asks you to trust new hooks: type `/hooks` in it once.
 
 Supported agents are Claude, Codex, Copilot, Gemini, Cursor, Grok, Qwen and opencode. Not all of them let another program answer a request. Where that isn't possible, Float tells you that the agent is waiting.
+
+### Several agents at once
+
+The small island counts the agents that work away from you. An agent in its own desktop app, or in VS Code or Cursor, is left out while that window is in front, because you can see it there. Windows can't tell Float which terminal tab you are reading, so agents in a terminal always count. An agent that has sent nothing for 20 minutes is left out until it does something again.
+
+As soon as one waits for you, it takes the place of the working ones. The open island lists those first, then the ones that stopped, work and are done. When there are more than fit, the last row sums up the rest. The **Agents** tab has a row for each of the first five.
 
 ### AI limits
 

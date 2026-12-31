@@ -152,12 +152,13 @@ fn mood_words(one: float.world.Agent, asks: str) -> (str, u32, f32) {
 fn App.agents_column(mut a: App, left: f32, top: f32, x: f32, w: f32) needs { float.win.Win } {
     let k = a.k()
     let o: f32 = 1.0
-    let all = a.world.seen()
+    let all = a.world.ranked()
+    let rows = if all.len() > 3 { 2 } else { all.len() }
     if all.is_empty() {
         let _ = a.isle_text(.Strong, left, put(top, k, BODY + 14.0), w * k, "Agents", WHITE, o)
         let _ = a.isle_text(.Small, left, put(top, k, BODY + 32.0), w * k, "They show here while they work", WHITE, 0.55 * o)
     }
-    for i in 0..std.num.min(all.len(), 3) {
+    for i in 0..rows {
         let one = all[i].clone()
         let y = BODY + 36.0 * i.to_f32()
         a.want_mark(one.app, "")
@@ -167,6 +168,16 @@ fn App.agents_column(mut a: App, left: f32, top: f32, x: f32, w: f32) needs { fl
         let (words, rgb, strength) = mood_words(one, asks)
         let _ = a.isle_text(.Strong, put(left, k, 38.0), put(top, k, y + 12.0), (w - 38.0) * k, if one.name.is_empty() { one.app } else { one.name }, WHITE, o)
         let _ = a.isle_text(.Small, put(left, k, 38.0), put(top, k, y + 27.0), (w - 38.0) * k, words, rgb, strength * o)
+    }
+    if all.len() > rows {
+        let rest = all[rows..all.len()].to_vec()
+        let y = BODY + 36.0 * rows.to_f32()
+        for n in 0..std.num.min(rest.len(), 4) {
+            a.want_mark(rest[n].app, "")
+            a.isle_face(float.panel.mark_of(rest[n].app), put(left, k, (n % 2).to_f32() * 15.0), put(top, k, y + (if rest.len() > 2 { 0.0 } else { 7.5 }) + (n / 2).to_f32() * 15.0), 13.0 * k, o)
+        }
+        let _ = a.isle_text(.Strong, put(left, k, 38.0), put(top, k, y + 12.0), (w - 38.0) * k, "${rest.len()} more", WHITE, o)
+        let _ = a.isle_text(.Small, put(left, k, 38.0), put(top, k, y + 27.0), (w - 38.0) * k, float.world.summary(rest), WHITE, 0.55 * o)
     }
     a.isle_hit(x - 8.0, BODY - 8.0, w + 16.0, 120.0, if a.edit { .Take(.Agents) } else { .Isle(1) }, 14.0)
 }

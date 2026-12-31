@@ -74,6 +74,8 @@ pub struct Isle {
     title: str = ""
     title_until: u64 = 0
     news: bool = false
+    front: str = ""
+    crowd: str = ""
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
@@ -121,14 +123,12 @@ fn App.on_isle(a: App, x: f32, y: f32) -> bool {
 fn App.live_now(a: App) -> Mood {
     for n in 0u64..2 { if a.levels[n].until > a.now && a.levels[n].until >= a.levels[1 - n].until { return .Level(n) } }
     if a.isle.word_until > a.now { return .Word }
-    let (waits, works) = (false, false)
-    for one in a.world.seen() { if one.mood is .Waiting { waits = true } else if one.mood is .Working { works = true } }
-    if waits || !a.world.requests.is_empty() { return .Needs }
+    if !a.world.needy().is_empty() || !a.world.requests.is_empty() { return .Needs }
     if a.isle.news { return .Answer }
     if a.ask.busy { return .Thinking }
     if !a.diary.timers.is_empty() { return .Timer }
     if a.look.isle_songs && a.track.on && a.track.playing && !a.track.title.is_empty() { return if a.isle.title_until > a.now { .Named } else { .Song } }
-    if works && a.look.isle_agents { .Busy } else { .Rest }
+    if a.look.isle_agents && !a.away().is_empty() { .Busy } else { .Rest }
 }
 
 fn App.word_wide(mut a: App) -> f32 needs { float.win.Win } {
@@ -146,11 +146,31 @@ fn App.live_size(mut a: App, l: Mood) -> (f32, f32) needs { float.win.Win } {
         .Timer => (154.0, SMALL)
         .Level(_) => (252.0, SMALL)
         .Word => if a.bubble.share >= 0.0 { (a.type_.width(.Strong, a.bubble.title) / a.k() + 152.0, SMALL) } else { (a.word_wide(), if a.bubble.body.is_empty() { 40.0 } else { 54.0 }) }
-        .Needs => (186.0, SMALL)
+        .Needs => a.crowd_size(a.world.needy(), 13.0)
         .Thinking => (132.0, SMALL)
         .Answer => (182.0, SMALL)
-        .Busy => (190.0, SMALL)
+        .Busy => a.crowd_size(a.away(), 46.0)
     }
+}
+
+fn App.away(a: App) -> Vec<float.world.Agent> { a.world.away(a.isle.front, a.now) }
+
+fn crowd_words(all: [float.world.Agent], needs: bool) -> str {
+    let n = all.len()
+    if needs { return if n > 1 { "$n need you" } else { "Needs you" } }
+    if n > 1 { "$n working" } else if n == 0 { "" } else if all[0].name.is_empty() { all[0].app.clone() } else { all[0].name.clone() }
+}
+
+test "one agent is called by its name, several are counted" {
+    let one = float.world.Agent { session: "a", app: "Codex", name: "site", text: "", mood: .Working, seen: 0 }
+    assert crowd_words([one.clone()], false) == "site" && crowd_words([one.clone(), one.clone()], false) == "2 working"
+    assert crowd_words([one.clone()], true) == "Needs you" && crowd_words([one.clone(), one], true) == "2 need you"
+}
+
+fn App.crowd_size(mut a: App, all: [float.world.Agent], after: f32) -> (f32, f32) needs { float.win.Win } {
+    let faces = std.num.max(float.world.makers(all).len(), 1).to_f32()
+    let words = a.type_.width(.Strong, crowd_words(all, after < 20.0)) / a.k()
+    (std.num.clamp(13.0 + faces * 24.0 + words + after, 132.0, 260.0), SMALL)
 }
 
 fn App.home_tall(a: App) -> f32 { BODY + COVER + 24.0 }
@@ -363,6 +383,8 @@ fn App.watch_isle(mut a: App) needs { float.win.Win } {
     tight = tight && a.look.isle_way
     if a.look.isle_rest == 2 { a.isle.stale = true }
     if a.meets() { a.unfold(.Hello, true) }
+    let front = float.win.Win.foreground()
+    if a.look.isle_agents && front != 0 && !a.ours(front) && !a.world.agents.is_empty() { a.isle.front = float.desk.owner_path(front) }
     if tight != a.isle.tight { a.isle.tight = tight; a.isle.stale = true }
     if a.isle.out || a.isle.live is .Timer | .Busy || (a.lip() && a.isle.live is .Song) { a.isle.stale = true }
     if a.isle.out && a.isle.face is .Crew { a.isle.dirty = true }
@@ -386,6 +408,12 @@ fn App.step_isle(mut a: App, dt: f32) needs { float.win.Win } {
         let slight = live is .Level(_) && a.isle.live is .Level(_)
         a.isle.live = live
         if !slight { a.isle.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 } }
+        a.isle.stale = true
+    }
+    let crowd = match live { .Busy => crowd_words(a.away(), false), .Needs => crowd_words(a.world.needy(), true), _ => "" }
+    if crowd != a.isle.crowd {
+        if !crowd.is_empty() && !a.isle.crowd.is_empty() { a.isle.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 } }
+        a.isle.crowd = crowd
         a.isle.stale = true
     }
     let (w, h) = if a.lip() { a.live_size(.Rest) } else if !a.isle.out { a.live_size(live) } else {
@@ -604,6 +632,13 @@ fn App.draw_lip(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
     let k = a.k()
     let share = if a.isle.live is .Timer { a.first_timer().0 } else if a.isle.live is .Song && a.track.length > 0 { float.paint.clamp01(a.song_now().to_f32() / a.track.length.to_f32()) } else { 1.0 }
     let rail = float.paint.area(b.x + 14.0 * k, b.y + b.h - 4.0 * k, b.w - 28.0 * k, 2.0 * k)
+    if a.isle.live is .Busy {
+        let n = std.num.clamp(a.away().len(), 1, 6)
+        let gap = 4.0 * k
+        let w = (rail.w - gap * (n - 1).to_f32()) / n.to_f32()
+        for i in 0..n { a.views[ISLE].frame.fill(float.paint.area(rail.x + i.to_f32() * (w + gap), rail.y, w, rail.h), k, a.isle_tint(), 0.95 * o) }
+        return
+    }
     a.views[ISLE].frame.fill(rail, k, a.isle_tint(), 0.3 * o)
     a.views[ISLE].frame.fill(float.paint.area(rail.x, rail.y, std.num.max(rail.w * share, rail.h), rail.h), k, a.isle_tint(), 0.95 * o)
 }
@@ -673,11 +708,9 @@ fn App.isle_bars(mut a: App, b: float.paint.Box2, o: f32) {
     }
 }
 
-fn App.agent_word(a: App) -> str {
-    if !a.world.requests.is_empty() { return a.world.requests[0].app.clone() }
-    for one in a.world.seen() { if one.mood is .Waiting { return one.app.clone() } }
-    for one in a.world.seen() { if one.mood is .Working { return one.app.clone() } }
-    a.ask_name()
+fn App.three_dots(mut a: App, right: f32, mid: f32, rgb: u32, o: f32) {
+    let k = a.k()
+    for n in 0..3 { a.views[ISLE].frame.dot(right - (32.0 - 8.0 * n.to_f32()) * k, mid, 2.6 * k, rgb, (0.25 + 0.75 * (a.now.to_f32() * 0.0045 - n.to_f32() * 0.7).sin().abs()) * o) }
 }
 
 fn App.draw_flight(mut a: App, b: float.paint.Box2, t: f32) needs { float.win.Win } {
@@ -743,14 +776,21 @@ fn App.draw_tucked(mut a: App, b: float.paint.Box2) needs { float.win.Win } {
                 a.isle.hits.push(float.panel.Hit { place: float.paint.area(0.0, 0.0, b.w / k, b.h / k), act: one.act, round: 0.0 })
             }
         }
-        .Needs | .Thinking | .Answer | .Busy => {
-            let app = a.agent_word()
+        .Needs | .Busy => {
+            let busy = live is .Busy
+            let all = if busy { a.away() } else { a.world.needy() }
+            let x = left + 7.0 * k
+            for app in float.world.makers(all) { a.want_mark(app, ""); a.isle_face(float.panel.mark_of(app), x, mid - 10.5 * k, 21.0 * k, o); x += 24.0 * k }
+            if busy {
+                let _ = a.isle_text(.Strong, x + 6.0 * k, mid + 5.0 * k, right - x - 46.0 * k, crowd_words(all, false), WHITE, o)
+                a.three_dots(right, mid, GREEN, o)
+            } else { a.isle_end(.Strong, right - 13.0 * k, mid + 5.0 * k, crowd_words(all, true), AMBER, o) }
+        }
+        .Thinking | .Answer => {
+            let app = a.ask_name()
             a.want_mark(app, "")
             a.isle_face(float.panel.mark_of(app), left + 7.0 * k, mid - 10.5 * k, 21.0 * k, o)
-            if live is .Needs { a.isle_end(.Strong, right - 13.0 * k, mid + 5.0 * k, "Needs you", 0xF5B83D, o) } else if live is .Answer { a.isle_end(.Strong, right - 13.0 * k, mid + 5.0 * k, "Answered", 0x4CC38A, o) } else {
-                if live is .Busy { for one in a.world.seen() { if one.mood is .Working { let _ = a.isle_text(.Strong, left + 37.0 * k, mid + 5.0 * k, b.w - 84.0 * k, if one.name.is_empty() { one.app } else { one.name }, WHITE, o); break } } }
-                for n in 0..3 { a.views[ISLE].frame.dot(right - (32.0 - 8.0 * n.to_f32()) * k, mid, 2.6 * k, if live is .Busy { GREEN } else { a.isle.fore }, (0.25 + 0.75 * (a.now.to_f32() * 0.0045 - n.to_f32() * 0.7).sin().abs()) * o) }
-            }
+            if live is .Answer { a.isle_end(.Strong, right - 13.0 * k, mid + 5.0 * k, "Answered", 0x4CC38A, o) } else { a.three_dots(right, mid, a.isle.fore, o) }
         }
     }
 }
