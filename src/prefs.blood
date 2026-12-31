@@ -89,6 +89,7 @@ pub struct Look {
     theirs: bool = false
     agents: bool = true
     fresh: bool = true
+    renew: bool = true
     asks: u8 = 0
     chime: bool = false
     dials: u8 = 0
@@ -109,7 +110,7 @@ pub struct Look {
 pub struct Texts { town: str = "", hello: str = "", calendar: str = "", limits: str = "", github: str = "", adapter: str = "", font: str = "", pictures: str = "", drive: str = "", quiet: Vec<str> = [], seats: Vec<str> = [], hidden: Vec<str> = [], guests: Vec<str> = [], tiles: Vec<str> = ["Wi-Fi", "Bluetooth", "Sound", "Power", "Dark mode", "Microphone", "Screenshot", "Colour", "Night light", "Quiet mode", "Cast", "Project"] }
 
 @derive(Copy, Eq, Show)
-pub enum Field { Surface, Accent, Round, Gap, High, Edge, Spread, When, Alert, Reserve, Icon, Grow, Hop, Previews, Several, Wheel, Middle, Speed, Motion, Seconds, Hours, Date, Week, Graph, Music, Bars, WinKey, Letters, Switcher, SoundKeys, Hot, Air, Town, Hello, Numbers, Add, Calendar, Copies, News, Banners, Usage, Changes, Engine, Roomy, Lines, Lately, Theirs, Folder, Agents, Limits, Strip, Labels, Split, Circle, Badges, TwoLines, Other, Lyrics, ScreenTime, Bits, Peek, GitHub, Pictures, Drive, KeysOnMusic, Screens, NearOnly, Profiles, Fresh, Asks, Adapter, Chime, Dials, Sides, Tongue, Startup, Font, Thrift, Size, Contrast, Album, Border, Shadow, Tint, SwapNear, NumbersLeft, Find, Plan, Clock, LimitsUsed, LimitsBoth, LimitsWarn, Island, IslandOpens, IsleAgents, IsleLimits, IsleDay, IsleNews, IsleLook, IsleShape, IsleRound, IsleWide, IsleRest, IsleStay, IsleGlow, IsleSongs, IsleWay, AskClaudeApp, AskCodexApp, AskClaudeCode, AskCodexCli }
+pub enum Field { Surface, Accent, Round, Gap, High, Edge, Spread, When, Alert, Reserve, Icon, Grow, Hop, Previews, Several, Wheel, Middle, Speed, Motion, Seconds, Hours, Date, Week, Graph, Music, Bars, WinKey, Letters, Switcher, SoundKeys, Hot, Air, Town, Hello, Numbers, Add, Calendar, Copies, News, Banners, Usage, Changes, Engine, Roomy, Lines, Lately, Theirs, Folder, Agents, Limits, Strip, Labels, Split, Circle, Badges, TwoLines, Other, Lyrics, ScreenTime, Bits, Peek, GitHub, Pictures, Drive, KeysOnMusic, Screens, NearOnly, Profiles, Fresh, Renew, Asks, Adapter, Chime, Dials, Sides, Tongue, Startup, Font, Thrift, Size, Contrast, Album, Border, Shadow, Tint, SwapNear, NumbersLeft, Find, Plan, Clock, LimitsUsed, LimitsBoth, LimitsWarn, Island, IslandOpens, IsleAgents, IsleLimits, IsleDay, IsleNews, IsleLook, IsleShape, IsleRound, IsleWide, IsleRest, IsleStay, IsleGlow, IsleSongs, IsleWay, AskClaudeApp, AskCodexApp, AskClaudeCode, AskCodexCli }
 
 pub enum Kind { Switch, Pick(Vec<str>), Text(str), Slide { low: f32, high: f32 }, Head }
 
@@ -287,7 +288,7 @@ pub fn rows(section: u8) -> Vec<Row> {
             row(.Bars, "Volume and brightness", .Switch),
             noted(.IsleNews, "New notifications", "In place of the pop-ups of Windows; calls and alarms keep theirs", .Switch),
         ]
-        12 => [head("Versions"), noted(.Fresh, "Look for new versions", "Asks GitHub once a day and installs nothing by itself", .Switch)]
+        12 => [head("Versions"), noted(.Fresh, "Look for new versions", "Asks GitHub a few times a day", .Switch), noted(.Renew, "Keep Float up to date by itself", "Fetched quietly, and put in when Float starts or while you are away", .Switch)]
         _ => []
     }
 }
@@ -410,6 +411,7 @@ pub fn Look.get(l: Look, f: Field) -> f32 {
         .NearOnly => flag(l.near_only)
         .Profiles => flag(l.profiles)
         .Fresh => flag(l.fresh)
+        .Renew => flag(l.renew)
         .Asks => l.asks.to_f32()
         .Chime => flag(l.chime)
         .Dials => l.dials.to_f32()
@@ -515,6 +517,7 @@ pub fn Look.put(mut l: Look, f: Field, v: f32) {
         .NearOnly => l.near_only = on
         .Profiles => l.profiles = on
         .Fresh => l.fresh = on
+        .Renew => l.renew = on
         .Asks => l.asks = n
         .Chime => l.chime = on
         .Dials => l.dials = n

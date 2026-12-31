@@ -2,7 +2,7 @@
 namespace float
 
 @derive(std.Json)
-struct Saved { pins: Vec<float.dock.Pin> = [], layout: float.layout.Layout = .{}, look: float.prefs.Look = .{}, recent: Vec<str> = [], texts: float.prefs.Texts = .{}, diary: float.app.Diary = .{}, slots: Vec<float.start.Slot> = [] }
+struct Saved { pins: Vec<float.dock.Pin> = [], layout: float.layout.Layout = .{}, look: float.prefs.Look = .{}, recent: Vec<str> = [], texts: float.prefs.Texts = .{}, diary: float.app.Diary = .{}, slots: Vec<float.start.Slot> = [], version: str = "", told: str = "" }
 
 pub fn own_path() -> str needs { float.win.Win } {
     let path: Vec<u16> = Vec.filled(1024, 0)
@@ -59,7 +59,7 @@ fn keep_own(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs } {
     if was.has != 0 { std.sys.write_text("${folder()}\\screen-${a.place_no}.json", std.json.encode(was)) catch { _ => {} } }
 }
 
-fn all_of(a: float.app.App) -> Saved { Saved { pins: a.dock.pins(), layout: a.layout.clone(), look: a.look, recent: a.start.recent.clone(), texts: a.texts.clone(), diary: a.diary.clone(), slots: a.start.slots.clone() } }
+fn all_of(a: float.app.App) -> Saved { Saved { pins: a.dock.pins(), layout: a.layout.clone(), look: a.look, recent: a.start.recent.clone(), texts: a.texts.clone(), diary: a.diary.clone(), slots: a.start.slots.clone(), version: float.updates.VERSION.clone(), told: a.fresh.told.clone() } }
 
 fn newest_copy() -> str needs { std.sys.Fs, float.win.Win } {
     let best = ""
@@ -106,6 +106,7 @@ fn grant(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win, f
             a.tuned = false
             reload(mut a)
         }
+        6 => { remember(mut a); let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(own_path()), float.win.wide(""), 0, 1) }
         _ => {}
     }
 }
@@ -113,6 +114,19 @@ fn grant(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win, f
 fn on_path(names: [str]) -> str needs { std.sys.Env, std.sys.Fs } {
     for dir in (std.sys.Env.var("PATH") ?? "").split(";") { for n in names { let file = "${dir.trim()}\\$n"; if !dir.trim().is_empty() && (std.sys.Fs.exists(file) catch { _ => false }) { return file } } }
     ""
+}
+
+fn know_versions(mut a: float.app.App, saved: Saved) needs { std.sys.Env, std.sys.Fs } {
+    if a.second { return }
+    a.fresh.told = saved.told.clone()
+    a.fresh.bad = float.updates.skipped(folder())
+    if float.updates.waiting(folder()) is .Some(w) { a.fresh.ready = w.0.clone() }
+    let (version, notes) = float.updates.notes(folder())
+    a.fresh.notes_of = version
+    a.fresh.notes = notes
+    if a.greets || saved.version == float.updates.VERSION { return }
+    a.fresh.large = float.updates.large(float.updates.VERSION, saved.version)
+    a.changed = true
 }
 
 fn restore(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
@@ -137,6 +151,7 @@ fn restore(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Win,
     a.desk_.kept = stash.items.clone()
     let look = saved.look
     look.startup = float.install.starts()
+    know_versions(mut a, saved)
     a.set_look(look)
     a.sync()
 }
@@ -346,6 +361,8 @@ pub fn main() -> u8 {
             float.install.remove(std.sys.Env.var("USERPROFILE") ?? return 1, base, menu)
             return 0
         }
+        if word == "try" { return if std.sys.Env.arg(1) == .Some(float.updates.VERSION) && !float.board.packed().is_empty() { 0 } else { 1 } }
+        if word.is_empty() && float.install.is_installed(own_path()) && float.install.renew(own_path(), folder()) { return 0 }
         if word.is_empty() && float.win.Win.find_titled(0, float.win.wide("Float keys")) != 0 { float.install.close_running(); float.win.Win.sleep(700) }
         if word == "icons" { provide { std.Unsafe, float.shell.Call } { float.icons.help() }; return 0 }
         if word == "status" { float.hook.status() catch { _ => {} }; return 0 }

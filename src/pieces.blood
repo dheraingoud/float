@@ -140,8 +140,8 @@ fn App.draw_small(mut a: App, v: u64, p: float.layout.Piece, left: f32, wide: f3
 pub fn App.finished(mut a: App, move done: float.chores.Done) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
     match move done {
         .Radios(s) => a.radio = s
-        .Fresh(r) => if r is .Some(one) { a.release = one.clone(); a.tell(.{ icon: "\u{E777}", title: "Float ${one.version} is ready", body: "You have ${float.updates.VERSION}", button: "Update", act: .Own(5) }, 20_000) }
-        .Fetched(file) => if file.is_empty() { a.say("The new version could not be fetched whole, so nothing changed") } else { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(file), float.win.wide("install"), 0, 0); a.quit = true }
+        .Fresh(r) => a.fresh_news(r)
+        .Fetched(version) => a.fetched(version)
         .Tasks(all) => { a.tasks = all.clone(); a.page_stale = true }
         .Lamps(all) => { a.lamps = all.clone(); a.page_stale = true }
         .Mark { word, canvas } => a.faces.insert("mark|$word", canvas.clone())

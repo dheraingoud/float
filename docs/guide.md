@@ -201,6 +201,12 @@ Everything is in `~/.float`:
 | Ask | Your own Claude or Codex, which Float hands the question to | When you send one |
 | Web search | The search engine you chose, in your browser | When you pick a web result |
 | Icons of services | The service's own website | When its app isn't installed |
-| New versions | `api.github.com` | Once a day, when Float is installed |
+| New versions | `api.github.com`, `github.com` | Every six hours, when Float is installed |
 
-New versions are only fetched when you ask, and are checked against the checksums published with them.
+New versions are checked against the checksums published with them, and are run once before they go in.
+
+## Updates
+
+Float keeps itself up to date without asking. A new version is fetched quietly and goes in the next time Float starts, or while you are away from the PC. Your settings stay. If it does not start, the version before it comes back.
+
+**Settings > About Float** shows your version, what is new, and a button to check right away. There you can also switch off **Keep Float up to date by itself**, and Float then only tells you once that a version is out. Without **Look for new versions**, it does not ask at all.

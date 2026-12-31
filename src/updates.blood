@@ -1,11 +1,12 @@
-/// New versions: asked for once a day from the project's page on GitHub, and fetched only when you say so.
-/// Every file is checked against the sums published with it before it is used.
+/// New versions: looked for quietly on GitHub, fetched, checked against the sums published with them, and laid ready.
+/// They go in when Float next starts, see install.blood. A version that failed on this PC is never tried again.
 namespace float.updates
 
 pub const VERSION: str = "0.1.0"
 pub const PAGE: str = "https://api.github.com/repos/dheraingoud/float/releases/latest"
+pub const CHANGES: str = "https://github.com/dheraingoud/float/releases"
 
-pub struct Release { version: str, program: str, sums: str }
+pub struct Release { version: str, program: str, sums: str, notes: str = "" }
 
 fn parts(version: str) -> Vec<u64> {
     let out: Vec<u64> = []
@@ -28,7 +29,8 @@ pub fn newer(there: str, here: str) -> bool {
 pub fn read(text: str) -> Option<Release> {
     let v = std.json.Value.parse(text) catch { _ => return .None }
     let tag = v.get_view("tag_name") ?? return .None
-    let r = Release { version: (tag.as_str_view() ?? return .None).to_owned(), program: "", sums: "" }
+    let r = Release { version: (tag.as_str_view() ?? return .None).to_owned().replace("v", ""), program: "", sums: "" }
+    if v.get_view("body") is .Some(body) && body.as_str_view() is .Some(words) { r.notes = words.to_owned() }
     let .Some(.List { items }) = v.get_view("assets") else { return .None }
     for i in 0..items.len() {
         let name = (items[i].get_view("name") ?? continue).as_str_view() ?? continue
@@ -40,8 +42,7 @@ pub fn read(text: str) -> Option<Release> {
 }
 
 pub fn look() -> Option<Release> needs { float.win.Win } {
-    let r = read(float.net.get(PAGE) ?? return .None) ?? return .None
-    if newer(r.version, VERSION) { .Some(r) } else { .None }
+    read(float.net.get(PAGE) ?? return .None)
 }
 
 pub fn sum(bytes: [u8]) -> str {
@@ -59,14 +60,69 @@ pub fn agrees(sums: str, name: str, bytes: [u8]) -> bool {
     false
 }
 
+pub fn large(there: str, here: str) -> bool {
+    let (a, b) = (parts(there), parts(here))
+    newer(there, here) && a.len() > 1 && b.len() > 1 && (a[0] != b[0] || a[1] != b[1])
+}
+
+pub fn changes(notes: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in notes.lines() { let l: str = line.trim(); if l.starts_with("- ") || l.starts_with("* ") { let words: str = l[2..l.len()].clone(); out.push(words.replace("`", "").replace("**", "")) } }
+    out
+}
+
+fn text_of(file: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(file) catch { _ => "" }).trim() }
+
+pub fn skipped(folder: str) -> str needs { std.sys.Fs } { text_of("$folder\\update\\skip.txt") }
+
+pub fn skip(folder: str, version: str) needs { std.sys.Fs } { std.sys.write_text("$folder\\update\\skip.txt", version) catch { _ => {} } }
+
+pub fn keep_notes(folder: str, version: str, notes: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("$folder\\update") catch { _ => return }
+    std.sys.write_text("$folder\\update\\notes.txt", "$version\n$notes") catch { _ => {} }
+}
+
+pub fn notes(folder: str) -> (str, str) needs { std.sys.Fs } {
+    let text = text_of("$folder\\update\\notes.txt")
+    let first = text.split("\n")[0].trim()
+    (first, text)
+}
+
 pub fn fetch(r: Release, folder: str) -> str needs { std.sys.Fs, float.win.Win } {
     let to = "$folder\\update"
+    if waiting(folder) is .Some(w) && w.0 == r.version { return r.version.clone() }
     let sums = float.net.get(r.sums) ?? return ""
     let bytes = float.net.bytes(r.program) ?? return ""
     if !agrees(sums, "float.exe", bytes) { return "" }
-    std.sys.Fs.make_dir_all(to) catch { _ => return "" }
-    std.sys.Fs.write("$to\\float.exe", bytes) catch { _ => return "" }
-    "$to\\float.exe"
+    try {
+        std.sys.Fs.make_dir_all(to)?
+        std.sys.Fs.write("$to\\float.exe", bytes)?
+        if !float.install.runs("$to\\float.exe", r.version) { std.sys.Fs.remove("$to\\float.exe")?; return "" }
+        std.sys.Fs.write_atomic("$to\\next.txt", "${r.version}\n${sum(bytes)}")?
+    } catch { _ => return "" }
+    keep_notes(folder, r.version, r.notes)
+    r.version.clone()
+}
+
+pub fn waiting(folder: str) -> Option<(str, Vec<u8>)> needs { std.sys.Fs } {
+    let note = text_of("$folder\\update\\next.txt").split("\n")
+    if note.len() < 2 { return .None }
+    let version = note[0].trim()
+    if !newer(version, VERSION) || version == skipped(folder) { return .None }
+    let bytes = std.sys.Fs.read("$folder\\update\\float.exe") catch { _ => return .None }
+    if sum(bytes) == note[1].trim() { .Some((version, bytes)) } else { .None }
+}
+
+pub fn taken(folder: str) needs { std.sys.Fs } { for name in ["next.txt", "float.exe"] { std.sys.Fs.remove("$folder\\update\\$name") catch { _ => {} } } }
+
+test "only a step to a new kind of version is worth a message" {
+    assert large("0.2.0", "0.1.9") && large("1.0.0", "0.9.0")
+    assert !large("0.1.2", "0.1.1") && !large("0.1.0", "0.2.0") && !large("0.2.0", "")
+}
+
+test "the changes of a release are its list, without marks" {
+    let all = changes("The first.\r\n\r\n- A `bar`\r\n* **Bold** words\r\nend")
+    assert all.len() == 2 && all[0] == "A bar" && all[1] == "Bold words"
 }
 
 test "versions are compared by number, not by letters" {
@@ -78,7 +134,7 @@ test "versions are compared by number, not by letters" {
 
 test "a release needs all its files, and a changed file is refused" {
     let whole = r#"{"tag_name":"v0.2.0","assets":[{"name":"float.exe","browser_download_url":"https://github.com/a/float.exe"},{"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/a/SHA256SUMS.txt"}]}"#
-    assert (read(whole) ?? return).version == "v0.2.0"
+    assert (read(whole) ?? return).version == "0.2.0"
     assert read(whole.replace("https://github.com/a/float.exe", "https://evil.example/float.exe")) is .None
     assert read("{}") is .None
     let sums = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  float.exe\n"

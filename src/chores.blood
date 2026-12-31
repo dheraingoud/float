@@ -1,9 +1,9 @@
 /// Work that may take a while, done one after the other on a thread of its own.
 namespace float.chores
 
-pub enum Errand { Fresh, Fetch { release: float.updates.Release, folder: str }, Tasks { home: str, folder: str, app: str }, Lamps, Lamp { n: u64, v: f32 }, Mark { folder: str, word: str, site: str }, Weather { town: str, hot: bool, air: bool }, Radios(Option<(i32, bool)>), Networks, Devices, Join(str), Clip { folder: str, minutes: i64, name: str, shot: bool }, News { file: str, away: i64 }, Listing(str), Index, Squares(str), Walls(str), Lyrics { title: str, artist: str, seconds: i64 }, Plug { home: str, app: u8, on: bool }, Agents(str), Listen { home: str, on: bool }, Limits { home: str, places: str, now: i64 }, Latest(str), Seal { file: str, text: str }, Remove(Vec<str>), Glance { file: str, side: u64, big: bool }, Read(str), Calendar { places: str, away: i64, low: i64, high: i64 } }
+pub enum Errand { Fresh, Sweep { exe: str, home: str }, Notes { folder: str, version: str, notes: str }, Fetch { release: float.updates.Release, folder: str }, Tasks { home: str, folder: str, app: str }, Lamps, Lamp { n: u64, v: f32 }, Mark { folder: str, word: str, site: str }, Weather { town: str, hot: bool, air: bool }, Radios(Option<(i32, bool)>), Networks, Devices, Join(str), Clip { folder: str, minutes: i64, name: str, shot: bool }, News { file: str, away: i64 }, Listing(str), Index, Squares(str), Walls(str), Lyrics { title: str, artist: str, seconds: i64 }, Plug { home: str, app: u8, on: bool }, Agents(str), Listen { home: str, on: bool }, Limits { home: str, places: str, now: i64 }, Latest(str), Seal { file: str, text: str }, Remove(Vec<str>), Glance { file: str, side: u64, big: bool }, Read(str), Calendar { places: str, away: i64, low: i64, high: i64 } }
 
-pub fn Errand.takes_long(e: Errand) -> bool { match e { .Index | .Fetch { .. } | .Walls(_) | .Latest(_) | .Lamps | .Lamp { .. } | .Read(_) | .Calendar { .. } | .Join(_) | .Limits { .. } | .Squares(_) => true, _ => false } }
+pub fn Errand.takes_long(e: Errand) -> bool { match e { .Index | .Fetch { .. } | .Sweep { .. } | .Walls(_) | .Latest(_) | .Lamps | .Lamp { .. } | .Read(_) | .Calendar { .. } | .Join(_) | .Limits { .. } | .Squares(_) => true, _ => false } }
 
 pub enum Done { Fresh(Option<float.updates.Release>), Fetched(str), Tasks(Vec<(str, str)>), Lamps(Vec<f32>), Mark { word: str, canvas: float.paint.Canvas }, Weather { town: str, got: float.weather.Answer }, Radios(float.radios.State), Networks(Vec<float.radios.Network>), Devices(Vec<float.radios.Device>), Clip(Option<float.kept.Item>), Glance { file: str, big: bool, canvas: float.paint.Canvas }, Words(str), News(Vec<float.panel.Note>), Listing { folder: str, names: Vec<str> }, Index { files: Vec<float.finder.File>, games: Vec<float.search.App> }, Latest(Vec<float.finder.File>), Squares(Vec<float.habits.Square>), Walls(Vec<str>), Lyrics(Vec<(i64, str)>), Agents { found: Vec<u8>, plugged: Vec<u8>, status: bool, trouble: str }, Limits(Vec<float.limits.Account>), Calendar(Vec<float.day.Event>), Nothing }
 
@@ -35,6 +35,8 @@ pub fn run(e: Errand) -> Done needs { std.sys.Fs, float.win.Win, float.shell.Ole
         .Lamps => .Lamps(float.bright.others())
         .Lamp { n, v } => { float.bright.set_other(n, v); .Nothing }
         .Fresh => .Fresh(float.updates.look())
+        .Sweep { exe, home } => { float.install.sweep(exe[0..exe.len() - float.desk.file_name(exe).len() - 1]); float.plug.freshen(home, exe); .Nothing }
+        .Notes { folder, version, notes } => { float.updates.keep_notes(folder, version, notes); .Nothing }
         .Fetch { release, folder } => .Fetched(float.updates.fetch(release, folder))
         .Radios(set) => .Radios(float.radios.state(set))
         .Networks => .Networks(float.radios.networks())

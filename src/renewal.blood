@@ -1,0 +1,102 @@
+/// How Float keeps itself new without getting in the way: it looks, fetches and waits for a moment that bothers nobody.
+/// A message comes only for a step to a new kind of version; everything else is told in Settings, under About.
+namespace float.app
+
+const LOOK_MS: u64 = 21_600_000
+const AWAY_FROM_PC: u32 = 900_000
+
+pub struct Newer { busy: u8 = 0, trouble: str = "", ready: str = "", bad: str = "", notes: str = "", notes_of: str = "", told: str = "", checked: str = "", by_hand: bool = false, large: bool = false }
+
+pub struct FreshLine { words: str = "", button: str = "", act: u8 = 5, strong: bool = false }
+
+fn App.watch_versions(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    if a.second || a.alone { return }
+    if a.fresh.large && a.beats == 12 { a.fresh.large = false; a.tell(.{ icon: "\u{E777}", title: "Float ${float.updates.VERSION} is here", body: "It brings new things", button: "Show me", act: .Own(8) }, 12_000) }
+    if !a.installed { return }
+    if a.beats == 90 { a.errands.push(.Sweep { exe: float.own_path(), home: a.desk_.home.clone() }) }
+    if a.look.fresh && a.beats >= 60 && (a.fresh_at == 0 || a.now - a.fresh_at > LOOK_MS) { a.look_for_versions() }
+    if a.beats % 60 == 0 && a.rests() { a.wish = 6 }
+}
+
+fn App.look_for_versions(mut a: App) {
+    if a.fresh.busy != 0 { return }
+    a.fresh_at = a.now
+    a.fresh.busy = 1
+    a.fresh.trouble = ""
+    a.errands.push(.Fresh)
+    a.page_stale = true
+}
+
+fn App.rests(a: App) -> bool needs { float.win.Win } {
+    if a.fresh.ready.is_empty() || a.beats < 300 || a.edit || a.hidden || !(a.open is .Nothing) || a.isle.out || a.ask.busy { return false }
+    if (a.track.on && a.track.playing) || !a.diary.timers.is_empty() || !a.world.requests.is_empty() || !a.world.away("", a.now).is_empty() { return false }
+    let last: [u32; 2] = [8, 0]
+    float.win.Win.last_input(mut last) != 0 && float.win.Win.ticks_32().wrapping_sub(last[1]) > AWAY_FROM_PC
+}
+
+fn App.fresh_news(mut a: App, r: Option<float.updates.Release>) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    a.fresh.busy = 0
+    a.page_stale = true
+    let .Some(one) = r else { a.fresh.trouble = "GitHub did not answer, so Float asks again later"; a.fresh.by_hand = false; return }
+    a.release = one.clone()
+    a.fresh.checked = a.time.clone()
+    if one.version == float.updates.VERSION && a.fresh.notes_of != one.version {
+        a.fresh.notes = one.notes.clone()
+        a.fresh.notes_of = one.version.clone()
+        a.errands.push(.Notes { folder: a.desk_.folder.clone(), version: one.version.clone(), notes: one.notes.clone() })
+    }
+    if !float.updates.newer(one.version, float.updates.VERSION) || one.version == a.fresh.bad || one.version == a.fresh.ready { return }
+    if a.installed && a.look.renew { a.fetch_version(false); return }
+    if !a.fresh.by_hand && a.fresh.told != one.version {
+        a.fresh.told = one.version.clone()
+        a.changed = true
+        a.tell(.{ icon: "\u{E777}", title: "Float ${one.version} is out", body: "You have ${float.updates.VERSION}", button: "Show me", act: .Own(8) }, 10_000)
+    }
+    a.fresh.by_hand = false
+}
+
+fn App.fetch_version(mut a: App, now: bool) {
+    if a.fresh.busy != 0 { return }
+    a.fresh.busy = 2
+    a.fresh.by_hand = now
+    a.fresh.trouble = ""
+    a.page_stale = true
+    a.errands.push(.Fetch { release: a.release.clone(), folder: a.desk_.folder.clone() })
+}
+
+fn App.fetched(mut a: App, version: str) {
+    let now = a.fresh.by_hand
+    a.fresh.busy = 0
+    a.fresh.by_hand = false
+    a.page_stale = true
+    if version.is_empty() { a.fresh.trouble = "The new version did not arrive whole or does not run here, so nothing changed"; return }
+    a.fresh.ready = version.clone()
+    a.fresh.notes = a.release.notes.clone()
+    a.fresh.notes_of = version.clone()
+    if now { a.wish = 6 }
+}
+
+fn App.fresh_act(mut a: App, n: u8) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    match n {
+        5 => { a.fresh.by_hand = true; a.look_for_versions() }
+        6 => a.wish = 6
+        7 => a.open_thing(float.updates.CHANGES)
+        8 => { a.shut(); a.section = 12; if !a.edit { a.begin_edit() } }
+        _ => a.fetch_version(true)
+    }
+    a.stale = true
+}
+
+fn App.fresh_line(a: App) -> FreshLine {
+    let f = a.fresh
+    if f.busy == 1 { return .{ words: "Asking GitHub" } }
+    if f.busy == 2 { return .{ words: "Fetching ${a.release.version}" } }
+    if !f.ready.is_empty() { return .{ words: "${f.ready} is ready and goes in when Float next starts", button: "Restart Float", act: 6, strong: true } }
+    if !f.trouble.is_empty() { return .{ words: f.trouble.clone(), button: "Try again" } }
+    let there = a.release.version
+    if !there.is_empty() && float.updates.newer(there, float.updates.VERSION) && there != f.bad {
+        return if a.installed { .{ words: "$there is out", button: "Update now", act: 9, strong: true } } else { .{ words: "$there is out", button: "Get it", act: 7, strong: true } }
+    }
+    if !f.bad.is_empty() && float.updates.newer(f.bad, float.updates.VERSION) { return .{ words: "${f.bad} did not start here, so this version came back", button: "Check now" } }
+    .{ words: if f.checked.is_empty() { "Not checked since Float started" } else { "This is the newest version, checked at ${f.checked}" }, button: "Check now" }
+}

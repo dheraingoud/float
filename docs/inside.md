@@ -65,14 +65,25 @@ GitHub does the same for every push and pull request, in `.github/workflows/chec
 
 ## Publish a release
 
-GitHub builds and publishes releases. Raise `VERSION` in `src/updates.blood`, write what changed under the same number in `CHANGELOG.md`, commit, and push a tag:
+Commits to `main` reach nobody by themselves, so work can land there every day. Write what people will notice under `## Next` in `CHANGELOG.md`. When it is worth a version, run:
 
 ```powershell
-git tag v0.1.0
+.\publish.ps1
 ```
+
+It raises the version, turns `## Next` into its notes, runs the tests and the build, commits, tags and pushes. Then GitHub tests and builds again, starts the finished file, and publishes `float.exe`, its checksum and a proof that it was built from this source.
+
+`.\publish.ps1` makes a small version such as 0.1.2. People get it without a message. `.\publish.ps1 minor` makes a version such as 0.2.0, which Float mentions once after it went in. To take a version back, publish a higher one.
+
+To check a downloaded file:
 
 ```powershell
-git push origin v0.1.0
+gh attestation verify float.exe -R dheraingoud/float
 ```
 
-The workflow in `.github/workflows/release.yml` runs the tests, builds `float.exe`, and publishes it with `SHA256SUMS.txt` and your notes. Installed copies look for the newest release once a day and need exactly these names.
+## How Float updates itself
+
+1. A minute after it starts, and every six hours, Float asks GitHub for the newest version.
+2. It fetches the file, compares it with the published checksum, and runs it once to see that it works on this PC. Then it waits in `~/.float/update`.
+3. It goes in when Float next starts, or when nobody has touched the PC for 15 minutes and no music, timer, agent or full-screen app is running.
+4. The old program is renamed, not overwritten, and watches the new one for 20 seconds. If the new one stops with an error, the old one takes its place again and that version is not tried again.

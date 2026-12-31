@@ -1,5 +1,13 @@
 # Changes
 
+## Next
+
+- The Windows taskbar stays hidden, also when it appears after Float at sign-in
+- The island shows several agents at once: their icons and a count, and those that need you first
+- Float keeps itself up to date: it fetches new versions quietly and puts them in when it starts, or while you are away
+- If a new version does not start on your PC, the one before it comes back by itself
+- About has a button to check for updates and shows what is new
+
 ## 0.1.0
 
 The first release.

@@ -240,6 +240,7 @@ pub struct App {
     ask: Ask = .{}
     release: float.updates.Release = .{ version: "", program: "", sums: "" }
     fresh_at: u64 = 0
+    pub fresh: Newer = .{}
     post: float.asker.Post = .{}
     has_claude: bool = false
     has_codex: bool = false
@@ -1195,7 +1196,7 @@ fn App.act(mut a: App, act: float.panel.Act) needs { float.win.Win, float.shell.
         .Eject(n) => { if n < a.sticks.len() { a.say(if float.drives.eject(a.sticks[n]) { "${a.sticks[n]}: can be pulled out now" } else { "${a.sticks[n]}: is still in use" }) }; a.sticks = float.drives.removable(); a.page_stale = true; return }
         .Choose(n) => { a.choose_tile(n); return }
         .Jump(n) => { if n < a.jumps.len() { a.open_thing(a.jumps[n]) } }
-        .Own(5) => { a.errands.push(.Fetch { release: a.release.clone(), folder: a.desk_.folder.clone() }); a.shut(); a.say("Fetching the new version"); return }
+        .Own(n) if n >= 5 => { a.fresh_act(n); return }
         .Own(n) => { if n == 3 && !a.armed { a.armed = true } else { a.armed = false; a.wish = n + 1 }; a.page_stale = true; a.stale = true; return }
         .Guest(i) => a.poke(i, false)
         .Ask(q) => { a.ask_act(q); return }
@@ -1268,7 +1269,7 @@ pub fn App.heartbeat(mut a: App) needs { float.win.Win, float.shell.Ole, float.s
     a.watch_screens()
     a.watch_extras()
     if a.beats == 2 { a.ask_start() }
-    if a.look.fresh && a.installed && !a.second && !a.alone && a.now > 60_000 && (a.fresh_at == 0 || a.now - a.fresh_at > 86_400_000) { a.fresh_at = a.now; a.errands.push(.Fresh) }
+    a.watch_versions()
     a.want_words()
     if a.look.bars && a.open == .Nothing {
         let bright = float.bright.level()
@@ -1535,7 +1536,7 @@ fn App.studio(mut a: App) -> float.panel.Page needs { float.win.Win } {
     for one in TILES { names.push(one.0.clone()) }
     let plans: Vec<(str, str, u8)> = []
     for one in a.limits { plans.push((one.mark(), one.id(), float.limits.seat(a.texts.seats, one.id()))) }
-    let desk = float.panel.Desk { plans: move plans, spare: move spare, look: a.look, texts: a.texts.clone(), tiles: move names, seen: a.desk_.seen.clone(), agents: a.agents.clone(), plugged: a.plugged.clone(), status: a.listens, trouble: a.trouble.clone(), writing: a.writing, draft: a.draft.clone(), sought: a.sought.clone(), sky: a.sky_words(), installed: a.installed, armed: a.armed, second: a.second }
+    let desk = float.panel.Desk { plans: move plans, spare: move spare, look: a.look, texts: a.texts.clone(), tiles: move names, seen: a.desk_.seen.clone(), agents: a.agents.clone(), plugged: a.plugged.clone(), status: a.listens, trouble: a.trouble.clone(), writing: a.writing, draft: a.draft.clone(), sought: a.sought.clone(), sky: a.sky_words(), installed: a.installed, armed: a.armed, second: a.second, fresh: a.fresh_line(), news: float.updates.changes(a.fresh.notes), news_of: a.fresh.notes_of.clone() }
     float.panel.studio(a.section, desk, std.num.min(a.floor / k - a.look.high - a.look.edge * 2.0 - 24.0, 628.0), a.faces, a.ink(), mut a.type_, k)
 }
 

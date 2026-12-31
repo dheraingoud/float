@@ -4,6 +4,7 @@ namespace float.install
 const USER: u64 = 0xFFFF_FFFF_8000_0001
 const RUN: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 const LISTED: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Float"
+const TRIAL_MS: u32 = 20_000
 
 fn put_text(path: str, name: str, value: str) -> bool needs { float.win.Win } {
     let units = float.win.wide(value)
@@ -22,14 +23,83 @@ pub fn place(base: str) -> str { "$base\\Programs\\Float" }
 
 pub fn is_installed(exe: str) -> bool { exe.lower().contains("\\programs\\float\\") }
 
-pub fn copy(exe: str, to: str) -> bool needs { std.sys.Fs } {
-    let from_ = exe[0..exe.len() - float.desk.file_name(exe).len() - 1].clone()
-    try {
-        std.sys.Fs.make_dir_all(to)?
-        std.sys.Fs.write("$to\\float.exe", std.sys.Fs.read(exe)?)?
-        if std.sys.Fs.exists("$from_\\keys.dll")? { std.sys.Fs.write("$to\\keys.dll", std.sys.Fs.read("$from_\\keys.dll")?)? }
-    } catch { _ => return false }
+fn free_name(to: str, kept: str) -> str needs { std.sys.Fs } {
+    for n in 0..9 {
+        let name = "$to\\float.old$n.exe"
+        if name == kept { continue }
+        std.sys.Fs.remove(name) catch { _ => {} }
+        if !(std.sys.Fs.exists(name) catch { _ => true }) { return name }
+    }
+    ""
+}
+
+pub fn put_in(to: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs } {
+    let mine = "$to\\float.exe"
+    let new = "$to\\float.new"
+    try { std.sys.Fs.make_dir_all(to)?; std.sys.Fs.write(new, bytes)? } catch { _ => return .None }
+    if (std.sys.Fs.read(new) catch { _ => [] }) != bytes { return .None }
+    let old = free_name(to, "")
+    if old.is_empty() { return .None }
+    let had = std.sys.Fs.exists(mine) catch { _ => false }
+    if had { std.sys.Fs.rename(mine, old) catch { _ => return .None } }
+    std.sys.Fs.rename(new, mine) catch { _ => { if had { std.sys.Fs.rename(old, mine) catch { _ => {} } }; return .None } }
+    .Some(old)
+}
+
+pub fn put_back(to: str, old: str) -> bool needs { std.sys.Fs } {
+    let spare = free_name(to, old)
+    if spare.is_empty() { return false }
+    std.sys.Fs.rename("$to\\float.exe", spare) catch { _ => return false }
+    std.sys.Fs.rename(old, "$to\\float.exe") catch { _ => { std.sys.Fs.rename(spare, "$to\\float.exe") catch { _ => {} }; return false } }
     true
+}
+
+pub fn sweep(to: str) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(to) catch { _ => return } { if f.name.starts_with("float.old") || f.name == "float.new" { std.sys.Fs.remove("$to\\${f.name}") catch { _ => {} } } }
+}
+
+pub fn runs(exe: str, version: str) -> bool needs { float.win.Win } {
+    let made = float.win.Made {}
+    let line = float.win.wide("\"$exe\" try $version")
+    if float.win.Win.start_process(0, mut line, 0, 0, 0, 0x0800_0000, 0, float.win.wide("C:\\"), float.win.Startup { input: 0, output: 0, error: 0 }, mut made) == 0 { return false }
+    let _ = float.win.Win.close_handle(made.thread)
+    let code: u32 = 1
+    let ended = float.win.Win.wait_for(made.process, 60_000) == 0
+    let _ = if ended { float.win.Win.exit_code(made.process, mut code) } else { float.win.Win.end_process(made.process, 1) }
+    let _ = float.win.Win.close_handle(made.process)
+    ended && code == 0
+}
+
+fn stays() -> bool needs { float.win.Win } {
+    for _ in 0..100 {
+        let one = float.win.Win.find_titled(0, float.win.wide("Float keys"))
+        if one == 0 { float.win.Win.sleep(200); continue }
+        let id: u32 = 0
+        let _ = float.win.Win.owner_process(one, mut id)
+        let process = float.win.Win.open_process(0x101000, 0, id)
+        if process == 0 { return false }
+        let code: u32 = 0
+        let still = float.win.Win.wait_for(process, TRIAL_MS) != 0
+        let _ = float.win.Win.exit_code(process, mut code)
+        let _ = float.win.Win.close_handle(process)
+        return still || code == 0
+    }
+    false
+}
+
+pub fn renew(exe: str, folder: str) -> bool needs { std.sys.Fs, float.win.Win } {
+    let .Some((version, bytes)) = float.updates.waiting(folder) else { return false }
+    let to = exe[0..exe.len() - float.desk.file_name(exe).len() - 1].clone()
+    float.updates.taken(folder)
+    close_running()
+    let .Some(old) = put_in(to, bytes) else { return false }
+    let _ = put_text(LISTED, "DisplayVersion", version)
+    let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(exe), float.win.wide(""), 0, 1)
+    if stays() { return true }
+    close_running()
+    float.updates.skip(folder, version)
+    if put_back(to, old) { let _ = put_text(LISTED, "DisplayVersion", float.updates.VERSION) }
+    false
 }
 
 fn link_script(target: str, menu: str) -> str { "-NoProfile -WindowStyle Hidden -Command \"$$s=(New-Object -ComObject WScript.Shell).CreateShortcut('${menu.replace("'", "''")}\\Float.lnk');$$s.TargetPath='${target.replace("'", "''")}';$$s.Save()\"" }
@@ -48,8 +118,9 @@ pub fn close_running() needs { float.win.Win } {
 pub fn add(exe: str, base: str, menu: str) -> bool needs { std.sys.Fs, float.win.Win } {
     let to = place(base)
     close_running()
-    if !copy(exe, to) { return false }
     let mine = "$to\\float.exe"
+    let bytes = std.sys.Fs.read(exe) catch { _ => [] }
+    if bytes.is_empty() || put_in(to, bytes) is .None { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(mine), float.win.wide(""), 0, 1); return false }
     for (name, value) in [("DisplayName", "Float"), ("DisplayVersion", float.updates.VERSION.clone()), ("DisplayIcon", mine.clone()), ("InstallLocation", to.clone()), ("UninstallString", "\"$mine\" uninstall")] { let _ = put_text(LISTED, name, value) }
     quietly("powershell.exe", link_script(mine, menu))
     let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(mine), float.win.wide(""), 0, 1)
@@ -64,7 +135,23 @@ pub fn remove(home: str, base: str, menu: str) needs { std.sys.Env, std.sys.Fs, 
     startup("", false)
     let _ = float.win.Win.registry_drop(USER, float.win.wide(LISTED))
     std.sys.Fs.remove("$menu\\Float.lnk") catch { _ => {} }
-    quietly("cmd.exe", "/c timeout /t 2 /nobreak >nul & del /q \"${place(base)}\\float.exe\" \"${place(base)}\\keys.dll\" & rmdir \"${place(base)}\"")
+    quietly("cmd.exe", "/c timeout /t 2 /nobreak >nul & del /q \"${place(base)}\\float*.exe\" \"${place(base)}\\float.new\" \"${place(base)}\\keys.dll\" & rmdir \"${place(base)}\"")
+}
+
+fn held(to: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$to\\float.exe") catch { _ => "" } }
+
+test "a new program takes the place of the old one, which can come back" {
+    provide { std.sys.Host } {
+        let home = std.test.TempDir.new() catch { _ => return }
+        let to = home.path().clone()
+        assert put_in(to, std.bytes.of_str("one")) is .Some(_)
+        let old = put_in(to, std.bytes.of_str("two")) ?? ""
+        assert held(to) == "two" && !old.is_empty()
+        assert put_back(to, old) && held(to) == "one"
+        sweep(to)
+        assert (std.sys.Fs.list(to) catch { _ => [] }).len() == 1
+        std.test.TempDir.close(move home) catch { _ => {} }
+    }
 }
 
 test "a name with an apostrophe cannot break out of the shortcut script" {

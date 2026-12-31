@@ -16,12 +16,14 @@ const KEYS: [(str, str); 9] = [
     ("What you copied", "Win V"), ("Walk along the bar", "Win B"), ("Tools", "Win X"), ("Sound", "Win Ctrl V"),
 ]
 
+const NEWS_LINES: u64 = 14
+
 const OWN: [(str, str, str); 5] = [
     ("Save a copy", "Goes to your Documents folder", "Save"), ("Bring a copy back", "Takes the newest one from Documents or Downloads", "Bring back"), ("Install Float", "Adds it to Start and to the apps of Windows", "Install"),
     ("Remove Float", "Gives everything back and keeps your settings", "Remove"), ("Same as the main screen", "Forgets what you chose for this screen alone", "Forget"),
 ]
 
-pub struct Desk { spare: Vec<float.layout.Piece>, look: float.prefs.Look, texts: float.prefs.Texts, tiles: Vec<str>, seen: Vec<str>, agents: Vec<u8>, plugged: Vec<u8>, status: bool, trouble: str, writing: Option<float.prefs.Field>, draft: str, installed: bool, armed: bool, second: bool, plans: Vec<(str, str, u8)> = [], sought: str = "", sky: str = "" }
+pub struct Desk { spare: Vec<float.layout.Piece>, look: float.prefs.Look, texts: float.prefs.Texts, tiles: Vec<str>, seen: Vec<str>, agents: Vec<u8>, plugged: Vec<u8>, status: bool, trouble: str, writing: Option<float.prefs.Field>, draft: str, installed: bool, armed: bool, second: bool, plans: Vec<(str, str, u8)> = [], sought: str = "", sky: str = "", fresh: float.app.FreshLine = .{}, news: Vec<str> = [], news_of: str = "" }
 
 fn button(mut p: Page, words: str, right: f32, y: f32, strong: bool, act: Act, ink: Ink, mut t: float.text.Type, k: f32) -> f32 needs { float.win.Win } {
     let w = t.width(.Strong, words) / k + 30.0
@@ -263,6 +265,29 @@ fn extras_of(mut p: Page, section: u8, from_: f32, d: Desk, faces: Map<str, floa
             y = words_in(mut p, "Only what you switch on: weather from Open-Meteo, your calendar address, public GitHub squares, song words from LRCLIB, and the question whether there is a new version. There is no account and nobody counts you.", y + 34.0, ink, mut t, k)
         }
         12 => {
+            if !d.second {
+                title(mut p, "This version", y, ink, mut t, k)
+                y += 40.0
+                slab(mut p, y, 58.0, ink, k)
+                let w = if d.fresh.button.is_empty() { 0.0 } else { button(mut p, d.fresh.button, END, y + 13.0, d.fresh.strong, .Own(d.fresh.act), ink, mut t, k) }
+                let _ = t.draw(mut p.canvas, .Body, 18.0 * k, (y + 25.0) * k, 300.0 * k, "Float ${float.updates.VERSION}", ink.text, 1.0)
+                let _ = t.draw(mut p.canvas, .Small, 18.0 * k, (y + 43.0) * k, (END - w - 30.0) * k, d.fresh.words, ink.text, 0.55)
+                y += 76.0
+                if !d.news.is_empty() {
+                    title(mut p, "New in ${d.news_of}", y, ink, mut t, k)
+                    y += 40.0
+                    let lines: Vec<(str, bool)> = []
+                    for one in d.news { let first = true; for l in t.wrap(.Small, one, (BODY_W - 52.0) * k) { if lines.len() < NEWS_LINES { lines.push((l.clone(), first)); first = false } } }
+                    let h = lines.len().to_f32() * 19.0 + 66.0
+                    slab(mut p, y, h, ink, k)
+                    for i in 0..lines.len() {
+                        if lines[i].1 { p.canvas.dot(21.0 * k, (y + 21.0 + i.to_f32() * 19.0) * k, 2.0 * k, ink.accent, 1.0) }
+                        let _ = t.draw(mut p.canvas, .Small, 32.0 * k, (y + 25.0 + i.to_f32() * 19.0) * k, (BODY_W - 48.0) * k, lines[i].0, ink.text, 0.85)
+                    }
+                    choice(mut p, "All changes", 18.0, y + h - 44.0, 120.0, false, .Own(7), ink, mut t, k)
+                    y += h + 18.0
+                }
+            }
             title(mut p, "Your settings and this copy", y, ink, mut t, k)
             y += 40.0
             let shown: Vec<u64> = []
