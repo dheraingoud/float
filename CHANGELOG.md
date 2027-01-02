@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 0.1.3
 
 - Rest the pointer on anything in the bar to see what it is: app names, battery and charging, Wi-Fi name and signal
 - The network icon shows the real state as it changes: connecting, connected, no internet, sign-in needed or no network
