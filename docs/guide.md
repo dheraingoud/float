@@ -71,6 +71,10 @@ The bar is a row of panes. To change it, right-click the bar, choose **Settings*
 
 **Hidden icons** shows the background icons other programs normally put next to the Windows clock.
 
+Rest the pointer on anything in the bar and a small label says what it is and how it is doing: the name of an app, the battery with its charge, the network with its signal, the song, the date. It waits as long as labels in Windows do.
+
+The network icon shows what Windows reports at that moment: connecting, connected, connected without internet, sign-in needed, no network, or Wi-Fi off.
+
 ## Agents and AI limits
 
 ### Connect an agent
@@ -185,7 +189,6 @@ Everything is in `~/.float`:
 | `kept.bin` | Clipboard history, encrypted for your Windows account |
 | `kept/` | Copied pictures and screenshots |
 | `icons/` | Icons of services |
-| `library/` | The keyboard library, unpacked from `float.exe` |
 | `stopped.txt` | What went wrong, if Float stopped by itself |
 
 **Settings > About Float** saves a copy of your settings to Documents and reads it back.

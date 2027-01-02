@@ -13,7 +13,7 @@ Float is one Windows program written in [Blood](https://github.com/anomalyco/blo
 | Drawing | `paint`, `text`, `surface`, `frost`, `glass` | Shapes, glyphs, layered windows, live blur, window previews |
 | Windows | `win`, `shell`, `desk`, `dock`, `tray`, `porter`, `radios`, `mixer` | Win32, COM, open windows, the taskbar, background icons, devices |
 | Agents | `apps`, `plug`, `hook`, `pipe`, `world`, `limits`, `asker` | Hooks, requests and answers, plans, questions |
-| Keyboard | `keys/` | A small library with the keyboard hook, carried inside `float.exe` and unpacked to `~/.float/library` |
+| Calls from Windows | `keys`, `board`, `wire` | The functions Windows calls for a key, a tray icon or a network change, and the threads that wait for them |
 
 ## How it runs
 
@@ -24,7 +24,8 @@ The loop sleeps until Windows has something to say. It draws only while somethin
 - **Drawing.** A shape is a distance function, blended into a premultiplied bitmap. Each glyph is rasterised once and kept. `UpdateLayeredWindow` puts the bitmap on screen.
 - **Live glass.** One window behind Float's own holds blurred panes, drawn by the Windows compositor on the graphics card.
 - **Icons.** Windows keeps a 256-pixel copy of every icon it hands out for as long as a program lives. So a second `float.exe` fetches them, passes the finished pixels back through a pipe, and leaves a few seconds later.
-- **Readings.** Processor, memory, disk and graphics figures come straight from the system calls that count them, without the performance counter library and its tables.
+- **Readings.** Processor, memory, disk and graphics figures come straight from the system calls that count them, without the performance counter library and its tables. The graphics card can take 100 ms to answer, so it is asked on another thread.
+- **Network.** The Wi-Fi card reports its own state, and Windows reports whether the internet answers. Windows calls Float when either changes.
 - **Motion.** Every size and position is a spring. A new target keeps the current speed, so any movement can be turned around halfway.
 - **The island.** What is on show small travels to its place in the open card. Its content is laid out once at its final place and scaled as one picture, and its window keeps one size while it moves, so nothing trembles. Words change through a short blur.
 
@@ -37,7 +38,7 @@ The loop sleeps until Windows has something to say. It draws only while somethin
 - The Windows taskbar is hidden while Float runs, and its earlier state is written to disk. Float takes it whenever it appears, also when Windows starts it after Float or starts it again. If something shows it, a window event hides it at once.
 - A guard process waits for Float to end. If Float stops by itself, the guard gives the taskbar back and starts Float again.
 - `float restore` does the same by hand.
-- The keyboard hook only decides who gets a key. If a modifier key gets stuck, it is released with the next key press.
+- The keyboard hook sits in `float.exe` itself and only decides who gets a key. If a modifier key gets stuck, it is released with the next key press.
 
 ## Build and test
 
@@ -50,13 +51,7 @@ blood test
 ```
 
 ```powershell
-blood build float.main --opt 2 --lto full -o float.exe
-```
-
-The keyboard library is its own small project:
-
-```powershell
-cd keys; blood test; blood build keys --emit cdylib --opt s -o ../keys.dll; cd ..
+blood build float.main --opt z --lto full -o float.exe
 ```
 
 `float.exe beside` runs a trial copy that leaves the Windows taskbar and the keyboard alone.

@@ -1,5 +1,13 @@
 # Changes
 
+## Next
+
+- Rest the pointer on anything in the bar to see what it is: app names, battery and charging, Wi-Fi name and signal
+- The network icon shows the real state as it changes: connecting, connected, no internet, sign-in needed or no network
+- Nothing is packed inside or unpacked any more, and installing or removing Float starts no other programs
+- No more small hitches with Graphics card on the bar
+- A third smaller, and it runs on PCs without the Visual C++ runtime
+
 ## 0.1.2
 
 - The power button in Start opens a card with Lock, Sign out, Sleep, Hibernate, Restart and Shut down

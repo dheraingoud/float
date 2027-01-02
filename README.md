@@ -19,9 +19,9 @@
 
 | | |
 | --- | --- |
-| **3 MB** | the whole program, in one file |
-| **Under 1%** | of one processor core at rest |
-| **23 MB** | of memory |
+| **2 MB** | the whole program, in one file |
+| **Under 2%** | of one processor core at rest |
+| **22 MB** | of memory |
 | **2 to 7 ms** | to draw a frame of the opening island, so it keeps up with a 60 Hz screen |
 
 There is no browser engine and no UI framework. Float draws its own pixels, and stops drawing when nothing changes. App icons are fetched by a helper that closes itself, so the memory they need goes with it. These numbers were measured on the laptop it was built on.
@@ -43,7 +43,13 @@ Download [`float.exe`](https://github.com/dheraingoud/float/releases/latest/down
 
 The first time, the island comes down and helps you set it up, and offers to install Float. You can also do that later in **Settings > About Float**. Updates keep your settings.
 
-It needs Windows 11 (x86-64) and no administrator rights. Float isn't code-signed yet, so Windows may show a warning the first time. Each release lists a checksum if you want to compare the file.
+It needs Windows 11 (x86-64) and no administrator rights.
+
+Float isn't code-signed yet, so Windows or your antivirus may warn about a file it has not seen before. You don't have to take our word for it: GitHub builds every release from this source, and this checks that your file is the one it built:
+
+```powershell
+gh attestation verify float.exe -R dheraingoud/float
+```
 
 To get the Windows taskbar back, right-click the bar and choose **Quit Float**. If Float ever stops by itself, a small guard gives the taskbar back. To remove Float, use **Installed apps** in Windows.
 
@@ -65,7 +71,7 @@ There is no account and no telemetry. Your settings, clipboard and screen time s
 
 ## Build it yourself
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.28 or newer, and Python for the icon.
+You need [Blood](https://github.com/anomalyco/blood) 0.0.30 or newer.
 
 ```powershell
 git clone https://github.com/dheraingoud/float
