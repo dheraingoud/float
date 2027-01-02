@@ -1,0 +1,145 @@
+/// How the PC is connected, as the Wi-Fi card and Windows itself report it. Nothing here is guessed.
+/// Windows calls when something changes, and a look now and then catches what it does not call about.
+namespace float.wire
+
+const CONNECTIVITY: float.shell.Guid = float.shell.Guid { a: 0x5074f851, b: 0x950d, c: 0x4165, d: [0x9c, 0x15, 0x36, 0x56, 0x19, 0x48, 0x1e, 0xea] }
+const PROFILE_MORE: float.shell.Guid = float.shell.Guid { a: 0xe2045145, b: 0x4c9f, c: 0x400c, d: [0x91, 0x50, 0x7e, 0xc7, 0xd6, 0xe2, 0x88, 0x8a] }
+const SETTLES_MS: u64 = 6_000
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Unknown, Off, Nothing, Joining, Shut, SignIn, Online }
+
+@derive(Eq)
+pub struct Link { phase: Phase = .Unknown, name: str = "", wired: bool = false, bars: u32 = 0 }
+
+@derive(Copy)
+struct Card { there: bool = false, state: u32 = 0, off: bool = false }
+
+fn by_level(level: i32) -> Phase { match level { 3 => .Online, 2 => .SignIn, _ => .Shut } }
+
+fn judge(c: Card, found: bool, wired: bool, level: i32) -> Phase {
+    if found && wired { return by_level(level) }
+    if c.there && c.state >= 5 && c.state <= 7 { return .Joining }
+    if found { return by_level(level) }
+    if c.there && c.state == 1 { return .Shut }
+    if c.there && c.off { .Off } else { .Nothing }
+}
+
+test "the state is what the card and Windows say" {
+    let on = Card { there: true, state: 1 }
+    assert judge(on, true, false, 3) == .Online && judge(on, true, false, 2) == .SignIn && judge(on, true, false, 1) == .Shut
+    assert judge(on, false, false, 0) == .Shut
+    assert judge(.{ there: true, state: 4 }, false, false, 0) == .Nothing
+    assert judge(.{ there: true, state: 4, off: true }, false, false, 0) == .Off
+    for s in [5u32, 6, 7] { assert judge(.{ there: true, state: s }, false, false, 0) == .Joining && judge(.{ there: true, state: s }, true, false, 3) == .Joining && judge(.{ there: true, state: s }, true, true, 3) == .Online }
+    assert judge(.{}, false, false, 0) == .Nothing && judge(.{}, true, true, 1) == .Shut
+}
+
+pub fn settled(was: Phase, now: Phase, waited: u64) -> Phase { if was == .Joining && now == .Shut && waited < SETTLES_MS { .Joining } else { now } }
+
+test "joining ends when the internet is there, or when it took too long" {
+    assert settled(.Joining, .Shut, 1000) == .Joining && settled(.Joining, .Shut, 6000) == .Shut
+    assert settled(.Joining, .Online, 10) == .Online && settled(.Joining, .Nothing, 10) == .Nothing && settled(.Online, .Shut, 10) == .Shut
+}
+
+pub fn icon(l: Link, beat: u64) -> str {
+    match l.phase {
+        .Joining => ["\u{E872}", "\u{E873}", "\u{E874}", "\u{E701}"][beat % 4].clone()
+        .Nothing | .Off => "\u{F384}"
+        .Shut | .SignIn => if l.wired { "\u{EB56}" } else { "\u{EB63}" }
+        _ => if l.wired { "\u{E839}" } else { match l.bars { 1 | 2 => "\u{E873}", 3 => "\u{E874}", _ => "\u{E701}" } }
+    }
+}
+
+pub fn words(l: Link) -> (str, str) {
+    let name = if l.name.is_empty() { if l.wired { "Ethernet" } else { "Wi-Fi" } } else { l.name.clone() }
+    match l.phase {
+        .Unknown => ("Network", "")
+        .Off => ("Wi-Fi is off", "")
+        .Nothing => ("No network", "")
+        .Joining => ("Connecting", "")
+        .Shut => (name, "Connected\nNo internet")
+        .SignIn => (name, "Connected\nSign-in needed")
+        .Online => (name, "Connected${if l.wired { "" } else { match l.bars { 0 => "", 1 | 2 => "\nWeak signal", 3 => "\nGood signal", _ => "\nStrong signal" } }}")
+    }
+}
+
+test "what is said fits the state" {
+    assert words(.{ phase: .Online, name: "Home", bars: 5 }) == ("Home", "Connected\nStrong signal")
+    assert words(.{ phase: .Online, name: "Cable", wired: true }) == ("Cable", "Connected")
+    assert words(.{ phase: .Shut, name: "Cafe" }).1 == "Connected\nNo internet"
+    assert words(.{ phase: .Joining, name: "Old" }) == ("Connecting", "") && words(.{ phase: .Nothing }).0 == "No network"
+    assert icon(.{ phase: .Online, wired: true }, 0) != icon(.{ phase: .Online }, 0) && icon(.{ phase: .Joining }, 0) != icon(.{ phase: .Joining }, 1)
+}
+
+fn rank(state: u32) -> u32 { if state == 1 { 2 } else if state >= 5 && state <= 7 { 1 } else { 0 } }
+
+fn cards(line: u64) -> Card needs { float.win.Win } {
+    let out = Card {}
+    let list: u64 = 0
+    if line == 0 || float.win.Win.wlan_cards(line, 0, mut list) != 0 || list == 0 { return out }
+    let head: Vec<u8> = Vec.filled(4, 0)
+    float.win.Win.read_bytes(mut head, list, 4)
+    for i in 0..std.num.min(float.radios.word(head, 0), 8).to_u64() {
+        let one: Vec<u8> = Vec.filled(532, 0)
+        float.win.Win.read_bytes(mut one, list + 8 + i * 532, 532)
+        let state = float.radios.word(one, 528)
+        if out.there && rank(state) <= rank(out.state) { continue }
+        out = Card { there: true, state, off: state != 1 && radio_off(line, one.view_of()[0..16].to_vec()) }
+    }
+    float.win.Win.wlan_free(list)
+    out
+}
+
+fn radio_off(line: u64, card: Vec<u8>) -> bool needs { float.win.Win } {
+    let size: u32 = 0
+    let data: u64 = 0
+    if float.win.Win.wlan_ask(line, card, 4, 0, mut size, mut data, 0) != 0 || data == 0 { return false }
+    let raw: Vec<u8> = Vec.filled(16, 0)
+    if size >= 16 { float.win.Win.read_bytes(mut raw, data, 16) }
+    float.win.Win.wlan_free(data)
+    float.radios.word(raw, 0) > 0 && (float.radios.word(raw, 8) == 2 || float.radios.word(raw, 12) == 2)
+}
+
+pub fn look(line: u64) -> Link needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let card = cards(line)
+    let maker = float.shell.runtime("Windows.Networking.Connectivity.NetworkInformation", CONNECTIVITY)
+    let profile: u64 = 0
+    if maker != 0 {
+        let _ = float.shell.Call.take(float.shell.slot(maker, 7), maker, mut profile)
+        float.shell.drop_(maker)
+    }
+    if profile == 0 { return Link { phase: judge(card, false, false, 0) } }
+    let name: u64 = 0
+    let _ = float.shell.Call.take(float.shell.slot(profile, 6), profile, mut name)
+    let level: i32 = 0
+    let _ = float.shell.Call.get_i32(float.shell.slot(profile, 7), profile, mut level)
+    let more: u64 = 0
+    let _ = float.shell.Call.query(float.shell.slot(profile, 0), profile, PROFILE_MORE, mut more)
+    let bars: i32 = 0
+    let by_air: i32 = 0
+    if more != 0 {
+        let _ = float.shell.Call.get_i32(float.shell.slot(more, 7), more, mut by_air)
+        let boxed: u64 = 0
+        let _ = float.shell.Call.take(float.shell.slot(more, 11), more, mut boxed)
+        if boxed != 0 { let _ = float.shell.Call.get_i32(float.shell.slot(boxed, 6), boxed, mut bars); float.shell.drop_(boxed) }
+        float.shell.drop_(more)
+    }
+    float.shell.drop_(profile)
+    let wired = by_air & 255 == 0
+    Link { phase: judge(card, true, wired, level), name: float.shell.words(name), wired, bars: bars.to_u32() & 255 }
+}
+
+pub fn serve(asks: std.sync.Channel<bool>, hwnd: u64, out: std.sync.Sink<Link>) needs { float.keys.Here, float.win.Win, float.shell.Ole, float.shell.Call } {
+    let _ = float.shell.Ole.init(0, 0)
+    let (line, version, was) = (0u64, 0u32, 0u32)
+    if float.win.Win.wlan_open(2, 0, mut version, mut line) == 0 { let _ = float.win.Win.wlan_hear(line, 0x18, 0, float.keys.Here.air().raw(), hwnd, 0, mut was) }
+    let ear: u64 = 0
+    let _ = float.win.Win.hear_internet(float.keys.Here.internet().raw(), hwnd, 1, mut ear)
+    loop {
+        let _ = asks.recv() catch { _ => return }
+        while asks.try_recv() is .Ok(_) {}
+        if out.send(look(line)) is .Err(_) { return }
+        let _ = float.win.Win.post(hwnd, float.win.WAKE, 0, 0)
+    }
+}

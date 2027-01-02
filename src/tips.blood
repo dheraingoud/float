@@ -1,0 +1,193 @@
+/// The small words that come up when the pointer rests on something in the bar: what it is, and how it is doing.
+/// They wait as long as Windows waits, and once one is there the next one follows at once.
+namespace float.app
+
+const TIP: u64 = 7
+const WARM_MS: u64 = 500
+const TIP_IN: motion.Spring = motion.Spring { duration: 0.16, bounce: 0.0 }
+const TIP_PAD: f32 = 16.0
+
+@derive(Copy, Eq)
+pub enum Part { None, App(u64), Piece(float.layout.Piece), Net, Sound, Battery, Ear, Eye, Guest(u64), More }
+
+pub struct Tip { part: Part = .None, due: u64 = 0, title: str = "", body: str = "", mid: f32 = 0.0, top: bool = false, rise: motion.Value = REST, warm: u64 = 0, stale: bool = false, drawn: f32 = -1.0 }
+
+fn nearest(u: f32, first: f32, step: f32, n: u64) -> u64 {
+    if n == 0 || u < first { return 0 }
+    std.num.min(((u - first) / step + 0.5).to_u64(), n - 1)
+}
+
+test "the icon closest to the pointer is meant" {
+    assert nearest(0.0, 20.0, 28.0, 3) == 0 && nearest(33.0, 20.0, 28.0, 3) == 0 && nearest(35.0, 20.0, 28.0, 3) == 1
+    assert nearest(500.0, 20.0, 28.0, 3) == 2
+}
+
+fn App.control_parts(a: App) -> Vec<Part> {
+    let out: Vec<Part> = []
+    if !a.desk_.eyes.is_empty() { out.push(.Eye) }
+    if !a.desk_.ears.is_empty() { out.push(.Ear) }
+    out.push(.Net)
+    out.push(.Sound)
+    if a.level != 255 { out.push(.Battery) }
+    out
+}
+
+fn App.tip_here(a: App) -> (Part, f32, float.layout.Piece) {
+    let none = (Part.None, 0.0f32, float.layout.Piece.Apps)
+    if a.edit || a.hidden || a.leave_at != 0 || a.open != .Nothing || a.dragging || a.pressed != .Nothing || a.carry is .Some(_) || a.up.to < 0.5 || a.isle.out || !a.swap.is_empty() { return none }
+    let k = a.k()
+    match a.over {
+        .App(i) => {
+            if i >= a.dock.items.len() || (a.look.previews && !a.dock.items[i].windows.is_empty()) { return none }
+            (.App(i), a.slots[float.layout.Piece.index(.Apps)].x + 4.0 * k + a.dock.items[i].x.x, .Apps)
+        }
+        .Piece(p) => {
+            let s = a.slots[p.index()]
+            let (u, _) = a.along(a.mouse.x, a.mouse.y)
+            if p is .Controls {
+                let all = a.control_parts()
+                let step = (if a.stands() { 30.0 } else { 28.0 }) * k
+                let first = if a.stands() { s.x + 27.0 * k } else { s.x + (s.w.x - (all.len().to_f32() * 28.0 - 12.0) * k) * 0.5 + 8.0 * k }
+                let n = nearest(u, first, step, all.len())
+                return (all[n], first + step * n.to_f32(), p)
+            }
+            if p is .Tray {
+                let kept = a.kept_guests()
+                let n = nearest(u, s.x + 18.0 * k, 27.0 * k, kept.len() + 1)
+                return (if n < kept.len() { .Guest(kept[n]) } else { .More }, s.x + (18.0 + 27.0 * n.to_f32()) * k, p)
+            }
+            if p is .Greeting { return none }
+            (.Piece(p), s.x + s.w.x * 0.5, p)
+        }
+        _ => none
+    }
+}
+
+fn whole(v: f32) -> str { "${(v * 100.0 + 0.5).to_u64()}%" }
+
+fn App.piece_words(a: App, p: float.layout.Piece) -> (str, str) needs { float.win.Win } {
+    match p {
+        .Clock => (float.status.day_as("dddd, d MMMM yyyy", a.look.tongue), a.time.clone())
+        .Processor => ("Processor ${whole(a.load.cpu)}", "")
+        .Memory => ("Memory ${whole(a.load.used / std.num.max(a.load.total, 0.1))}", "${float.load.tenth(a.load.used)} GB / ${float.load.tenth(a.load.total)} GB")
+        .Disk => ("Disk", "${a.load.disk_free.to_u64()} of ${a.load.disk_total.to_u64()} GB free")
+        .Network => ("Network", "↓ ${float.load.flow(a.load.down, a.look.bits)}\n↑ ${float.load.flow(a.load.up, a.look.bits)}")
+        .Graphics => ("Graphics card ${whole(a.load.card)}", if a.load.heat > 0.0 { "${a.load.heat.to_u64()}°" } else { "" })
+        .Weather => if a.sky.known { ("${a.sky.town}, ${a.sky.degrees}°", float.weather.words(a.sky.sky)) } else { ("Weather", a.sky_words()) }
+        .Music => if a.track.on && !a.track.title.is_empty() { (a.track.title.clone(), a.track.artist.clone()) } else { ("Music", "Nothing playing") }
+        .Bin => ("Recycle bin", if a.binned == 0 { "Empty" } else if a.binned == 1 { "1 item" } else { "${a.binned} items" })
+        .Desktops => ("Desktop ${a.desk + 1} of ${a.desks}", "")
+        .Language => ("Keyboard language", a.tongue.clone())
+        .Agents => { let all = a.world.ranked(); ("Agents", if all.is_empty() { "Nobody is working right now" } else { float.world.summary(all) }) }
+        .Limits => {
+            let out: Vec<str> = []
+            for one in a.limits { for w in one.windows { if out.len() < 3 { out.push("${one.id()} ${w.label} ${whole(if a.look.limits_used { w.used } else { 1.0 - w.used })}") } } }
+            ("AI limits", std.text.join(out, "\n"))
+        }
+        .Devices => {
+            let out: Vec<str> = []
+            for d in powered(a.devices) { if out.len() < 3 { out.push("${d.name} ${d.battery ?? 0}%") } }
+            ("Device batteries", std.text.join(out, "\n"))
+        }
+        .ScreenTime => ("Screen time", float.habits.words(a.diary.screen.total(a.desk_.told / 1440)))
+        _ => (p.name(), "")
+    }
+}
+
+fn first_line(s: str) -> (str, str) {
+    let lines: Vec<str> = []
+    for l in s.split("\n") { if !l.trim().is_empty() && lines.len() < 4 { lines.push(l.trim()) } }
+    let title = lines.remove(0) catch { _ => "" }
+    (title, std.text.join(lines, "\n"))
+}
+
+test "a tray icon's words split into a title and the rest" {
+    assert first_line("Steam") == ("Steam", "") && first_line("") == ("", "")
+    assert first_line("Backup\r\n\r\nDone\nAt noon") == ("Backup", "Done\nAt noon")
+}
+
+fn App.tip_words(a: App, part: Part) -> (str, str) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    match part {
+        .None => ("", "")
+        .App(i) => if i < a.dock.items.len() { (a.dock.items[i].pin.name.clone(), "") } else { ("", "") }
+        .Net => float.wire.words(a.link)
+        .Sound => { let name = float.mixer.main_output(); (if name.is_empty() { "Sound" } else { name }, if a.quiet { "Muted" } else { "Volume ${whole(a.volume)}" }) }
+        .Battery => float.status.battery_words()
+        .Ear => ("Microphone in use", std.text.join(a.desk_.ears, ", "))
+        .Eye => ("Camera in use", std.text.join(a.desk_.eyes, ", "))
+        .Guest(i) => if i < a.guests.len() { first_line(a.guests[i].tip) } else { ("", "") }
+        .More => ("Hidden icons", "")
+        .Piece(p) => a.piece_words(p)
+    }
+}
+
+fn App.fill_tip(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let (title, body) = a.tip_words(a.tip.part)
+    if title == a.tip.title && body == a.tip.body { return }
+    a.tip.title = title
+    a.tip.body = body
+    a.tip.stale = true
+}
+
+fn App.step_tip(mut a: App, dt: f32) -> bool needs { float.win.Win, float.shell.Ole, float.shell.Call } {
+    let (part, mid, piece) = a.tip_here()
+    if part != a.tip.part {
+        let up = a.tip.rise.to > 0.5
+        if up { a.tip.warm = a.now + WARM_MS }
+        a.tip.part = part
+        a.tip.due = 0
+        if part is .None { a.tip.rise.to = 0.0 } else {
+            if part is .Net { a.asks_net = true }
+            a.tip.mid = mid
+            a.tip.top = if a.pane_of(piece) is .Some(i) { a.panes[i].top } else { false }
+            a.tip.due = a.now + (if up { 0 } else if a.now < a.tip.warm { 60 } else { float.win.Win.double_click().to_u64() })
+        }
+    }
+    if a.tip.due != 0 && a.now >= a.tip.due {
+        a.tip.due = 0
+        a.fill_tip()
+        a.tip.stale = true
+        a.tip.rise.to = if a.tip.title.is_empty() { 0.0 } else { 1.0 }
+    }
+    go(mut a.tip.rise, TIP_IN, dt)
+}
+
+fn App.drop_tip(mut a: App) { a.tip.due = 0; a.tip.rise.to = 0.0 }
+
+fn App.draw_tip(mut a: App) needs { float.win.Win } {
+    if a.hidden || a.tip.rise.x < 0.02 { if a.views[TIP].shown { a.hide_view(TIP) }; a.tip.drawn = -1.0; return }
+    let k = a.k()
+    let pad = TIP_PAD * k
+    let title = a.tip.title.clone()
+    let lines: Vec<str> = if a.tip.body.is_empty() { [] } else { a.tip.body.split("\n") }
+    let most = 340.0 * k
+    let wide = a.type_.width(.Body, title)
+    for l in lines { wide = std.num.max(wide, a.type_.width(.Small, l)) }
+    let w = (std.num.min(wide, most) + 24.0 * k).ceil()
+    let h = ((31.0 + 16.0 * lines.len().to_f32()) * k).ceil()
+    if a.tip.stale || a.tip.drawn < 0.0 {
+        a.tip.stale = false
+        let ink = a.ink()
+        let b = float.paint.area(pad, pad, w, h)
+        a.views[TIP].frame.reset((w + pad * 2.0).to_u64(), (h + pad * 2.0).to_u64())
+        a.views[TIP].frame.shadow(float.paint.area(b.x, b.y + 3.0 * k, w, h), 9.0 * k, 10.0 * k, 0.3)
+        a.views[TIP].frame.fill(b, 9.0 * k, ink.low, 1.0)
+        a.views[TIP].frame.fill(b, 9.0 * k, ink.high, 0.5)
+        a.views[TIP].frame.fill(b, 9.0 * k, ink.text, 0.05)
+        a.views[TIP].frame.lit_rim(b, 9.0 * k, ink.rim, ink.rim_power)
+        let _ = a.type_.draw(mut a.views[TIP].frame, .Body, b.x + 12.0 * k, b.y + 20.5 * k, most, title, ink.text, 1.0)
+        for n in 0..lines.len() { let _ = a.type_.draw(mut a.views[TIP].frame, .Small, b.x + 12.0 * k, b.y + (37.0 + 16.0 * n.to_f32()) * k, most, lines[n], ink.text, 0.68) }
+        a.views[TIP].fresh = true
+    }
+    let (long, thick) = a.along(w, h)
+    let gap = (a.look.edge + a.look.high + 7.0) * k - (1.0 - a.tip.rise.x) * 5.0 * k
+    let x = std.num.max(std.num.min(a.tip.mid - long * 0.5, a.far() - 6.0 * k - long), 6.0 * k).floor()
+    let at = a.turned(float.paint.area(x, if a.starts(a.tip.top) { gap } else { a.deep_() - gap - thick }, long, thick))
+    a.views[TIP].x = (at.x - pad).floor()
+    a.views[TIP].y = (at.y - pad).floor()
+    a.views[TIP].present_faint(float.paint.clamp01(a.tip.rise.x))
+    a.tip.drawn = a.tip.rise.x
+    if a.views[TIP].shown { return }
+    let _ = float.win.Win.set_style(a.views[TIP].surface.hwnd, -20, float.win.Win.style(a.views[TIP].surface.hwnd, -20) | 0x20)
+    a.show_view(TIP)
+}

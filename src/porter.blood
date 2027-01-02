@@ -67,13 +67,8 @@ pub fn inked(c: float.paint.Canvas, rgb: u32) -> float.paint.Canvas {
     out
 }
 
-pub fn serve(file: str, calls: std.sync.Channel<str>) needs { float.win.Win } {
-    let library = float.win.Win.library(float.win.wide(file))
-    if library == 0 { return }
-    let name: Vec<u8> = std.bytes.of_str("float_tray")
-    name.push(0)
-    let proc_ = float.win.Win.address(library, name)
-    if proc_ == 0 { return }
+pub fn serve(calls: std.sync.Channel<str>) needs { float.win.Win, float.keys.Here } {
+    let proc_ = float.keys.Here.tray().raw()
     loop {
         let class = calls.recv() catch { _ => return }
         stand(class, proc_)

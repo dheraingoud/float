@@ -113,7 +113,6 @@ pub struct App {
     date: str = ""
     level: u32 = 255
     charging: bool = false
-    online: bool = true
     page_stale: bool = false
     level_until: u64 = 0
     levels: [Level; 2] = [Level {}; 2]
@@ -240,6 +239,12 @@ pub struct App {
     ask: Ask = .{}
     release: float.updates.Release = .{ version: "", program: "", sums: "" }
     fresh_at: u64 = 0
+    tip: Tip = .{}
+    link: float.wire.Link = .{}
+    joined_at: u64 = 0
+    net_step: u64 = 0
+    asks_net: bool = true
+    tip_moves: bool = false
     pub fresh: Newer = .{}
     post: float.asker.Post = .{}
     has_claude: bool = false
@@ -277,7 +282,7 @@ pub fn App.start() -> App needs { float.win.Win, float.shell.Ole, float.shell.Ca
     let rate: i64 = 1
     let _ = float.win.Win.tick_rate(mut rate)
     let views: Vec<View> = []
-    for _ in 0..7 { views.push(View { surface: float.surface.Surface.open() }) }
+    for _ in 0..8 { views.push(View { surface: float.surface.Surface.open() }) }
     let type_ = float.text.Type.load(views[0].surface.scale, "")
     let a = App { views: move views, type_: move type_, rate }
     let _ = a.tick()
@@ -346,18 +351,16 @@ fn App.measure(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.C
     let lit = float.status.light_theme()
     if lit != a.light { a.light = lit; a.read_wall() }
     let (level, charging) = float.status.battery()
-    let online = float.status.online()
     let (volume, quiet) = a.speaker.level()
-    if time != a.time || date != a.date || level != a.level || charging != a.charging || online != a.online || (volume - a.volume).abs() > 0.004 || quiet != a.quiet {
+    if time != a.time || date != a.date || level != a.level || charging != a.charging || (volume - a.volume).abs() > 0.004 || quiet != a.quiet {
         let wide = if a.look.two_lines && !date.is_empty() { std.num.max(a.type_.width(.Small, date), a.type_.width(.Strong, time)) - 14.0 * a.k() } else { a.type_.width(.Body, date) + a.type_.width(.Strong, time) }
         a.other = float.habits.dated(a.look.other)
         if (wide - a.clock_wide).abs() > 7.0 * a.k() || wide > a.clock_wide + 2.0 { a.clock_wide = wide }
         a.time = move time
         a.date = move date
-        a.power_changed(level, charging, online)
+        a.power_changed(level, charging)
         a.level = level
         a.charging = charging
-        a.online = online
         let louder = (volume - a.volume).abs() > 0.004 || quiet != a.quiet
         a.volume = volume
         a.quiet = quiet
@@ -587,9 +590,9 @@ fn go(mut v: motion.Value, s: motion.Spring, dt: f32) -> bool {
     motion.moving(v)
 }
 
-pub fn App.busy(a: App) -> bool { !a.hidden && (a.stale || a.swayed || a.alive || a.dragging || a.shifting || (a.sheet.ready && (a.sheet.stale || a.sheet.slid)) || a.isle.stale || a.isle.alive) || a.levels_stale }
+pub fn App.busy(a: App) -> bool { !a.hidden && (a.stale || a.swayed || a.alive || a.tip_moves || a.tip.stale || a.dragging || a.shifting || (a.sheet.ready && (a.sheet.stale || a.sheet.slid)) || a.isle.stale || a.isle.alive) || a.levels_stale }
 
-pub fn App.pending(a: App) -> bool { !a.swap.is_empty() || a.isle_waits() || a.level_waits() || a.doubt_until != 0 || a.hogs_at != 0 || a.faces_at != 0 || a.open is .Notice || a.leave_at != 0 || a.down_at != 0 || a.peek_at != 0 || a.desk_.paste_at != 0 || a.look_at != 0 }
+pub fn App.pending(a: App) -> bool { !a.swap.is_empty() || a.isle_waits() || a.level_waits() || a.doubt_until != 0 || a.hogs_at != 0 || a.faces_at != 0 || a.open is .Notice || a.leave_at != 0 || a.down_at != 0 || a.peek_at != 0 || a.desk_.paste_at != 0 || a.look_at != 0 || a.tip.due != 0 || (a.link.phase == .Joining && !a.calm) }
 
 fn App.think(mut a: App) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
     if a.edit { a.leave_at = 0 }
@@ -693,6 +696,8 @@ pub fn App.step(mut a: App, real: f32) needs { float.shell.Call, float.shell.Ole
     let shifting = a.step_sheet(dt)
     if a.step_levels(dt) { a.levels_stale = true; shifting = true }
     a.shifting = shifting
+    a.tip_moves = a.step_tip(dt)
+    a.step_net()
     a.stale = a.stale || alive
     a.alive = alive
 }
@@ -923,7 +928,7 @@ fn App.track(a: App) needs { float.win.Win } {
 }
 
 fn App.raise(a: App) needs { float.win.Win } {
-    for n in [0u64, 1, SHEET, LEVELS, LEVELS + 1, ISLE, 2] {
+    for n in [0u64, 1, SHEET, LEVELS, LEVELS + 1, ISLE, 2, TIP] {
         if !a.views[n].shown || (n == 2 && a.carry is .None && a.flying is .None) { continue }
         let _ = float.win.Win.place(a.views[n].surface.hwnd, -1, 0, 0, 0, 0, 0x13)
     }
@@ -1006,6 +1011,7 @@ pub fn App.press(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell
     a.pressed_on = a.act_here()
     if a.writing is .Some(_) && spot is .Page && !(a.pressed_on is .Some(_)) { a.stop_writing() }
     a.pressed = spot
+    a.drop_tip()
     a.swiped = false
     a.grab = .{ x: a.mouse.x.to_i32(), y: a.mouse.y.to_i32() }
     let _ = float.win.Win.capture(a.views[0].surface.hwnd)
@@ -1257,9 +1263,11 @@ pub fn App.scan(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.
 pub fn App.heartbeat(mut a: App) needs { float.win.Win, float.shell.Ole, float.shell.Call } {
     a.measure()
     a.wishes.push(.Look)
+    if a.link.phase != .Online || a.beats % 5 == 0 { a.asks_net = true }
     a.watch()
     a.watch_desktop()
     a.watch_room()
+    if a.tip.rise.to > 0.5 { a.fill_tip() }
     a.watch_isle()
     a.watch_sound()
     a.squeeze()
@@ -1287,7 +1295,7 @@ pub fn App.heartbeat(mut a: App) needs { float.win.Win, float.shell.Ole, float.s
     if covered != a.hidden {
         a.hidden = covered
         a.mind_popups()
-        if covered { a.fold(); a.hide_isle() } else { a.isle.stale = true }
+        if covered { a.fold(); a.hide_isle(); a.drop_tip(); a.tip.rise = REST; a.hide_view(TIP) } else { a.isle.stale = true }
         for n in 0..15 { a.panes_of[n].o = 0.0 }
         for i in 0..LEVELS { a.views[i].shown = false; let _ = float.win.Win.show(a.views[i].surface.hwnd, 0) }
         a.sheet.stale = true
@@ -1297,6 +1305,7 @@ pub fn App.heartbeat(mut a: App) needs { float.win.Win, float.shell.Ole, float.s
 
 pub fn App.draw(mut a: App) needs { float.win.Win } {
     if a.levels_stale { a.levels_stale = false; a.draw_levels() }
+    a.draw_tip()
     if a.hidden { return }
     if a.isle.stale || a.isle.alive { a.draw_isle() }
     if a.picking { a.stale = false; a.draw_glass(); return }
@@ -1485,7 +1494,7 @@ fn App.draw_piece(mut a: App, v: u64, p: float.layout.Piece, row: f32, fade: f32
             if !a.desk_.eyes.is_empty() { icons.push("\u{E714}") }
             if !a.desk_.ears.is_empty() { icons.push("\u{E720}") }
             let warm = icons.len()
-            icons.push(float.status.net_icon(a.online))
+            icons.push(float.wire.icon(a.link, a.net_step))
             icons.push(float.sound.icon(a.volume, a.quiet))
             if a.level != 255 { icons.push(float.status.battery_icon(a.level, a.charging)) }
             let x = left + (s.w.x - (icons.len().to_f32() * 28.0 - 12.0) * k) * 0.5
@@ -2025,6 +2034,7 @@ pub fn App.key_news(mut a: App, what: u64, with: i64) needs { float.win.Win, flo
         4 => a.swap_end(true)
         6 => a.swap_key(with.to_u32())
         7 => a.hush_flyout(with.to_u64())
+        9 => a.asks_net = true
         8 => if !a.alone && !a.lent { float.tray.set_hiding(1) }
         5 => {
             if with == 0xAD { a.quiet = !a.quiet; a.speaker.hush(a.quiet) } else {

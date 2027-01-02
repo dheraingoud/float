@@ -1,6 +1,6 @@
-/// The keyboard hook, as a small library: Windows calls it for every key, and it only decides who gets it.
+/// What Windows calls in Float: for every key, for the stand-in of the tray, when a window of the shell appears, and when the network changes.
 /// What it remembers between keys, and which keys are Float's, are bits kept on Float's window.
-namespace keys
+namespace float.keys
 
 pub const WIN: i64 = 1
 pub const USED: i64 = 2
@@ -70,6 +70,14 @@ pub fn decide(bits: i64, vk: u32, down: bool, alt: bool, shift: bool, ctrl: bool
     Verdict { bits }
 }
 
+pub shareable extern service Here {
+    @c_symbol("float_key") fn key() -> std.ffi.CFn<fn(i32, u64, i64) -> i64>
+    @c_symbol("float_shown") fn shown() -> std.ffi.CFn<fn(u64, u32, u64, i32, i32, u32, u32) -> ()>
+    @c_symbol("float_air") fn air() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("float_internet") fn internet() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("float_tray") fn tray() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+}
+
 pub shareable extern service Sys {
     fn next(h: u64, code: i32, w: u64, l: i64) -> i64 = "CallNextHookEx"
     fn copy(@ptr mut out: [u32], from_: i64, n: u64) = "RtlMoveMemory"
@@ -94,7 +102,7 @@ pub shareable extern service Sys {
     fn press(code: u8, scan: u8, flags: u32, extra: u64) = "keybd_event"
 }
 
-@export("float_key")
+@c_fn("float_key")
 pub fn float_key(code: i32, wparam: u64, lparam: i64) -> i64 {
     provide { Sys } {
         let k: [u32; 3] = [0; 3]
@@ -115,7 +123,7 @@ pub fn float_key(code: i32, wparam: u64, lparam: i64) -> i64 {
 
 fn home() -> u64 needs { Sys } { Sys.find([35, 51, 50, 55, 55, 48, 0], [70, 108, 111, 97, 116, 32, 107, 101, 121, 115, 0]) }
 
-@export("float_tray")
+@c_fn("float_tray")
 pub fn float_tray(hwnd: u64, id: u32, w: u64, l: i64) -> i64 {
     provide { Sys } {
         if id == 2 { Sys.leave(0); return 0 }
@@ -147,6 +155,12 @@ pub fn float_tray(hwnd: u64, id: u32, w: u64, l: i64) -> i64 {
     }
 }
 
+@c_fn("float_air")
+pub fn float_air(news: u64, hwnd: u64) { provide { Sys } { let _ = Sys.post(hwnd, NEWS, 9, 0) } }
+
+@c_fn("float_internet")
+pub fn float_internet(hwnd: u64, news: u64) { provide { Sys } { let _ = Sys.post(hwnd, NEWS, 9, 0) } }
+
 const BUBBLE: [u16; 28] = [88, 97, 109, 108, 69, 120, 112, 108, 111, 114, 101, 114, 72, 111, 115, 116, 73, 115, 108, 97, 110, 100, 87, 105, 110, 100, 111, 119]
 
 const TASKBAR: [u16; 13] = [83, 104, 101, 108, 108, 95, 84, 114, 97, 121, 87, 110, 100]
@@ -167,7 +181,7 @@ test "a taskbar is known by its whole name" {
     assert !same(name, 13, TASKBAR)
 }
 
-@export("float_shown")
+@c_fn("float_shown")
 pub fn float_shown(hook: u64, event: u32, hwnd: u64, object: i32, child: i32, thread: u32, time: u32) {
     if object != 0 || hwnd == 0 { return }
     provide { Sys } {

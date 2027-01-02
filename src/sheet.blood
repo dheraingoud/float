@@ -140,7 +140,7 @@ fn App.sink_glass(a: App) needs { float.win.Win } {
 }
 
 fn App.hide_view(mut a: App, v: u64) needs { float.win.Win } {
-    a.panes_of[match v { 0 | 1 => 19, 2 => 17, 3 => 14, n => n + 11 }].o = 0.0
+    if v != TIP { a.panes_of[match v { 0 | 1 => 19, 2 => 17, 3 => 14, n => n + 11 }].o = 0.0 }
     if !a.views[v].shown { return }
     a.views[v].shown = false
     let _ = float.win.Win.show(a.views[v].surface.hwnd, 0)

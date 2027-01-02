@@ -530,4 +530,27 @@ up for #h #m|läuft seit # h # min|encendido # h # min|allumé depuis # h # min|
 Peek|Blick|Vistazo|Coup d’œil|Espiar|झलक|のぞく|速览|نظرة|הצצה
 $#.# left|$#,# übrig|quedan $#.#|reste #,# $|restam $#,#|$#.# बचे|残り $#.#|剩余 $#.#|متبقٍ $#.#|נותרו $#.#
 #:# of #:#|#:# von #:#|#:# de #:#|#:# sur #:#|#:# de #:#|#:# / #:#|#:# / #:#|#:# / #:#|#:# / #:#|#:# / #:#
-Memory, #%|Speicher, #%|Memoria, #%|Mémoire, #%|Memória, #%|मेमोरी, #%|メモリ、#%|内存，#%|الذاكرة، #%|זיכרון, #%"#
+Memory, #%|Speicher, #%|Memoria, #%|Mémoire, #%|Memória, #%|मेमोरी, #%|メモリ、#%|内存，#%|الذاكرة، #%|זיכרון, #%
+Sign-in needed|Anmeldung nötig|Hay que iniciar sesión|Connexion requise|É preciso entrar|साइन इन ज़रूरी|サインインが必要です|需要登录|يلزم تسجيل الدخول|נדרשת כניסה
+Weak signal|Schwaches Signal|Señal débil|Signal faible|Sinal fraco|कमज़ोर सिग्नल|電波が弱い|信号弱|إشارة ضعيفة|אות חלש
+Good signal|Gutes Signal|Buena señal|Bon signal|Sinal bom|अच्छा सिग्नल|電波は良好|信号良好|إشارة جيدة|אות טוב
+Strong signal|Starkes Signal|Señal fuerte|Signal fort|Sinal forte|मज़बूत सिग्नल|電波が強い|信号强|إشارة قوية|אות חזק
+Muted|Stumm|Silenciado|Muet|Sem som|म्यूट|ミュート中|已静音|مكتوم|מושתק
+Volume #%|Lautstärke #%|Volumen #%|Volume #%|Volume #%|वॉल्यूम #%|音量 #%|音量 #%|مستوى الصوت #%|עוצמה #%
+Processor #%|Prozessor #%|Procesador #%|Processeur #%|Processador #%|प्रोसेसर #%|プロセッサ #%|处理器 #%|المعالج #%|מעבד #%
+Memory #%|Speicher #%|Memoria #%|Mémoire #%|Memória #%|मेमोरी #%|メモリ #%|内存 #%|الذاكرة #%|זיכרון #%
+Graphics card #%|Grafikkarte #%|Tarjeta gráfica #%|Carte graphique #%|Placa de vídeo #%|ग्राफ़िक्स कार्ड #%|グラフィックス #%|显卡 #%|بطاقة الرسومات #%|כרטיס מסך #%
+# of # GB free|# von # GB frei|# de # GB libres|# sur # Go libres|# de # GB livres|# / # GB खाली|空き # / # GB|可用 # / # GB|# من # غ.ب متاحة|# מתוך # GB פנויים
+Desktop # of #|Desktop # von #|Escritorio # de #|Bureau # sur #|Área de trabalho # de #|डेस्कटॉप # / #|デスクトップ # / #|桌面 # / #|سطح المكتب # من #|שולחן עבודה # מתוך #
+Empty|Leer|Vacía|Vide|Vazia|खाली|空|空|فارغة|ריק
+1 item|1 Element|1 elemento|1 élément|1 item|1 आइटम|1 個|1 个项目|عنصر 1|פריט 1
+# items|# Elemente|# elementos|# éléments|# itens|# आइटम|# 個|# 个项目|# عناصر|# פריטים
+Microphone in use|Mikrofon in Benutzung|Micrófono en uso|Micro utilisé|Microfone em uso|माइक इस्तेमाल में|マイク使用中|麦克风正在使用|الميكروفون قيد الاستخدام|המיקרופון בשימוש
+Camera in use|Kamera in Benutzung|Cámara en uso|Caméra utilisée|Câmera em uso|कैमरा इस्तेमाल में|カメラ使用中|摄像头正在使用|الكاميرا قيد الاستخدام|המצלמה בשימוש
+Power saving|Energie sparen|Ahorro de energía|Économie d’énergie|Economia de energia|बिजली की बचत|省電力|省电中|توفير الطاقة|חיסכון בחשמל
+Fully charged|Voll geladen|Carga completa|Chargée|Carga completa|पूरी चार्ज|充電完了|已充满|مشحونة بالكامل|טעונה במלואה
+Plugged in, not charging|Am Netz, lädt nicht|Conectado, sin cargar|Branché, pas en charge|Na tomada, sem carregar|प्लग लगा है, चार्ज नहीं हो रहा|電源接続、充電していません|已接通电源，未充电|موصول، لا يشحن|מחובר, לא נטען
+No battery|Kein Akku|Sin batería|Pas de batterie|Sem bateria|बैटरी नहीं है|バッテリーなし|没有电池|لا توجد بطارية|אין סוללה
+Connecting|Verbinde|Conectando|Connexion|Conectando|कनेक्ट हो रहा है|接続中|正在连接|جارٍ الاتصال|מתחבר
+No network|Kein Netzwerk|Sin red|Aucun réseau|Sem rede|कोई नेटवर्क नहीं|ネットワークなし|没有网络|لا توجد شبكة|אין רשת
+Wi-Fi is off|WLAN ist aus|El Wi-Fi está desactivado|Le Wi-Fi est désactivé|O Wi-Fi está desligado|वाई-फ़ाई बंद है|Wi-Fi はオフです|Wi-Fi 已关闭|الواي فاي متوقف|ה-Wi-Fi כבוי"#

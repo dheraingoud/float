@@ -5,13 +5,7 @@ Set-Location $PSScriptRoot
 Remove-Item dist -Recurse -Force -ErrorAction Ignore
 New-Item -ItemType Directory dist | Out-Null
 
-Push-Location keys
-blood build keys --emit cdylib --opt s -o ../keys.dll
-if ($LASTEXITCODE) { exit 1 }
-Pop-Location
-blood build float.main --opt 2 --lto full -o dist/float.exe
-if ($LASTEXITCODE) { exit 1 }
-python logo/stamp.py dist/float.exe keys.dll
+blood build float.main --opt z --lto full -o dist/float.exe
 if ($LASTEXITCODE) { exit 1 }
 
 Get-ChildItem dist -Exclude float.exe | Remove-Item

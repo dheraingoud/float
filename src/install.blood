@@ -56,7 +56,10 @@ pub fn put_back(mine: str, old: str) -> bool needs { std.sys.Fs } {
     true
 }
 
-pub fn sweep(exe: str) needs { std.sys.Fs } {
+pub fn sweep(exe: str, home: str) needs { std.sys.Fs } {
+    let library = "$home\\.float\\library"
+    for f in std.sys.Fs.list(library) catch { _ => [] } { if f.name.starts_with("keys-") && f.name.ends_with(".dll") { std.sys.Fs.remove("$library\\${f.name}") catch { _ => {} } } }
+    std.sys.Fs.remove(library) catch { _ => {} }
     let to = beside(exe)
     for f in std.sys.Fs.list(to) catch { _ => return } { if (f.name.starts_with("float.old") && f.name.ends_with(".exe") && f.name.len() == 14) || f.name == "float.new" { std.sys.Fs.remove("$to\\${f.name}") catch { _ => {} } } }
 }
@@ -105,10 +108,6 @@ pub fn renew(exe: str, folder: str) -> bool needs { std.sys.Fs, float.win.Win } 
     false
 }
 
-fn link_script(target: str, menu: str) -> str { "-NoProfile -WindowStyle Hidden -Command \"$$s=(New-Object -ComObject WScript.Shell).CreateShortcut('${menu.replace("'", "''")}\\Float.lnk');$$s.TargetPath='${target.replace("'", "''")}';$$s.Save()\"" }
-
-fn quietly(program: str, words: str) needs { float.win.Win } { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(program), float.win.wide(words), 0, 0) }
-
 pub fn close_running() needs { float.win.Win } {
     for _ in 0..40 {
         let one = float.win.Win.find_titled(0, float.win.wide("Float keys"))
@@ -118,16 +117,24 @@ pub fn close_running() needs { float.win.Win } {
     }
 }
 
-pub fn add(exe: str, base: str, menu: str) -> bool needs { std.sys.Fs, float.win.Win } {
+pub fn add(exe: str, base: str, menu: str) -> bool needs { std.sys.Fs, float.win.Win, float.shell.Ole, float.shell.Call } {
     let to = place(base)
     close_running()
     let mine = "$to\\float.exe"
     let bytes = std.sys.Fs.read(exe) catch { _ => [] }
     if bytes.is_empty() || put_in(mine, bytes) is .None { let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(mine), float.win.wide(""), 0, 1); return false }
     for (name, value) in [("DisplayName", "Float"), ("DisplayVersion", float.updates.VERSION.clone()), ("DisplayIcon", mine.clone()), ("InstallLocation", to.clone()), ("UninstallString", "\"$mine\" uninstall")] { let _ = put_text(LISTED, name, value) }
-    quietly("powershell.exe", link_script(mine, menu))
+    let _ = float.shell.make_link(mine, "$menu\\Float.lnk")
     let _ = float.win.Win.open_program(0, float.win.wide("open"), float.win.wide(mine), float.win.wide(""), 0, 1)
     true
+}
+
+fn let_go(from_: str, temp: str) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(from_) catch { _ => return } {
+        let file = "$from_\\${f.name}"
+        std.sys.Fs.remove(file) catch { _ => std.sys.Fs.rename(file, free_name(temp, "")) catch { _ => {} } }
+    }
+    std.sys.Fs.remove_tree(from_) catch { _ => {} }
 }
 
 pub fn remove(home: str, base: str, menu: str) needs { std.sys.Env, std.sys.Fs, float.win.Win } {
@@ -138,7 +145,7 @@ pub fn remove(home: str, base: str, menu: str) needs { std.sys.Env, std.sys.Fs, 
     startup("", false)
     let _ = float.win.Win.registry_drop(USER, float.win.wide(LISTED))
     std.sys.Fs.remove("$menu\\Float.lnk") catch { _ => {} }
-    quietly("cmd.exe", "/c timeout /t 2 /nobreak >nul & del /q \"${place(base)}\\float*.exe\" \"${place(base)}\\float.new\" \"${place(base)}\\keys.dll\" & rmdir \"${place(base)}\"")
+    let_go(place(base), std.sys.Env.var("TEMP") ?? base)
 }
 
 fn held(to: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$to\\float.exe") catch { _ => "" } }
@@ -152,16 +159,16 @@ test "a new program takes the place of the old one, which can come back" {
         let old = put_in(mine, std.bytes.of_str("two")) ?? ""
         assert held(to) == "two" && !old.is_empty()
         assert put_back(mine, old) && held(to) == "one"
-        sweep(mine)
-        assert (std.sys.Fs.list(to) catch { _ => [] }).len() == 1
+        let library = "$to\\.float\\library"
+        assert try { std.sys.Fs.make_dir_all(library)?; std.sys.write_text("$library\\keys-1.dll", "old")?; true } catch { _ => false }
+        sweep(mine, to)
+        assert !(std.sys.Fs.exists(library) ?? true)
+        assert held(to) == "one" && (std.sys.Fs.list(to) catch { _ => [] }).len() == 2
         std.test.TempDir.close(move home) catch { _ => {} }
     }
 }
 
-test "a name with an apostrophe cannot break out of the shortcut script" {
-    let s = link_script("C:\\Users\\O'Neil\\float.exe", "C:\\Menu")
-    assert s.contains("'C:\\Users\\O''Neil\\float.exe'")
-    assert s.contains("$$s.Save()")
+test "only the copy among the programs counts as installed" {
     assert is_installed("C:\\Users\\a\\AppData\\Local\\Programs\\Float\\float.exe")
     assert !is_installed("C:\\Users\\a\\Downloads\\float.exe")
 }

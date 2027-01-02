@@ -79,7 +79,7 @@ fn App.draw_standing(mut a: App, v: u64, p: float.layout.Piece, row: f32, fade: 
             if !a.desk_.eyes.is_empty() { icons.push("\u{E714}") }
             if !a.desk_.ears.is_empty() { icons.push("\u{E720}") }
             let warm = icons.len()
-            icons.push(float.status.net_icon(a.online))
+            icons.push(float.wire.icon(a.link, a.net_step))
             icons.push(float.sound.icon(a.volume, a.quiet))
             if a.level != 255 { icons.push(float.status.battery_icon(a.level, a.charging)) }
             for n in 0..icons.len() { a.centred(v, .Icon, x, from_ + (27.0 + 30.0 * n.to_f32()) * k, icons[n], if n < warm { ink.accent } else { ink.text }, 0.95 * o) }

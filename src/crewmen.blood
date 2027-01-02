@@ -188,8 +188,7 @@ fn App.gauge_page(mut a: App, p: float.layout.Piece, ink: float.panel.Ink, k: f3
         .Graphics => float.panel.card(a.load, ink, mut a.type_, k)
         .Limits => float.panel.plans(a.limits, a.texts.seats, a.look.limits_used, a.faces, a.floor / k - a.look.high - a.look.edge * 2.0 - AIR - 6.0, unix_now(), ink, mut a.type_, k)
         _ => {
-            let name = if a.online { "Ethernet" } else { "Not connected" }
-            for n in a.networks { if n.on { name = n.name.clone() } }
+            let (name, _) = float.wire.words(a.link)
             let week: Vec<(i64, f32, f32)> = []
             for f in a.diary.flows { week.push((f.day, f.down, f.up)) }
             float.panel.network(a.load, .{ name, bits: a.look.bits, today: minutes_now() / 1440, week, adapter: a.texts.adapter.clone() }, ink, mut a.type_, k)

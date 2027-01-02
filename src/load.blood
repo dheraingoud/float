@@ -34,9 +34,11 @@ pub struct Load { fresh: bool = false,
     card: f32 = 0.0
     heat: f32 = 0.0
     drive: str = ""
-    engines: Vec<(u64, u32, u64)> = []
-    engines_at: i64 = 0
+    engines: Engines = .{}
+    asked: bool = false
 }
+
+pub struct Engines { all: Vec<(u64, u32, u64)> = [], at: i64 = 0, share: f32 = 0.0, heat: Option<f32> = .None }
 
 pub struct Hog { name: str, share: f32, memory: f32, id: u32, most: f32 = 0.0, path: str = "" }
 
@@ -196,22 +198,27 @@ fn engines() -> Vec<(u64, u32, u64)> needs { float.win.Win } {
     out
 }
 
-pub fn Load.graphics(mut l: Load, on: bool) needs { float.win.Win } {
-    if !on { l.engines.clear(); return }
+pub fn graphics(was: Engines, warm: bool) -> Engines needs { float.win.Win } {
     let now: i64 = 0
     float.win.Win.file_time(mut now)
-    let past = now - l.engines_at
-    l.engines_at = now
-    if l.engines.is_empty() { l.engines = engines(); return }
+    let heat: Option<f32> = if warm { .Some(heat()) } else { .None }
+    if was.all.is_empty() { return Engines { all: engines(), at: now, heat } }
+    let past = now - was.at
+    let all: Vec<(u64, u32, u64)> = []
     let most: f32 = 0.0
-    for i in 0..l.engines.len() {
-        let (card, node, was) = l.engines[i]
+    for (card, node, before) in was.all {
         let ran = asked(card, 5, node).0
-        l.engines[i] = (card, node, ran)
-        if ran >= was && past > 0 { most = std.num.max(most, (ran - was).to_f32() / past.to_f32()) }
+        all.push((card, node, ran))
+        if ran >= before && past > 0 { most = std.num.max(most, (ran - before).to_f32() / past.to_f32()) }
     }
-    l.card = calmed(l.card, float.paint.clamp01(most))
-    push(mut l.cards, l.card)
+    Engines { all, at: now, share: float.paint.clamp01(most), heat }
+}
+
+pub fn Load.hear_graphics(mut l: Load, e: Engines) {
+    l.asked = false
+    if !l.engines.all.is_empty() { l.card = calmed(l.card, e.share); push(mut l.cards, l.card) }
+    if e.heat is .Some(h) { l.heat = h }
+    l.engines = e.clone()
 }
 
 fn weight(h: Hog, by_memory: bool) -> f32 { if by_memory { h.memory } else { h.share + h.memory * 0.001 } }
@@ -273,14 +280,14 @@ pub fn tenth(v: f32) -> str {
     if n >= 1000 || n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" }
 }
 
-pub fn Load.warm(mut l: Load) needs { float.win.Win } {
+fn heat() -> f32 needs { float.win.Win } {
+    let best: f32 = 0.0
     let room = float.win.Win.memory_new(0x40, 512)
-    if room == 0 { return }
+    if room == 0 { return best }
     let ask: [u64; 2] = [16, room]
     if float.win.Win.cards(mut ask) == 0 {
         let raw: [u8; 320] = [0; 320]
         float.win.Win.read_bytes(mut raw, room, 320)
-        let best: f32 = 0.0
         for i in 0..std.num.min(ask[0] & 0xFFFF_FFFF, 16) {
             let card = word(raw, i * 20)
             let one: [u64; 3] = [card.to_u64() | (62 << 32), room + 384, 64]
@@ -294,9 +301,9 @@ pub fn Load.warm(mut l: Load) needs { float.win.Win } {
             }
             let _ = float.win.Win.card_close([card])
         }
-        l.heat = best
     }
     let _ = float.win.Win.memory_free(room)
+    best
 }
 
 pub fn flow(bytes: f32, bits: bool) -> str {

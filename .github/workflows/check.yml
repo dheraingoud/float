@@ -21,8 +21,6 @@ jobs:
       - uses: ./.github/actions/blood
       - run: blood check
       - run: blood test
-      - run: blood test
-        working-directory: keys
       - run: ./release.ps1
       - uses: actions/upload-artifact@v4
         with:

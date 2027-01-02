@@ -92,7 +92,7 @@ fn App.build_quick(mut a: App, ink: float.panel.Ink, k: f32) -> float.panel.Page
         .Sound => float.panel.sounds(a.voices, a.outputs, a.faces, ink, mut a.type_, k)
         .Wifi => {
             let rows: Vec<(str, str, str, bool, bool)> = []
-            for n in a.networks { rows.push((waves(n.signal), n.name.clone(), if n.on { "Connected" } else if n.known { "Known" } else if n.locked { "Needs a password" } else { "Open" }, n.on, n.locked)) }
+            for n in a.networks { rows.push((waves(n.signal), n.name.clone(), if n.on { if a.link.phase == .Joining { "Connecting" } else if a.link.phase == .Shut { "No internet" } else if a.link.phase == .SignIn { "Sign-in needed" } else { "Connected" } } else if n.known { "Known" } else if n.locked { "Needs a password" } else { "Open" }, n.on, n.locked)) }
             float.panel.lines(.{ title: "Wi-Fi", lit: a.lever_of("Wi-Fi", a.radio.wifi == .Some(true)), rows, empty: if a.radio.wifi == .Some(false) { "Wi-Fi is off" } else { "Looking for networks" }, last: "Network settings" }, ink, mut a.type_, k)
         }
         .Blue => {
@@ -119,7 +119,7 @@ fn App.tile(a: App, name: str) -> float.panel.Tile {
     for (n, i) in TILES { if n == name { icon = i.clone() } }
     let t = float.panel.Tile { name: name.clone(), icon, on: false }
     match name {
-        "Wi-Fi" => { t.on = a.radio.wifi == .Some(true); t.more = .Wifi; for n in a.networks { if n.on { t.note = n.name.clone() } } }
+        "Wi-Fi" => { t.on = a.radio.wifi == .Some(true); t.more = .Wifi; t.note = if a.link.wired || a.link.phase is .Unknown | .Off | .Nothing { "" } else { float.wire.words(a.link).0 } }
         "Bluetooth" => { t.on = a.radio.blue == .Some(true); t.more = .Blue }
         "Sound" => { t.on = !a.quiet; t.more = .Sound; for o in a.outputs { if o.on { t.note = o.name.clone() } } }
         "Airplane" => t.on = a.radio.wifi == .Some(false) && a.radio.blue != .Some(true)

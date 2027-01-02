@@ -5,8 +5,8 @@ runs:
   steps:
     - shell: pwsh
       env:
-        BLOOD: 0.0.28
-        BLOOD_SHA256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+        BLOOD: 0.0.30
+        BLOOD_SHA256: cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec
       run: |
         $zip = "$env:RUNNER_TEMP\blood.zip"
         Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD/blood-$env:BLOOD-windows-x86_64.zip" -OutFile $zip

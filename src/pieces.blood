@@ -16,7 +16,9 @@ fn App.watch_small(mut a: App) needs { float.win.Win, float.shell.Ole } {
         a.errands.push(.Weather { town: a.texts.town.clone(), hot: a.look.hot, air: a.look.air })
     }
     if a.beats % 10 == 0 { a.watch_guests() }
-    if a.beats % 2 == 0 { a.load.graphics(a.shown.holds(.Graphics) && !a.hidden && a.up.x > 0.05); if a.shown.holds(.Graphics) && a.beats % 6 == 0 { a.load.warm() }; if a.shown.holds(.Graphics) && a.up.x > 0.05 { a.stale = true } }
+    if a.beats % 2 == 0 {
+        if !a.shown.holds(.Graphics) || a.hidden || a.up.x <= 0.05 { a.load.engines = .{} } else if !a.load.asked { a.load.asked = true; a.errands.push(.Graphics { was: a.load.engines.clone(), warm: a.beats % 6 == 0 }) }
+    }
     if a.shown.holds(.Desktops) { a.read_desks() }
     if a.shown.holds(.Language) {
         let id: u32 = 0
@@ -140,6 +142,7 @@ fn App.draw_small(mut a: App, v: u64, p: float.layout.Piece, left: f32, wide: f3
 pub fn App.finished(mut a: App, move done: float.chores.Done) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
     match move done {
         .Radios(s) => a.radio = s
+        .Graphics(e) => { a.load.hear_graphics(e); a.stale = true }
         .Fresh(r) => a.fresh_news(r)
         .Fetched(version) => a.fetched(version)
         .Tasks(all) => { a.tasks = all.clone(); a.page_stale = true }

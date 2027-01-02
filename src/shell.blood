@@ -64,6 +64,8 @@ pub shareable extern service Call {
     @indirect fn power_get(at: u64, mut mode: Guid) -> u32
     @indirect fn suspend(at: u64, deep: u8, force: u8, no_wake: u8) -> u8
     @indirect fn yes(at: u64) -> u8
+    @indirect fn words(at: u64, me: u64, @ptr words: [u16]) -> i32
+    @indirect fn save(at: u64, me: u64, @ptr file: [u16], keep: i32) -> i32
     @indirect fn power_set(at: u64, mode: Guid) -> u32
     @indirect fn value(at: u64, me: u64, key: Key, mut out: Variant) -> i32
 }
@@ -77,6 +79,22 @@ pub fn slot(me: u64, n: u64) -> u64 needs { Ole } {
 }
 
 pub fn drop_(me: u64) needs { Ole, Call } { if me != 0 { let _ = Call.release(slot(me, 2), me) } }
+
+const LINK: Guid = Guid { a: 0x00021401, b: 0, c: 0, d: [0xc0, 0, 0, 0, 0, 0, 0, 0x46] }
+const LINK_WORDS: Guid = Guid { a: 0x000214f9, b: 0, c: 0, d: [0xc0, 0, 0, 0, 0, 0, 0, 0x46] }
+const LINK_FILE: Guid = Guid { a: 0x0000010b, b: 0, c: 0, d: [0xc0, 0, 0, 0, 0, 0, 0, 0x46] }
+
+pub fn make_link(target: str, file: str) -> bool needs { Ole, Call } {
+    let one: u64 = 0
+    if Ole.create(LINK, 0, 1, LINK_WORDS, mut one) < 0 || one == 0 { return false }
+    let _ = Call.words(slot(one, 20), one, float.win.wide(target))
+    let on_disk: u64 = 0
+    let _ = Call.query(slot(one, 0), one, LINK_FILE, mut on_disk)
+    let done = on_disk != 0 && Call.save(slot(on_disk, 6), on_disk, float.win.wide(file), 1) >= 0
+    drop_(on_disk)
+    drop_(one)
+    done
+}
 
 pub fn key(set: Guid, id: u32) -> Key { Key { set, id } }
 

@@ -56,9 +56,30 @@ fn App.watch_signs(mut a: App) needs { float.shell.Call, float.shell.Ole, float.
     a.desk_.drives = bits
 }
 
-fn App.power_changed(mut a: App, level: u32, charging: bool, online: bool) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+pub fn App.net_changed(mut a: App, l: float.wire.Link) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
+    let was = a.link.phase
+    let phase = float.wire.settled(was, l.phase, a.now - a.joined_at)
+    if phase == .Joining && was != .Joining { a.joined_at = a.now }
+    let new = float.wire.Link { phase, name: l.name.clone(), wired: l.wired, bars: l.bars }
+    if new == a.link { return }
+    let moved = phase != was || new.name != a.link.name
+    a.link = new
+    a.stale = true
+    if a.tip.part is .Net && a.tip.rise.to > 0.5 { a.fill_tip() }
+    if a.open is .Piece(.Controls) | .Piece(.Network) { a.page_stale = true; if moved && a.deep == .Wifi { a.errands.push(.Networks) } }
+    if phase == was || was == .Unknown || phase == .Joining || !a.look.changes || a.beats < 3 { return }
+    let (title, body) = float.wire.words(a.link)
+    if phase == .Online { a.tell(.{ icon: float.wire.icon(a.link, 0), title: "Connected", body: title }, 3_000) } else { a.tell(.{ icon: float.wire.icon(a.link, 0), title, body: body.replace("Connected\n", "") }, 3_000) }
+}
+
+fn App.step_net(mut a: App) {
+    if a.link.phase != .Joining || a.calm { return }
+    let step = (a.now - a.joined_at) / 320
+    if step != a.net_step { a.net_step = step; a.stale = true }
+}
+
+fn App.power_changed(mut a: App, level: u32, charging: bool) needs { float.shell.Call, float.shell.Ole, float.win.Win } {
     if !a.look.changes || a.beats < 3 { return }
-    if online != a.online { a.tell(.{ icon: float.status.net_icon(online), title: if online { "Connected" } else { "No internet" } }, 3_000) }
     if a.level == 255 || level == 255 { return }
     if charging != a.charging { a.tell(.{ icon: float.status.battery_icon(level, charging), title: if charging { "Charging" } else { "On battery" }, body: "$level% left", rgb: if charging { GREEN } else { WHITE }, share: level.to_f32() / 100.0 }, 3_500) } else if !charging && ((level <= 20 && a.level > 20) || (level <= 10 && a.level > 10)) { a.tell(.{ icon: float.status.battery_icon(level, false), title: "Battery is low", body: "$level% left", rgb: RED, share: level.to_f32() / 100.0 }, 8_000) }
 }

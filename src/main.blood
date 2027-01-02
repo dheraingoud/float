@@ -222,7 +222,7 @@ fn take_tray(mut a: float.app.App) needs { std.sys.Env, std.sys.Fs, float.win.Wi
     if !a.alone && !a.lent { a.tray_was = float.tray.take() }
 }
 
-fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float.frost.Glass, float.win.Win, float.shell.Ole, float.shell.Call, std.tasks.Tasks, std.sys.Env, std.sys.Fs } {
+fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float.keys.Here, float.frost.Glass, float.win.Win, float.shell.Ole, float.shell.Call, std.tasks.Tasks, std.sys.Env, std.sys.Fs } {
     let _ = float.shell.Ole.init(0, 2)
     let a = float.app.App.start()
     let hwnd = a.main_window()
@@ -255,16 +255,19 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
     let results: std.sync.Channel<float.chores.Done> = std.sync.Channel.new(0)
     let from_chores = results.sink()
     let from_long = results.sink()
+    let asks: std.sync.Channel<bool> = std.sync.Channel.new(0)
+    let links: std.sync.Channel<float.wire.Link> = std.sync.Channel.new(0)
+    let from_wire = links.sink()
     let here = own_path()
-    let library_ = float.board.unpack(here[0..here.len() - float.desk.file_name(here).len() - 1], folder())
     scope {
         let loader = fork { float.icons.serve(here, orders, hwnd, from_icons) }
         let asker = fork { float.asker.serve(post, questions, hwnd, from_asker) }
-        let porter = fork { if !alone { float.porter.serve(library_, doors) } }
-        let typist = fork { if !alone { float.board.serve(library_) } }
+        let porter = fork { if !alone { float.porter.serve(doors) } }
+        let typist = fork { if !alone { float.board.serve() } }
         let runner = fork { float.chores.serve(errands, hwnd, from_chores) }
         let plodder = fork { float.chores.serve(long_errands, hwnd, from_long) }
         let listener = fork { if first is .Some(pipe) { float.pipe.listen(pipe, name, hwnd, from_pipe) } }
+        let watcher = fork { float.wire.serve(asks, hwnd, from_wire) }
         let player = fork { float.media.serve(wishes, hwnd, from_media) }
         a.scan()
         let _ = float.win.Win.shell_news(hwnd)
@@ -291,12 +294,14 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
             while icons.try_recv() is .Ok(icon) { a.take_icon(move icon) }
             while news.try_recv() is .Ok(n) { a.hear(move n) }
             while voices.try_recv() is .Ok(h) { a.heard(h) }
+            while links.try_recv() is .Ok(l) { a.net_changed(l) }
             while results.try_recv() is .Ok(d) { a.finished(move d) }
             while answers.try_recv() is .Ok(s) { a.answered(s) }
             for q in a.questions { let _ = questions.send(q.clone()) }
             a.questions.clear()
             for e in a.errands { let _ = if e.takes_long() { long_errands.send(e.clone()) } else { errands.send(e.clone()) } }
             a.errands.clear()
+            if a.asks_net { a.asks_net = false; let _ = asks.send(true) }
             for w in a.wishes { let _ = wishes.send(w) }
             a.wishes.clear()
             if (a.dancing() || a.isle_sways()) != swaying { swaying = !swaying; let _ = if swaying { float.win.Win.set_timer(hwnd, 3, 50, 0) } else { float.win.Win.kill_timer(hwnd, 3).to_u64() } }
@@ -321,6 +326,7 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
         std.tasks.Task.cancel(move loader)
         std.tasks.Task.cancel(move listener)
         std.tasks.Task.cancel(move player)
+        std.tasks.Task.cancel(move watcher)
         std.tasks.Task.cancel(move runner)
         std.tasks.Task.cancel(move plodder)
         std.tasks.Task.cancel(move typist)
@@ -330,6 +336,9 @@ fn live(alone: bool, screen: Option<u64>, parent: u32, falls: u32) needs { float
     std.sync.Sink.release(move from_pipe)
     std.sync.Channel.release(move voices)
     std.sync.Sink.release(move from_chores)
+    std.sync.Sink.release(move from_wire)
+    std.sync.Channel.release(move links)
+    std.sync.Channel.release(move asks)
     std.sync.Channel.release(move results)
     std.sync.Channel.release(move errands)
     std.sync.Channel.release(move long_errands)
@@ -359,17 +368,17 @@ pub fn main() -> u8 {
         if word == "install" || word == "uninstall" {
             let base = std.sys.Env.var("LOCALAPPDATA") ?? return 1
             let menu = "${std.sys.Env.var("APPDATA") ?? return 1}\\Microsoft\\Windows\\Start Menu\\Programs"
-            if word == "install" { return if float.install.add(own_path(), base, menu) { 0 } else { 1 } }
+            if word == "install" { let _ = float.shell.Ole.init(0, 2); let done = provide { std.Unsafe, float.shell.Call } { float.install.add(own_path(), base, menu) }; return if done { 0 } else { 1 } }
             float.install.remove(std.sys.Env.var("USERPROFILE") ?? return 1, base, menu)
             return 0
         }
-        if word == "try" { return if std.sys.Env.arg(1) == .Some(float.updates.VERSION) && !float.board.packed().is_empty() { 0 } else { 1 } }
+        if word == "try" { return if std.sys.Env.arg(1) == .Some(float.updates.VERSION) { 0 } else { 1 } }
         if word.is_empty() && float.install.renew(own_path(), folder()) { return 0 }
         if word.is_empty() && float.win.Win.find_titled(0, float.win.wide("Float keys")) != 0 { float.install.close_running(); float.win.Win.sleep(700) }
         if word == "icons" { provide { std.Unsafe, float.shell.Call } { float.icons.help() }; return 0 }
         if word == "status" { float.hook.status() catch { _ => {} }; return 0 }
         if word == "hook" { float.hook.run() catch { _ => {} }; return 0 }
-        provide { std.Unsafe, float.shell.Call, float.frost.Glass } { if word == "screen" { live(true, .Some(number(1).to_u64()), number(2), 0) } else { live(word == "beside", .None, 0, if word == "again" { number(1) } else { 0 }) } }
+        provide { std.Unsafe, float.shell.Call, float.frost.Glass, float.keys.Here } { if word == "screen" { live(true, .Some(number(1).to_u64()), number(2), 0) } else { live(word == "beside", .None, 0, if word == "again" { number(1) } else { 0 }) } }
     }
     0
 }

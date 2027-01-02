@@ -28,6 +28,23 @@ pub fn battery() -> (u32, bool) needs { float.win.Win } {
     (if p.flag & 128 != 0 { 255 } else { p.percent.to_u32() }, p.plugged == 1)
 }
 
+fn battery_state(p: float.win.Power) -> str {
+    if p.plugged == 1 { return if p.flag & 8 != 0 { "Charging" } else if p.percent >= 95 { "Fully charged" } else { "Plugged in, not charging" } }
+    if p.saver == 1 { "Power saving" } else { "" }
+}
+
+pub fn battery_words() -> (str, str) needs { float.win.Win } {
+    let p = float.win.Power {}
+    if float.win.Win.power(mut p) == 0 || p.percent > 100 { return ("No battery", "") }
+    ("${p.percent}%", battery_state(p))
+}
+
+test "the battery says more only when there is more to say" {
+    assert battery_state(.{ plugged: 0, percent: 60 }) == "" && battery_state(.{ plugged: 0, percent: 60, saver: 1 }) == "Power saving"
+    assert battery_state(.{ plugged: 1, percent: 60, flag: 8 }) == "Charging" && battery_state(.{ plugged: 1, percent: 100 }) == "Fully charged"
+    assert battery_state(.{ plugged: 1, percent: 80 }) == "Plugged in, not charging"
+}
+
 pub fn time_left() -> str needs { float.win.Win } {
     let p = float.win.Power {}
     if float.win.Win.power(mut p) == 0 || p.plugged == 1 || p.left == 0 || p.left > 172_800 { "" } else { float.limits.for_how_long(p.left.to_i64()) }
@@ -49,13 +66,6 @@ pub fn text_scale() -> f32 needs { float.win.Win } {
     let ok = float.win.Win.registry(0xFFFF_FFFF_8000_0001, float.win.wide("Software\\Microsoft\\Accessibility"), float.win.wide("TextScaleFactor"), 0x10, 0, mut value, mut size)
     if ok == 0 && value >= 100 && value <= 225 { value.to_f32() / 100.0 } else { 1.0 }
 }
-
-pub fn online() -> bool needs { float.win.Win } {
-    let flags: u32 = 0
-    float.win.Win.online(mut flags, 0) != 0
-}
-
-pub fn net_icon(on: bool) -> str { if on { "\u{E701}" } else { "\u{EB55}" } }
 
 pub fn battery_icon(level: u32, charging: bool) -> str {
     let full: [str; 11] = ["\u{E850}", "\u{E851}", "\u{E852}", "\u{E853}", "\u{E854}", "\u{E855}", "\u{E856}", "\u{E857}", "\u{E858}", "\u{E859}", "\u{E83F}"]
