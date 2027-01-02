@@ -51,7 +51,7 @@ test "every phrase has all languages and keeps its numbers" {
     for line in TABLE.split("\n") {
         let cells = line.split("|")
         assert cells.len() == 10
-        for c in cells { assert !c.is_empty() && c.split("#").len() == cells[0].split("#").len() }
+        for c in cells { assert c == c.trim() && !c.is_empty() && c.split("#").len() == cells[0].split("#").len() }
     }
 }
 
